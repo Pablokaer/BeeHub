@@ -60,7 +60,7 @@ export function PostActions({
   const inlineFieldId = `c-inline-${postId}`;
   const openComments = () => {
     if (standalone) {
-      const field = document.getElementById("c-root");
+      const field = document.getElementById("comment-body-root");
       if (field) {
         field.scrollIntoView({ behavior: "smooth", block: "center" });
         field.focus({ preventScroll: true });
