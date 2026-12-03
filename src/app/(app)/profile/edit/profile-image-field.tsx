@@ -2,8 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import { Check, ImagePlus, Loader2, Palette, Trash2, X } from "lucide-react";
-import { ART_LANG, AVATAR_ART, COVER_ART, findArt, focalPosition, isCustomArt, type ArtKind } from "@/lib/art-catalog";
-import { AvatarStudio } from "./avatar-studio";
+import { ART_LANG, SELECTABLE_AVATAR_ART, SELECTABLE_COVER_ART, findArt, focalPosition, isCustomArt, type ArtKind } from "@/lib/art-catalog";
 import { Avatar, ProfileCover } from "@/components/ui/avatar";
 import { UPLOAD_ACCEPT, useImageUpload } from "@/components/ui/image-upload";
 import { isPixelPortraitKey } from "@/lib/media";
@@ -12,7 +11,7 @@ import { cn } from "@/components/ui/cn";
 type Choice = { key: string | null; art: string | null };
 
 const COPY: Record<ArtKind, { label: string; noun: string; empty: string }> = {
-  avatar: { label: "Profile picture", noun: "portrait", empty: "No picture: your initials are shown." },
+  avatar: { label: "Profile picture", noun: "portrait", empty: "No picture: a Colmeia portrait is shown." },
   cover: { label: "Cover", noun: "cover", empty: "No cover: the honeycomb pattern is shown." },
 };
 
@@ -21,7 +20,7 @@ const COPY: Record<ArtKind, { label: string; noun: string; empty: string }> = {
  * The choice lives in hidden inputs and is saved only with the profile form. The picker dialog
  * keeps the previous selection when cancelled, and focus returns to the button that opened it.
  */
-export function ProfileImageField({ kind, personName, initial }: { kind: ArtKind; personName: string; initial: Choice }) {
+export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed: string; initial: Choice }) {
   const [choice, setChoice] = useState<Choice>(initial);
   const [pending, setPending] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -30,13 +29,13 @@ export function ProfileImageField({ kind, personName, initial }: { kind: ArtKind
   const status = useRef<HTMLParagraphElement>(null);
   const { upload, busy } = useImageUpload(kind, (key) => setChoice({ key, art: null }));
   const id = useId();
-  const catalog = kind === "avatar" ? AVATAR_ART : COVER_ART;
+  const catalog = kind === "avatar" ? SELECTABLE_AVATAR_ART : SELECTABLE_COVER_ART;
   const copy = COPY[kind];
   const art = findArt(kind, choice.art);
-  const seed = personName || "profile";
 
   const openPicker = () => {
-    setPending(choice.art && !isCustomArt(choice.art) ? choice.art : catalog[0]!.id);
+    const selectedArt = choice.art && catalog.some((item) => item.id === choice.art) ? choice.art : catalog[0]!.id;
+    setPending(selectedArt);
     dialog.current?.showModal();
   };
   const closePicker = () => dialog.current?.close();
@@ -67,9 +66,9 @@ export function ProfileImageField({ kind, personName, initial }: { kind: ArtKind
       {/* Previews at the sizes the profile actually uses. */}
       {kind === "avatar" ? (
         <div className="flex items-end gap-3" aria-hidden>
-          <Avatar name={seed} imageKey={choice.key} art={choice.art} size="xl" />
-          <Avatar name={seed} imageKey={choice.key} art={choice.art} size="lg" />
-          <Avatar name={seed} imageKey={choice.key} art={choice.art} size="sm" />
+          <Avatar seed={seed} imageKey={choice.key} art={choice.art} size="xl" />
+          <Avatar seed={seed} imageKey={choice.key} art={choice.art} size="lg" />
+          <Avatar seed={seed} imageKey={choice.key} art={choice.art} size="sm" />
         </div>
       ) : (
         // Same proportions as the profile header (≈ 3.75:1 on desktop) and the feed card (≈ 3.2:1).
@@ -90,7 +89,6 @@ export function ProfileImageField({ kind, personName, initial }: { kind: ArtKind
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
-        {kind === "avatar" && <AvatarStudio current={choice.art} onApply={(artId) => setChoice({ key: null, art: artId })} />}
         <button ref={trigger} type="button" className="cm-wax inline-flex h-10 items-center gap-1.5 px-3 text-[13px] font-semibold" aria-haspopup="dialog" onClick={openPicker}>
           <Palette className="size-4" aria-hidden /> Choose illustration
         </button>
@@ -145,7 +143,7 @@ export function ProfileImageField({ kind, personName, initial }: { kind: ArtKind
         <div className="flex flex-col gap-3 p-4">
           <div aria-hidden className="flex justify-center">
             {kind === "avatar" ? (
-              <Avatar name={seed} art={pending} size="xl" />
+              <Avatar seed={seed} art={pending} size="xl" />
             ) : (
               <ProfileCover art={pending} seed={seed} className="aspect-[15/4] w-full" />
             )}

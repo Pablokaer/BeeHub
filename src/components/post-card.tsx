@@ -25,7 +25,7 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
   return (
     <div className="flex min-w-0 items-center gap-2.5">
       <Link href={entity?.href ?? `/u/${post.author.username}`} tabIndex={-1} aria-hidden>
-        {entity?.logo ?? <Avatar name={authorName} imageKey={post.author.profile?.avatarKey} art={post.author.profile?.avatarArt} size={size} />}
+        {entity?.logo ?? <Avatar seed={post.author.username} imageKey={post.author.profile?.avatarKey} art={post.author.profile?.avatarArt} size={size} />}
       </Link>
       <div className="min-w-0 leading-tight">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -165,17 +165,8 @@ export function PostCard({ post, signedIn, reason, standalone, className }: { po
   );
 }
 
-export function PostList({ posts, signedIn, tiles }: { posts: HydratedPost[]; signedIn: boolean; tiles?: boolean }) {
-  if (tiles) {
-    // Profile layout: stepped tiles that reflow from two columns to one.
-    return (
-      <div className="cm-tiles">
-        {posts.map((p, i) => (
-          <PostCard key={p.id} post={p} signedIn={signedIn} className={cn("cm-comb-tile", i % 2 === 1 && "cm-tile-alt")} />
-        ))}
-      </div>
-    );
-  }
+/** One post per row, the same cards everywhere: feed, profiles, projects, tags and saved. */
+export function PostList({ posts, signedIn }: { posts: HydratedPost[]; signedIn: boolean }) {
   return (
     <div className="flex flex-col gap-2.5">
       {posts.map((p) => (

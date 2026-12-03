@@ -33,7 +33,7 @@ export async function ProfileSummary({ viewer }: { viewer: Viewer }) {
         </Link>
       </div>
       <div className="cm-mini-body">
-        <Avatar name={card.displayName} imageKey={card.avatarKey} art={card.avatarArt} size="lg" />
+        <Avatar seed={card.username} imageKey={card.avatarKey} art={card.avatarArt} size="lg" />
         <h2 id="own-profile-name" className="cm-mini-name">
           <Link href={base} className="hover:underline hover:underline-offset-4">
             {card.displayName}
@@ -100,7 +100,7 @@ export async function PeopleYouMayKnow({ viewer }: { viewer: Viewer }) {
             <li key={user.id} className="cm-row cm-person">
               {/* Name and portrait open the profile; the connect action stays a separate control. */}
               <Link href={`/u/${user.username}`} className="cm-person-who hover:[&_strong]:underline">
-                <Avatar name={name} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size="sm" />
+                <Avatar seed={user.username} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size="sm" />
                 <span className="min-w-0">
                   <strong className="block text-sm leading-tight">{name}</strong>
                   <span className="block text-xs text-muted">{reason}</span>

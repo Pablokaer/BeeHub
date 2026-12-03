@@ -164,7 +164,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
           </h2>
           {canEdit && viewer?.emailVerified && (
             <Composer
-              viewerName={viewer.displayName}
+              viewerUsername={viewer.username}
               viewerAvatar={viewer.avatarKey} viewerArt={viewer.avatarArt}
               identities={[{ value: `project:${p.id}`, label: p.name }, { value: "user", label: viewer.displayName }]}
               defaultActingAs={`project:${p.id}`}
@@ -185,7 +185,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
               const name = m.user.profile?.displayName ?? m.user.username;
               return (
                 <li key={m.user.id} className="flex items-center gap-2.5">
-                  <Avatar name={name} imageKey={m.user.profile?.avatarKey} art={m.user.profile?.avatarArt} size="sm" />
+                  <Avatar seed={m.user.username} imageKey={m.user.profile?.avatarKey} art={m.user.profile?.avatarArt} size="sm" />
                   <div className="min-w-0">
                     <Link href={`/u/${m.user.username}`} className="block truncate text-sm font-medium hover:underline">
                       {name}

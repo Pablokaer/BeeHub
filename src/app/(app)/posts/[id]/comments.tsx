@@ -23,7 +23,7 @@ function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: st
   const name = c.author.profile?.displayName ?? c.author.username;
   return (
     <div id={`c-${c.id}`} className="flex gap-2.5">
-      <Avatar name={name} imageKey={c.author.profile?.avatarKey} art={c.author.profile?.avatarArt} size="sm" />
+      <Avatar seed={c.author.username} imageKey={c.author.profile?.avatarKey} art={c.author.profile?.avatarArt} size="sm" />
       <div className="min-w-0 flex-1">
         <div className="rounded-lg bg-sunken px-3 py-2">
           <Link href={`/u/${c.author.username}`} className="text-[13px] font-semibold hover:underline">

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AVATAR_FIELDS, DEFAULT_AVATAR, type AvatarConfig } from "@/lib/avatar/options";
 import { CUSTOM_PREFIX, decodeAvatar, encodeAvatar, isCustomAvatarId, randomAvatar } from "@/lib/avatar/code";
 import { avatarSvg, renderAvatar } from "@/lib/avatar/render";
-import { findArt, isArtId } from "@/lib/art-catalog";
+import { AVATAR_ART, COVER_ART, SELECTABLE_COVER_ART, fallbackAvatar, fallbackEntityArt, findArt, isArtId } from "@/lib/art-catalog";
 import { profileSchema } from "@/lib/validation";
 
 describe("avatar builder", () => {
@@ -52,5 +52,28 @@ describe("avatar builder", () => {
     expect(findArt("avatar", id)?.src).toBe(`/api/avatars/${id.slice(CUSTOM_PREFIX.length)}`);
     expect(profileSchema.safeParse({ displayName: "Ana Art", avatarArt: id }).success).toBe(true);
     expect(profileSchema.safeParse({ displayName: "Ana Art", avatarArt: CUSTOM_PREFIX + "v1-00" }).success).toBe(false);
+  });
+
+  it("assigns every name a stable fallback from the approved portrait catalog", () => {
+    expect(fallbackAvatar("Ana")).toBe(fallbackAvatar("Ana"));
+    expect(AVATAR_ART).toContain(fallbackAvatar("Member without a picture"));
+    expect(new Set(["Ana", "Bruno", "Carla", "Diogo", "Elena", "Farid", "Grace", "Morgan"].map((name) => fallbackAvatar(name).id)).size).toBeGreaterThan(1);
+  });
+
+  it("assigns projects and organizations stable, lightweight catalog artwork", () => {
+    const project = fallbackEntityArt("Rivertrack Sensors", "project");
+    const organization = fallbackEntityArt("Night Shift Radio", "org");
+    // Logo tiles use the small covers, never the heavy painted ones offered in the picker.
+    for (const art of [project, organization]) {
+      expect(COVER_ART).toContain(art);
+      expect(SELECTABLE_COVER_ART).not.toContain(art);
+    }
+    expect(fallbackEntityArt("Rivertrack Sensors", "project")).toBe(project);
+  });
+
+  it("offers only the four approved painted covers while preserving legacy resolution", () => {
+    expect(SELECTABLE_COVER_ART.map((art) => art.id)).toEqual(["costa-ao-entardecer", "lagoa-ao-amanhecer", "estufa-de-azulejos", "olival-a-hora-azul"]);
+    expect(findArt("cover", COVER_ART[4]!.id)).toBe(COVER_ART[4]);
+    expect(SELECTABLE_COVER_ART).not.toContain(COVER_ART[4]);
   });
 });

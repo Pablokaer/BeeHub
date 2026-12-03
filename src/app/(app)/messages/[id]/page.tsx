@@ -35,7 +35,7 @@ export default async function ConversationPage({ params }: PageProps<"/messages/
             <Link href="/messages" className="md:hidden" aria-label="Back to conversations">
               <ArrowLeft className="size-5" />
             </Link>
-            <Avatar name={name} imageKey={conv.other.profile?.avatarKey} art={conv.other.profile?.avatarArt} size="sm" />
+            <Avatar seed={conv.other.username} imageKey={conv.other.profile?.avatarKey} art={conv.other.profile?.avatarArt} size="sm" />
             <div className="min-w-0">
               {conv.other.status === "ACTIVE" ? (
                 <Link href={`/u/${conv.other.username}`} className="block truncate text-sm font-semibold hover:underline">

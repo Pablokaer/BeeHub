@@ -23,13 +23,13 @@ function Section({ id, title, description, children }: { id?: string; title: str
   );
 }
 
-export function ProfileForm({ data }: { data: Data }) {
+export function ProfileForm({ data, username }: { data: Data; username: string }) {
   const p = data.profile;
   return (
     <ActionForm action={updateProfileAction} className="panel p-5 sm:p-6">
       <Section title="Basics">
-        <ProfileImageField kind="avatar" personName={p.displayName} initial={{ key: p.avatarKey, art: p.avatarArt }} />
-        <ProfileImageField kind="cover" personName={p.displayName} initial={{ key: p.coverKey, art: p.coverArt }} />
+        <ProfileImageField kind="avatar" seed={username} initial={{ key: p.avatarKey, art: p.avatarArt }} />
+        <ProfileImageField kind="cover" seed={username} initial={{ key: p.coverKey, art: p.coverArt }} />
         <Field label="Name" name="displayName">
           <Input name="displayName" defaultValue={p.displayName} required maxLength={80} />
         </Field>
