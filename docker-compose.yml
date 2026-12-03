@@ -37,6 +37,8 @@ services:
       SMTP_URL: ""
       MAIL_FROM: "Collab Hub <no-reply@example.com>"
       CRON_SECRET: change-me
+      # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
+      TRUSTED_PROXY_HOPS: "0"
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: change-me-to-a-32-byte-base64-key
     volumes:
       - uploads:/app/storage

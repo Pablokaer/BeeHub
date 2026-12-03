@@ -19,6 +19,8 @@ const schema = z.object({
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCRYPT_FAST: bool.default(false),
   CRON_SECRET: z.string().optional().default(""),
+  // Reverse proxies in front of the app that append to X-Forwarded-For; 0 ignores the header.
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -31,6 +33,11 @@ export function env(): Env {
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
     throw new Error(`Invalid environment configuration: ${issues}`);
+  }
+  // The safe proxy setting depends on the deployment, so production must state it (not at build time).
+  const hops = process.env.TRUSTED_PROXY_HOPS;
+  if (parsed.data.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build" && (hops === undefined || hops.trim() === "")) {
+    throw new Error("Invalid environment configuration: TRUSTED_PROXY_HOPS must be set in production (0 when no reverse proxy appends X-Forwarded-For, otherwise the number of proxies)");
   }
   cached = parsed.data;
   return cached;

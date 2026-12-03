@@ -28,3 +28,13 @@ export function passwordChangedTemplate(name: string) {
     text: `Hi ${name},\n\nYour password was just changed and other sessions were signed out. If this wasn't you, reset your password immediately: ${url("/forgot-password")}\n`,
   };
 }
+
+export function failedLoginsTemplate(name: string) {
+  return {
+    subject: `Failed sign-in attempts on your ${siteConfig.name} account`,
+    text: `Hi ${name},
+
+Someone tried several times to sign in to your account with a wrong password, so further attempts are being slowed down. If this wasn't you, consider changing your password: ${url("/forgot-password")}
+`,
+  };
+}
