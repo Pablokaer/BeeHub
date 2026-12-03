@@ -268,6 +268,7 @@ docs/                   architecture, phases, audit, security and design referen
 - `docker compose up --build` starts Postgres, runs migrations once and serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`).
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage), and schedule the notification email job.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests, the production build and the end-to-end suite on every push to `main` and on pull requests.
+- `.github/workflows/deploy.yml` builds and pushes the image to GHCR after CI passes on `main`, runs migrations and calls a deploy hook. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
 
@@ -276,6 +277,7 @@ docs/                   architecture, phases, audit, security and design referen
 | Document | Contents |
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design decisions |
+| [docs/deploy.md](docs/deploy.md) | Deploy pipeline, secrets, rollback and human checklist |
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
 | [docs/security/](docs/security/) | Threat model, authorization matrix, security review |
