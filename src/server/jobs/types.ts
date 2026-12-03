@@ -1,0 +1,28 @@
+/**
+ * Payload of every background job type. Adding a job type means adding its payload here and its
+ * handler in ./registry.ts (the registry's type makes the second step mandatory).
+ * Payloads are stored as JSON: keep them to plain strings, numbers, booleans, arrays and objects.
+ */
+export type JobPayloads = {
+  /** One page of ENTITY_UPDATE notifications for the followers of an organization or project. */
+  "notify-entity-followers": {
+    postId: string;
+    actorId: string;
+    entity: { kind: "org"; organizationId: string } | { kind: "project"; projectId: string };
+    /** Follower id the page starts after (exclusive); absent on the first page. */
+    after?: string;
+  };
+  /** MENTION notifications for the members, organizations and projects mentioned in a post or comment. */
+  "notify-mentions": {
+    /** Where the mentions are; nothing is sent if it was deleted or removed before the job ran. */
+    source: { postId: string } | { commentId: string };
+    actorId: string;
+    targets: { kind: "user" | "org" | "project"; id: string }[];
+    href: string;
+    text: string;
+  };
+  /** OPPORTUNITY_MATCH notifications for the best-matching members of a newly published opportunity. */
+  "notify-matching-members": { opportunityId: string; actorId: string };
+};
+
+export type JobType = keyof JobPayloads;

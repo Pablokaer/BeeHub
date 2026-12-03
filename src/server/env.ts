@@ -24,6 +24,9 @@ const schema = z.object({
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCRYPT_FAST: bool.default(false),
   CRON_SECRET: z.string().optional().default(""),
+  // Test environments only (e2e): run background jobs in the request right after they are enqueued,
+  // so no worker process is needed. Real deployments run `npm run worker` or POST /api/cron/run-jobs.
+  JOBS_INLINE: bool.default(false),
   // Reverse proxies in front of the app that append to X-Forwarded-For; 0 ignores the header.
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
 });

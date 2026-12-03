@@ -9,7 +9,7 @@ import { recommendCandidates, recommendOpportunities } from "@/server/matching";
 import { inviteToProject, respondToInvitation } from "@/server/invitations";
 import { requestPartnership, respondToPartnership, partnershipsFor } from "@/server/partnerships";
 import { canMessage, startConversation, sendMessage, listConversations } from "@/server/messaging";
-import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
+import { createUser, drainJobs, resetDb, setSkills, viewerOf } from "../helpers";
 
 const projectInput = (slug: string, extra: Record<string, unknown> = {}) => ({
   name: `Project ${slug}`,
@@ -51,8 +51,9 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
     const project = await createProject(dev, projectInput("study-ai"));
     const opp = await createOpportunity(dev, oppInput(`project:${project.id}`));
     expect(opp.status).toBe("OPEN");
-    // Publishing announces the opportunity in the feed and notifies strong matches.
+    // Publishing announces the opportunity in the feed and notifies strong matches (a background job).
     expect(await db.post.count({ where: { opportunityId: opp.id, type: "OPPORTUNITY" } })).toBe(1);
+    await drainJobs();
     expect(await db.notification.count({ where: { userId: student.id, type: "OPPORTUNITY_MATCH" } })).toBe(1);
 
     // Scenario E: AI projects in prototype stage that need frontend developers.

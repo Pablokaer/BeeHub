@@ -1184,3 +1184,35 @@ model RateLimit {
 
   @@index([windowStart])
 }
+
+// ───────────────────────────── Background jobs ─────────────────────────────
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  DEAD
+}
+
+/// Postgres-backed job queue (src/server/jobs). Rows are written in the same transaction as the
+/// domain change (outbox) and claimed by workers with FOR UPDATE SKIP LOCKED. FAILED means "will
+/// retry at runAt"; DEAD means maxAttempts was reached.
+model Job {
+  id          String    @id @default(cuid())
+  type        String
+  payload     Json
+  status      JobStatus @default(PENDING)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  lockedBy    String?
+  lastError   String?
+  /// Optional idempotency key: a second enqueue with the same key is ignored while the row exists.
+  dedupeKey   String?   @unique
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
+}

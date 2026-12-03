@@ -150,6 +150,17 @@ Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined wi
 ### Notifications and email
 Services create notifications as side effects of actions. Emails are written to a database **outbox** first; with `SMTP_URL` they are delivered, otherwise they stay readable at `/dev/mailbox` in development. See [Production email](#production-email) for deployment. Digests are sent by `npm run notifications:email` or `POST /api/cron/notification-emails` (protected by `CRON_SECRET`). Expired rate-limit counters are deleted by `POST /api/cron/purge-rate-limits` (same secret); schedule it daily.
 
+### Background jobs
+
+Work that need not finish before the response runs in the background: follower fan-out when an organization or project posts (every follower, in pages of 500), mention notifications and opportunity match notifications. Jobs live in the Postgres `Job` table (`src/server/jobs`), so there is no extra infrastructure:
+
+- **Outbox.** Services call `enqueue(type, payload, { tx })` inside the transaction of the change that causes the job, so a job exists if and only if the change committed. An optional `dedupeKey` makes enqueueing idempotent.
+- **Workers** claim due jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so any number of workers can run without sharing a job. A failed job is retried with exponential backoff and jitter (10 s, 20 s, 40 s, ... up to 1 h) and becomes `DEAD` after `maxAttempts` (default 5). Jobs left `RUNNING` by a crashed worker are released after 5 minutes; `DONE` jobs are deleted after 7 days. Handlers are idempotent (a retried notification job skips members already notified).
+- **Running them.** Run `npm run worker` as a separate long-running process next to the app (the `worker` service in `docker compose`; it stops cleanly on SIGTERM after its current batch). Hosts that cannot run a second process can instead call `POST /api/cron/run-jobs` with `Authorization: Bearer $CRON_SECRET` every minute; each call runs up to 100 due jobs, releases stuck ones and purges old ones. Without either, notifications from posts, mentions and matching are never delivered.
+- **Failures** are logged (`job.failed`, `job.dead`) and shown to moderators and admins on `/moderation?tab=jobs` (counts by status and the latest dead jobs).
+- **Emails are still sent inline** (verification, password reset, alerts, digests) until issue #14 moves them to a `send-email` job.
+- **Adding a job type:** add its payload to `JobPayloads` in `src/server/jobs/types.ts` and its handler to `src/server/jobs/registry.ts`.
+
 ### Protection
 Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
 
@@ -180,6 +191,7 @@ npm install                     # also generates the Prisma client
 npm run db:migrate              # apply migrations
 npm run db:seed                 # optional: demo data
 npm run dev                     # http://localhost:3000
+npm run worker                  # second terminal: background jobs (follower, mention and match notifications)
 ```
 
 ### Environment variables
@@ -196,7 +208,8 @@ npm run dev                     # http://localhost:3000
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `LOG_LEVEL` | Structured log level |
-| `CRON_SECRET` | Protects the scheduled job endpoints (notification emails, rate-limit purge) |
+| `CRON_SECRET` | Protects the scheduled job endpoints (notification emails, rate-limit purge, background jobs) |
+| `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 
 ### Production email
 
@@ -247,6 +260,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Send queued notification email digests |
+| `npm run worker` | Background job worker (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE` tune it) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
 
@@ -258,7 +272,7 @@ To review the product with a fuller community around an existing account, run `n
 - **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access and profile images.
 - **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility (axe).
 
-Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups.
+Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups. Integration tests run background jobs explicitly with the `drainJobs()` helper; the e2e server sets `JOBS_INLINE=1` so notifications exist as soon as the action returns.
 
 ---
 
@@ -295,7 +309,8 @@ docs/                   architecture, phases, audit, security and design referen
 
 ## Deployment and CI
 
-- `docker compose up --build` starts Postgres, runs migrations once and serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`).
+- `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
+- Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute.
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage), and schedule the notification email and rate-limit purge jobs.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests, the production build and the end-to-end suite on every push to `main` and on pull requests.
 
