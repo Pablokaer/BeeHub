@@ -6,6 +6,8 @@ import { connectionIds } from "./social/graph";
 import { hydratePosts, postSelect, visiblePostWhere, type PostRow } from "./posts";
 import type { Viewer } from "./auth/types";
 
+type ProfileTagSource = keyof typeof FEED_CONFIG.profileMatch.source;
+
 /** Everything the ranker knows about the viewer's graph and interests. */
 export type FeedContext = {
   viewerId: string;
@@ -15,57 +17,114 @@ export type FeedContext = {
   followedOrgs: Set<string>;
   teamProjects: Set<string>;
   teamOrgs: Set<string>;
-  tagIds: Set<string>;
+  /** The viewer's profile tags, each with the strongest place it comes from. */
+  profileTags: Map<string, ProfileTagSource>;
   now: Date;
 };
 
-type Candidate = PostRow & { tags: { tagId: string }[]; opportunityTagIds: string[] };
 type CandidateRow = Omit<PostRow, "opportunity"> & {
-  tags: { tagId: string }[];
+  tags: { tagId: string; tag: { name: string } }[];
   opportunity: (Omit<NonNullable<PostRow["opportunity"]>, "tags"> & { tags: { tagId: string; kind: string; tag: { slug: string; name: string } }[] }) | null;
 };
+export type Candidate = CandidateRow;
 
 export interface FeedRanker {
   score(post: Candidate, ctx: FeedContext): { score: number; reason: string | null };
+}
+
+const MATCH_REASON: Record<ProfileTagSource, string> = {
+  skill: "Matches your skills",
+  interest: "Related to your interests",
+  project: "Related to your projects",
+};
+/** Strongest first. */
+const SOURCE_RANK: ProfileTagSource[] = ["skill", "interest", "project"];
+
+/**
+ * How well a post matches the viewer's profile tags: a capped score, and a reason naming the
+ * best kind of match and up to two matched tags ("Matches your skills: React, Python").
+ */
+function profileMatch(p: Candidate, ctx: FeedContext): { score: number; reason: string | null; openOpportunity: boolean } {
+  const cfg = FEED_CONFIG.profileMatch;
+  const matched = new Map<string, { name: string; source: ProfileTagSource; value: number }>();
+  const add = (tagId: string, name: string, points: number) => {
+    const source = ctx.profileTags.get(tagId);
+    if (!source) return;
+    const value = cfg.source[source] * points;
+    const prev = matched.get(tagId);
+    if (!prev || value > prev.value) matched.set(tagId, { name, source, value });
+  };
+  for (const t of p.opportunity?.tags ?? []) add(t.tagId, t.tag.name, t.kind === "SKILL" ? cfg.points.opportunitySkill : cfg.points.opportunityTopic);
+  for (const t of p.tags) add(t.tagId, t.tag.name, cfg.points.postTag);
+  if (matched.size === 0) return { score: 0, reason: null, openOpportunity: false };
+
+  const matches = [...matched.values()];
+  const openOpportunity = p.opportunity?.status === "OPEN";
+  const total = matches.reduce((n, m) => n + m.value, 0);
+  const score = Math.min(total, cfg.cap) + (openOpportunity ? cfg.openOpportunity : 0);
+  const best = SOURCE_RANK.find((src) => matches.some((m) => m.source === src))!;
+  const names = matches
+    .filter((m) => m.source === best)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 2)
+    .map((m) => m.name);
+  return { score, reason: `${MATCH_REASON[best]}: ${names.join(", ")}`, openOpportunity };
 }
 
 /** Deterministic, explainable ranking (see src/config/feed.ts). */
 export class RuleBasedRanker implements FeedRanker {
   score(p: Candidate, ctx: FeedContext) {
     const w = FEED_CONFIG.weights;
-    let relevance = 0;
-    let reason: string | null = null;
+    // Social signal: the strongest reason this author's post concerns you.
+    let social = 0;
+    let socialReason: string | null = null;
     const bump = (value: number, why: string | null) => {
-      if (value > relevance) reason = why ?? reason;
-      relevance = Math.max(relevance, value);
+      if (value > social) {
+        social = value;
+        socialReason = why;
+      }
     };
-    if (p.authorId === ctx.viewerId) bump(w.ownPost, null);
+    const own = p.authorId === ctx.viewerId;
+    if (own) bump(w.ownPost, null);
     if (ctx.connections.has(p.authorId) && !p.projectId && !p.organizationId) bump(w.connection, "From your network");
     if (ctx.followedUsers.has(p.authorId) && !p.projectId && !p.organizationId) bump(w.followedPerson, "From someone you follow");
     if (p.projectId && ctx.teamProjects.has(p.projectId)) bump(w.teamEntity, "From your project");
     if (p.organizationId && ctx.teamOrgs.has(p.organizationId)) bump(w.teamEntity, "From your organization");
     if (p.projectId && ctx.followedProjects.has(p.projectId)) bump(w.followedEntity, "A project you follow");
     if (p.organizationId && ctx.followedOrgs.has(p.organizationId)) bump(w.followedEntity, "An organization you follow");
-    if (p.opportunity && p.opportunityTagIds.some((t) => ctx.tagIds.has(t))) bump(w.matchingOpportunity, "Matches your skills");
-    const shared = p.tags.filter((t) => ctx.tagIds.has(t.tagId)).length;
-    if (shared) bump(Math.min(shared, w.tagOverlapCap) * w.tagOverlap, "Related to your interests");
-    if (relevance === 0) relevance = w.discovery;
+
+    // Profile match adds on top. Your own posts always match your own profile, so they get none.
+    const match = own ? { score: 0, reason: null, openOpportunity: false } : profileMatch(p, ctx);
+    const relevance = social + match.score || w.discovery;
+    const reason = match.reason && match.score >= social ? match.reason : socialReason;
 
     const engagement = Math.log1p(p.likeCount + 2 * p.commentCount + 3 * p.shareCount) * w.engagement;
     const ageHours = (ctx.now.getTime() - p.createdAt.getTime()) / 3_600_000;
-    const decay = Math.pow(0.5, ageHours / FEED_CONFIG.halfLifeHours);
+    const halfLife = match.openOpportunity ? FEED_CONFIG.opportunityHalfLifeHours : FEED_CONFIG.halfLifeHours;
+    const decay = Math.pow(0.5, ageHours / halfLife);
     return { score: (relevance + engagement) * decay, reason };
   }
 }
 
 async function buildContext(viewerId: string): Promise<FeedContext> {
-  const [connections, follows, projects, orgs, tags] = await Promise.all([
+  const [connections, follows, projects, orgs, userTags] = await Promise.all([
     connectionIds(viewerId),
     db.follow.findMany({ where: { followerId: viewerId, status: "ACTIVE" }, select: { userId: true, projectId: true, organizationId: true } }),
     db.projectMember.findMany({ where: { userId: viewerId }, select: { projectId: true } }),
     db.organizationMember.findMany({ where: { userId: viewerId }, select: { organizationId: true } }),
-    db.userTag.findMany({ where: { userId: viewerId }, select: { tagId: true } }),
+    db.userTag.findMany({ where: { userId: viewerId }, select: { tagId: true, kind: true } }),
   ]);
+  const projectTags = projects.length
+    ? await db.projectTag.findMany({ where: { projectId: { in: projects.map((p) => p.projectId) } }, select: { tagId: true } })
+    : [];
+  // Strongest source wins: a tag that is both a skill and an interest counts as a skill.
+  const profileTags = new Map<string, ProfileTagSource>();
+  const put = (tagId: string, source: ProfileTagSource) => {
+    const prev = profileTags.get(tagId);
+    if (!prev || SOURCE_RANK.indexOf(source) < SOURCE_RANK.indexOf(prev)) profileTags.set(tagId, source);
+  };
+  for (const t of userTags) put(t.tagId, t.kind === "SKILL" ? "skill" : "interest");
+  for (const t of projectTags) put(t.tagId, "project");
   return {
     viewerId,
     connections: new Set(connections),
@@ -74,14 +133,14 @@ async function buildContext(viewerId: string): Promise<FeedContext> {
     followedOrgs: new Set(follows.flatMap((f) => (f.organizationId ? [f.organizationId] : []))),
     teamProjects: new Set(projects.map((p) => p.projectId)),
     teamOrgs: new Set(orgs.map((o) => o.organizationId)),
-    tagIds: new Set(tags.map((t) => t.tagId)),
+    profileTags,
     now: new Date(),
   };
 }
 
 const candidateSelect = {
   ...postSelect,
-  tags: { select: { tagId: true } },
+  tags: { select: { tagId: true, tag: { select: { name: true } } } },
   opportunity: { select: { ...postSelect.opportunity.select, tags: { select: { tagId: true, kind: true, tag: { select: { slug: true, name: true } } } } } },
 } as const;
 
@@ -126,10 +185,7 @@ export async function getFeed(viewer: Viewer, opts: { mode?: FeedMode; page?: nu
   })) as unknown as CandidateRow[];
 
   const scored = rows
-    .map((r) => {
-      const candidate = { ...r, opportunityTagIds: r.opportunity?.tags.map((t) => t.tagId) ?? [] } as unknown as Candidate;
-      return { row: r, ...ranker.score(candidate, ctx) };
-    })
+    .map((r) => ({ row: r, ...ranker.score(r, ctx) }))
     .sort((a, b) => b.score - a.score || b.row.createdAt.getTime() - a.row.createdAt.getTime());
 
   const slice = scored.slice((page - 1) * size, page * size);

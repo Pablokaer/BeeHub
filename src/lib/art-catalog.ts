@@ -38,13 +38,55 @@ function load(entries: ArtEntry[]): readonly ArtEntry[] {
   return Object.freeze(entries.map((e) => Object.freeze({ ...e })));
 }
 
+function pick(entries: readonly ArtEntry[], ids: readonly string[]): ArtEntry[] {
+  return ids.map((id) => {
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) throw new Error(`Catalog entry ${id} is missing from catalogo.json`);
+    return entry;
+  });
+}
+
 export const COVER_ART = load(manifest.covers);
 export const AVATAR_ART = load(manifest.avatars);
+
+// Only the original painted landscapes and approved portraits are offered for new choices.
+// The remaining catalog entries stay resolvable so existing profiles never lose saved art.
+// Listed by id (not manifest position) so reordering catalogo.json changes nothing here.
+const SELECTABLE_COVER_IDS = ["costa-ao-entardecer", "lagoa-ao-amanhecer", "estufa-de-azulejos", "olival-a-hora-azul"];
+export const SELECTABLE_COVER_ART = Object.freeze(pick(COVER_ART, SELECTABLE_COVER_IDS));
+export const SELECTABLE_AVATAR_ART = AVATAR_ART;
 
 const byKind: Record<ArtKind, readonly ArtEntry[]> = { avatar: AVATAR_ART, cover: COVER_ART };
 
 export const AVATAR_ART_IDS = AVATAR_ART.map((a) => a.id) as [string, ...string[]];
 export const COVER_ART_IDS = COVER_ART.map((a) => a.id) as [string, ...string[]];
+
+/** FNV-1a: picks a stable entry for a seed, so the same seed always gets the same art. */
+function stablePick(entries: readonly ArtEntry[], seed: string, basis = 2166136261): ArtEntry {
+  if (entries.length === 0) throw new Error("Colmeia catalog has no entries to fall back on");
+  let hash = basis;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return entries[(hash >>> 0) % entries.length]!;
+}
+
+/**
+ * Stable catalog portrait for a member who has not chosen an avatar (or whose upload fails).
+ * Seed it with something permanent, such as the username, so it survives display-name changes.
+ */
+export function fallbackAvatar(seed: string): ArtEntry {
+  return stablePick(AVATAR_ART, seed);
+}
+
+// The painted selectable covers weigh 300–450 KB; the others are ~10 KB, which suits a logo tile.
+const LIGHT_COVER_ART = COVER_ART.filter((c) => !SELECTABLE_COVER_IDS.includes(c.id));
+
+/** Lightweight pixel landscape used for projects and organizations without a logo. */
+export function fallbackEntityArt(seed: string, kind: "org" | "project"): ArtEntry {
+  return stablePick(LIGHT_COVER_ART.length > 0 ? LIGHT_COVER_ART : COVER_ART, seed, kind === "org" ? 2166136261 : 3339675911);
+}
 
 /**
  * The catalog entry for an id of the given kind, or null (unknown id or wrong kind). Avatars

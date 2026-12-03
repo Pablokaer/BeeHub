@@ -32,7 +32,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
         <StreamTitle title="Hive feed" />
         {viewer.emailVerified ? (
           <Composer
-            viewerName={viewer.displayName}
+            viewerUsername={viewer.username}
             viewerAvatar={viewer.avatarKey}
             viewerArt={viewer.avatarArt}
             identities={options}

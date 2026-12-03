@@ -20,7 +20,7 @@ export function PersonCard({ user, actions, note, compact }: { user: Person; act
   return (
     <article className={compact ? "flex items-center gap-3 py-2" : "panel flex gap-4 p-5"}>
       <Link href={`/u/${user.username}`} tabIndex={-1} aria-hidden>
-        <Avatar name={name} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size={compact ? "sm" : "md"} />
+        <Avatar seed={user.username} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size={compact ? "sm" : "md"} />
       </Link>
       <div className="min-w-0 flex-1">
         <Link href={`/u/${user.username}`} className="block truncate text-sm font-semibold hover:underline">

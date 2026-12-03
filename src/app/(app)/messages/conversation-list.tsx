@@ -28,7 +28,7 @@ export async function ConversationList({ viewer, activeId }: { viewer: Viewer; a
               aria-current={c.id === activeId ? "page" : undefined}
               className={cn("flex gap-3 px-4 py-3 hover:bg-sunken", c.id === activeId && "bg-sunken")}
             >
-              <Avatar name={name} imageKey={c.other?.profile?.avatarKey} art={c.other?.profile?.avatarArt} size="md" />
+              <Avatar seed={c.other?.username ?? "unavailable"} imageKey={c.other?.profile?.avatarKey} art={c.other?.profile?.avatarArt} size="md" />
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-2">
                   <span className={cn("truncate text-sm", c.unread ? "font-semibold" : "font-medium")}>{name}</span>

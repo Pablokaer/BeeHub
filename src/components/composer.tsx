@@ -22,14 +22,14 @@ type Suggestion = { handle: string; kind: string; name: string };
  * pick a post type, attach up to 4 images or a link, @mention people/projects/orgs.
  */
 export function Composer({
-  viewerName,
+  viewerUsername,
   viewerAvatar,
   viewerArt,
   identities,
   defaultActingAs = "user",
   placeholder = "Share an update, ask for help or start a discussion…",
 }: {
-  viewerName: string;
+  viewerUsername: string;
   viewerAvatar: string | null;
   viewerArt?: string | null;
   identities: Identity[];
@@ -112,7 +112,7 @@ export function Composer({
         className="flex flex-col gap-2.5"
       >
         <div className="flex gap-3">
-          <Avatar name={viewerName} imageKey={viewerAvatar} art={viewerArt} size="md" />
+          <Avatar seed={viewerUsername} imageKey={viewerAvatar} art={viewerArt} size="md" />
           <div className="relative flex-1">
             <label htmlFor="composer-body" className="sr-only">
               Post text

@@ -80,7 +80,7 @@ export default async function ReceivedApplicationsPage({ searchParams }: PagePro
             return (
               <li key={a.id} className="panel flex flex-col gap-3 p-4">
                 <div className="flex flex-wrap items-start gap-3">
-                  <Avatar name={name} imageKey={a.applicant.profile?.avatarKey} art={a.applicant.profile?.avatarArt} size="md" />
+                  <Avatar seed={a.applicant.username} imageKey={a.applicant.profile?.avatarKey} art={a.applicant.profile?.avatarArt} size="md" />
                   <div className="min-w-0 flex-1">
                     <Link href={`/u/${a.applicant.username}`} className="font-semibold hover:underline">
                       {name}

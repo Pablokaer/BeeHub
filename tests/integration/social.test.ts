@@ -10,7 +10,8 @@ import { createProject } from "@/server/projects";
 import { canMessage } from "@/server/messaging";
 import { getPublicProfile } from "@/server/profiles";
 import { fileReport, resolveReport } from "@/server/moderation";
-import { createUser, resetDb, viewerOf } from "../helpers";
+import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
+import { createOpportunity } from "@/server/opportunities";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
 
@@ -138,6 +139,38 @@ describe("Scenario F: posts and interactions", () => {
     expect(feed.items).toHaveLength(2);
     const latest = await getFeed(viewerOf(me), { mode: "latest" });
     expect(latest.items.map((i) => i.post.id)).toEqual([fp.id]);
+  });
+
+  it("puts opportunities and posts that match the viewer's profile tags first in For you", async () => {
+    const me = await createUser();
+    const friend = await createUser();
+    const stranger = await createUser();
+    await setSkills(me, ["React", "TypeScript"], { interests: ["Education"] });
+    await sendConnectionRequest(me, friend.id);
+    await respondToConnectionRequest(friend, me.id, true);
+
+    const unrelated = await createPost(stranger, post("Weekend hiking photos #outdoors"));
+    const interestPost = await createPost(stranger, post("Notes on teaching kids to code #education"));
+    const skillPost = await createPost(stranger, post("Tips for typing component props #typescript #react"));
+    const friendPost = await createPost(friend, post("Update from my friend"));
+    const opp = await createOpportunity(stranger, {
+      owner: "user", position: "frontend-developer", title: "Frontend developer for a study app",
+      description: "Help us build the web interface in React and TypeScript. Beginners welcome.",
+      category: "ENGINEERING", collaborationType: "VOLUNTEER", workMode: "REMOTE", compensationType: "NONE",
+      skills: ["React", "TypeScript"], topics: ["Education"], publish: true,
+    });
+
+    const feed = await getFeed(viewerOf(me));
+    const order = feed.items.map((i) => i.post.id);
+    const oppPost = feed.items.find((i) => i.post.opportunity?.id === opp.id)!;
+    // Matching opportunity, then a post with two matching skills, then the network, then an
+    // interest match; unrelated posts from strangers come last.
+    expect(order[0]).toBe(oppPost.post.id);
+    expect(oppPost.reason).toMatch(/^Matches your skills: (React|TypeScript), (React|TypeScript)$/);
+    expect(order.indexOf(skillPost.id)).toBeLessThan(order.indexOf(friendPost.id));
+    expect(order.indexOf(friendPost.id)).toBeLessThan(order.indexOf(interestPost.id));
+    expect(feed.items.find((i) => i.post.id === interestPost.id)!.reason).toBe("Related to your interests: Education");
+    expect(order.at(-1)).toBe(unrelated.id);
   });
 
   it("moderation removes reported content from public access", async () => {

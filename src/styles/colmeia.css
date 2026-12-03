@@ -185,14 +185,7 @@
   .cm-nav a[aria-current="page"] .cm-nav-badge { margin-inline-end: 12px; }
   /* Hive scene: bleeds to the frame's inner edge and closes the rail, as in the concept. */
   .cm-apiary { margin: auto -4px -6px; padding-top: 12px; overflow: hidden; clip-path: var(--cm-base); pointer-events: none; }
-  /* The artwork is 272 px wide: capped at 176 CSS px so it is only ever drawn at or below its native
-     resolution (up to 150 % display scaling) instead of being stretched soft across a wide rail. */
-  .cm-apiary img {
-    display: block; width: min(100%, 176px); height: auto; margin-inline: auto;
-    /* The art was cut to bleed edge to edge; once narrower than the rail, fade its sides into the panel. */
-    -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
-    mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
-  }
+  .cm-apiary img { display: block; width: 100%; height: auto; }
   .cm-queen { margin-top: 6px; display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 44px; padding: 4px; background: var(--c-sunken); border-top: 1px solid var(--c-line); font-size: 12px; font-weight: 700; }
   .cm-queen:hover { text-decoration: underline; text-underline-offset: 3px; }
 
@@ -235,11 +228,14 @@
   }
   .cm-hex::before { position: absolute; content: ""; inset: 2px; z-index: -1; clip-path: var(--cm-cell); background: #ffcf58; box-shadow: inset 0 3px #fff3a9, inset 0 -3px #d08a2c; }
   .cm-hex > img, .cm-hex > .cm-hex-initials {
+    grid-area: 1 / 1;
     width: calc(100% - var(--cm-ring, 8px));
     height: calc(100% - var(--cm-ring, 8px));
     clip-path: var(--cm-cell);
     object-fit: cover;
   }
+  .cm-avatar-fallback { z-index: 0; object-position: 50% 47%; }
+  .cm-avatar-primary { position: relative; z-index: 1; }
   .cm-hex > .cm-hex-initials { display: grid; place-items: center; font-weight: 700; line-height: 1; }
   /* Fixed boxes (≈1.07:1) so flex rows never stretch the cell. */
   .cm-hex-xs { width: 26px; height: 24px; --cm-ring: 5px; font-size: 9px; }
@@ -252,7 +248,9 @@
 
   /* Stepped square for projects and organizations. */
   .cm-logo { position: relative; isolation: isolate; display: inline-grid; place-items: center; flex: none; overflow: hidden; clip-path: var(--cm-base); background: var(--c-line-strong); }
-  .cm-logo > img, .cm-logo > span { width: calc(100% - 4px); height: calc(100% - 4px); clip-path: var(--cm-base); object-fit: cover; display: grid; place-items: center; }
+  .cm-logo > img, .cm-logo > span { grid-area: 1 / 1; width: calc(100% - 4px); height: calc(100% - 4px); clip-path: var(--cm-base); object-fit: cover; display: grid; place-items: center; }
+  .cm-entity-fallback { z-index: 0; }
+  .cm-entity-primary { position: relative; z-index: 1; }
 
   /* Small honeycomb badge for pixel glyphs. */
   .cm-glyph { position: relative; isolation: isolate; display: inline-grid; place-items: center; flex: none; width: 34px; height: 32px; clip-path: var(--cm-cell); background: var(--c-line-strong); }

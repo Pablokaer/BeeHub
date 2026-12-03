@@ -46,7 +46,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
             <ul className="flex flex-col gap-2">
               {likers.map((l) => (
                 <li key={l.user.username} className="flex items-center gap-2">
-                  <Avatar name={l.user.profile?.displayName ?? l.user.username} imageKey={l.user.profile?.avatarKey} art={l.user.profile?.avatarArt} size="xs" />
+                  <Avatar seed={l.user.username} imageKey={l.user.profile?.avatarKey} art={l.user.profile?.avatarArt} size="xs" />
                   <Link href={`/u/${l.user.username}`} className="truncate text-sm hover:underline">
                     {l.user.profile?.displayName}
                   </Link>

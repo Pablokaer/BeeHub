@@ -23,7 +23,7 @@ export function ownerOf(o: OwnerRef) {
   if (o.project) return { name: o.project.name, href: `/p/${o.project.slug}`, logo: <EntityLogo name={o.project.name} imageKey={o.project.logoKey} kind="project" size="md" /> };
   if (o.organization) return { name: o.organization.name, href: `/o/${o.organization.slug}`, logo: <EntityLogo name={o.organization.name} imageKey={o.organization.logoKey} kind="org" size="md" /> };
   const name = o.createdBy?.profile?.displayName ?? "A member";
-  return { name, href: o.createdBy ? `/u/${o.createdBy.username}` : "#", logo: <Avatar name={name} imageKey={o.createdBy?.profile?.avatarKey} art={o.createdBy?.profile?.avatarArt} size="md" /> };
+  return { name, href: o.createdBy ? `/u/${o.createdBy.username}` : "#", logo: <Avatar seed={o.createdBy?.username ?? "member"} imageKey={o.createdBy?.profile?.avatarKey} art={o.createdBy?.profile?.avatarArt} size="md" /> };
 }
 
 /** Compact one-line row used in sidebars and the landing page. */

@@ -1,0 +1,141 @@
+/* Landing page styles. The custom Turbopack CSS rule serves every stylesheet as global CSS,
+   so everything is nested under .landing to keep these names from leaking into the app. */
+.landing {
+  .hero { overflow: hidden; background: var(--c-canvas); color: var(--c-ink); }
+  .heroGrid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(420px, 1.1fr); gap: clamp(48px, 7vw, 100px); align-items: center; min-height: 670px; padding-block: clamp(56px, 7vw, 96px); }
+  .heroCopy { position: relative; z-index: 2; }
+  .eyebrow, .sectionKicker { margin: 0 0 18px; color: var(--c-signal); font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+  .eyebrow span { margin-right: 8px; color: var(--c-gold-shade); }
+  .hero h1 { max-width: 12ch; font-family: var(--font-plex-serif), serif; font-size: clamp(48px, 6vw, 78px); font-weight: 400; line-height: .98; letter-spacing: -.045em; }
+  .hero h1 em, .closingSection h2 em { color: var(--c-signal); font-weight: 500; }
+  .heroLead { max-width: 57ch; margin-top: 28px; color: var(--c-ink-2); font-size: clamp(16px, 1.4vw, 19px); line-height: 1.7; }
+  .heroActions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  .heroPromises { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-top: 28px; color: var(--c-ink-2); font-size: 13px; font-weight: 600; }
+  .heroPromises li { display: flex; align-items: center; gap: 7px; }
+  .heroPromises svg { width: 15px; color: var(--c-signal); }
+  .heroWorld { position: relative; min-height: 520px; }
+  .heroLandscape { position: absolute; inset: 24px 0 72px 28px; overflow: hidden; border: 6px solid var(--c-header); box-shadow: 12px 12px 0 var(--c-gold-shade); clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 16px), calc(100% - 16px) 100%, 16px 100%, 0 calc(100% - 16px), 0 16px); }
+  .heroLandscape img, .coverMosaic img, .journeyArt img { object-fit: cover; image-rendering: pixelated; }
+  .heroNote { position: absolute; top: 0; left: 0; z-index: 2; width: 210px; padding: 15px 18px; border: 3px solid var(--c-header); background: var(--c-surface); box-shadow: 6px 6px 0 var(--c-header); }
+  .heroNote span { display: block; color: var(--c-signal); font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+  .heroNote strong { display: block; margin-top: 4px; font-family: var(--font-pixelify), sans-serif; font-size: 19px; }
+  .avatarGathering { position: absolute; right: -6px; bottom: 14px; z-index: 3; display: flex; align-items: center; }
+  .avatarGathering img { width: 76px; height: 76px; margin-left: -13px; border: 4px solid var(--c-surface); outline: 3px solid var(--c-header); background: var(--c-surface); object-fit: cover; image-rendering: pixelated; clip-path: polygon(25% 7%, 75% 7%, 100% 50%, 75% 93%, 25% 93%, 0 50%); }
+  .avatarGathering span { max-width: 68px; margin-left: 12px; color: var(--c-header); font-family: var(--font-pixelify), sans-serif; font-size: 13px; line-height: 1.05; }
+  .heroBee { position: absolute; top: -26px; right: -40px; z-index: 3; width: 112px; transform: rotate(7deg); filter: drop-shadow(5px 6px 0 rgb(53 34 23 / .16)); }
+  .heroTicker { overflow: hidden; border-block: 3px solid var(--c-header); background: var(--c-gold); color: var(--c-header); }
+  .heroTicker div { display: flex; justify-content: center; gap: clamp(16px, 3vw, 42px); width: max-content; min-width: 100%; padding: 13px 20px; font-family: var(--font-pixelify), sans-serif; font-size: 13px; font-weight: 700; letter-spacing: .08em; }
+  .heroTicker i { color: var(--c-signal); font-style: normal; }
+  .liveSection { display: grid; grid-template-columns: minmax(260px, .7fr) minmax(0, 1.3fr); gap: clamp(50px, 8vw, 120px); padding-block: clamp(76px, 9vw, 124px); }
+  .liveSection > * { min-width: 0; }
+  .liveIntro h2, .sectionHeading h2, .journeyContent h2, .artHeading h2, .valuesSection h2 { font-family: var(--font-plex-serif), serif; font-size: clamp(36px, 4.3vw, 58px); font-weight: 400; line-height: 1.05; letter-spacing: -.035em; }
+  .liveIntro > p:not(.sectionKicker), .sectionHeading > p, .journeyLead, .valueCopy > p { margin-top: 22px; color: var(--c-ink-2); font-size: 16px; line-height: 1.7; }
+  .textLink { display: inline-flex; align-items: center; gap: 8px; margin-top: 28px; color: var(--c-signal); font-weight: 700; }
+  .textLink svg { width: 17px; }
+  .textLink:hover { text-decoration: underline; text-underline-offset: 5px; }
+  .opportunityBoard { align-self: start; border: 3px solid var(--c-header); background: var(--c-surface); box-shadow: 9px 9px 0 var(--c-gold); clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px); }
+  .boardTopline { display: flex; align-items: center; justify-content: space-between; padding: 15px 18px; border-bottom: 2px solid var(--c-header); background: var(--c-surface); font-family: var(--font-pixelify), sans-serif; font-weight: 700; }
+  .livePulse { display: inline-flex; align-items: center; gap: 6px; color: var(--c-signal); font-family: var(--font-plex-sans), sans-serif; font-size: 11px; text-transform: uppercase; }
+  .livePulse::before { width: 7px; height: 7px; border-radius: 50%; background: var(--c-signal); content: ""; }
+  .opportunityList li + li { border-top: 1px solid var(--c-line); }
+  .opportunityList li > a { padding: 17px 18px; }
+  .opportunityList li > a > span > span:first-child { display: block; overflow: visible; font-size: 15px; white-space: normal; }
+  .emptyOpportunities { padding: 40px 24px; color: var(--c-muted); text-align: center; }
+  .boardSkeleton { padding: 18px; }
+  .pathwaysSection { padding-block: clamp(76px, 9vw, 124px); border-block: 3px solid var(--c-header); background: var(--c-success-soft); }
+  .sectionHeading { display: grid; grid-template-columns: 1.2fr .8fr; gap: clamp(32px, 8vw, 120px); align-items: end; }
+  .sectionHeading h2 { max-width: 15ch; }
+  .sectionHeading > p { margin: 0 0 6px; }
+  .pathwayList { margin-top: 64px; border-top: 2px solid var(--c-header); }
+  .pathway { display: grid; grid-template-columns: 54px 36px minmax(0, 1fr) 24px; gap: 20px; align-items: center; padding: 25px 4px; border-bottom: 1px solid color-mix(in oklch, var(--c-header), transparent 55%); }
+  .pathway:hover { background: color-mix(in oklch, var(--c-surface), transparent 58%); }
+  .pathwayNumber { color: var(--c-signal); font-family: var(--font-pixelify), sans-serif; font-size: 14px; font-weight: 700; }
+  .pathway > svg { color: var(--c-header); }
+  .pathway > svg:last-child { width: 18px; color: var(--c-signal); }
+  .pathway div > p { color: var(--c-signal); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+  .pathway h3 { margin-top: 4px; font-size: clamp(20px, 2.1vw, 27px); font-weight: 700; }
+  .pathway div > span { display: block; max-width: 70ch; margin-top: 5px; color: var(--c-ink-2); font-size: 14px; }
+  .journeySection { display: grid; grid-template-columns: minmax(260px, .72fr) minmax(0, 1.28fr); gap: clamp(54px, 9vw, 130px); padding-block: clamp(80px, 10vw, 140px); }
+  .journeyArt { position: relative; min-height: 650px; overflow: hidden; border: 4px solid var(--c-header); background: var(--c-canvas); box-shadow: -12px 12px 0 var(--c-gold); }
+  .journeyArt img { object-position: center bottom; }
+  .journeyLead { max-width: 60ch; }
+  .journeyList { margin-top: 38px; }
+  .journeyList li { display: grid; grid-template-columns: 38px 34px 1fr; gap: 15px; padding: 20px 0; border-top: 1px solid var(--c-line); }
+  .journeyList li > span { padding-top: 3px; color: var(--c-signal); font-family: var(--font-pixelify), sans-serif; font-size: 12px; font-weight: 700; }
+  .journeyList li > svg { width: 20px; color: var(--c-gold-shade); }
+  .journeyList h3 { font-size: 17px; font-weight: 700; }
+  .journeyList p { max-width: 58ch; margin-top: 5px; color: var(--c-muted); font-size: 14px; line-height: 1.6; }
+  .artSection { overflow: hidden; padding-block: clamp(76px, 9vw, 120px); background: oklch(38% .075 330); color: #fff4d7; }
+  .artSection .sectionKicker { color: #ffc44c; }
+  .artHeading { display: grid; grid-template-columns: 1fr auto; gap: 36px; align-items: end; }
+  .artHeading h2 { max-width: 15ch; }
+  .avatarCloud { display: flex; padding-right: 14px; }
+  .avatarCloud img { width: 58px; height: 58px; margin-right: -14px; border: 3px solid #fff4d7; outline: 2px solid #352217; object-fit: cover; image-rendering: pixelated; clip-path: polygon(25% 7%, 75% 7%, 100% 50%, 75% 93%, 25% 93%, 0 50%); }
+  .coverMosaic { display: grid; grid-template-columns: repeat(12, 1fr); grid-auto-rows: 155px; gap: 12px; margin-top: 54px; }
+  .coverMosaic figure { position: relative; grid-column: span 4; overflow: hidden; border: 3px solid #352217; background: #352217; }
+  .coverMosaic figure:nth-child(1), .coverMosaic figure:nth-child(4) { grid-column: span 7; }
+  .coverMosaic figure:nth-child(2), .coverMosaic figure:nth-child(3) { grid-column: span 5; }
+  .coverMosaic img { transition: transform 500ms cubic-bezier(.16, 1, .3, 1); }
+  .coverMosaic figure:hover img { transform: scale(1.025); }
+  .coverMosaic figcaption { position: absolute; left: 10px; bottom: 10px; padding: 7px 9px; border: 2px solid #352217; background: #fff4d7; color: #352217; font-family: var(--font-pixelify), sans-serif; font-size: 12px; font-weight: 700; }
+  .valuesSection { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(48px, 10vw, 140px); padding-block: clamp(78px, 9vw, 120px); }
+  .valueCopy > p { margin-top: 0; }
+  .valueCopy ul { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; margin-top: 28px; }
+  .valueCopy li { display: flex; gap: 9px; align-items: center; font-size: 14px; font-weight: 700; }
+  .valueCopy svg { width: 16px; color: var(--c-signal); }
+  .closingSection { overflow: hidden; border-top: 3px solid #352217; background: #352217; color: #fff4d7; }
+  .closingInner { display: grid; grid-template-columns: 1.15fr .85fr; gap: 60px; align-items: center; min-height: 540px; padding-block: 76px; }
+  .closingSection .sectionKicker { color: #ffc44c; }
+  .closingSection h2 { font-family: var(--font-plex-serif), serif; font-size: clamp(42px, 5.4vw, 70px); font-weight: 400; line-height: 1.02; letter-spacing: -.04em; }
+  .closingSection h2 em { color: #ffc44c; }
+  .closingMark { position: relative; display: grid; place-items: center; min-height: 360px; background: #f8dfa0; clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%); }
+  .closingMark img { width: 76%; transform: rotate(-5deg); }
+  .closingMark p { position: absolute; bottom: 47px; display: flex; gap: 8px; align-items: center; padding: 9px 12px; border: 2px solid #352217; background: #fff4d7; color: #352217; font-size: 12px; font-weight: 700; }
+  .closingMark svg { width: 15px; color: #a8432a; }
+  @media (max-width: 960px) {
+    .heroGrid { grid-template-columns: 1fr; min-height: 0; }
+    .heroCopy { max-width: 720px; }
+    .heroWorld { min-height: 520px; }
+    .liveSection, .journeySection, .valuesSection { grid-template-columns: 1fr; }
+    .liveIntro { max-width: 680px; }
+    .journeyArt { min-height: 480px; }
+    .sectionHeading { grid-template-columns: 1fr; }
+    .sectionHeading > p { max-width: 680px; }
+  }
+  @media (max-width: 700px) {
+    .heroGrid { gap: 38px; padding-block: 46px 58px; }
+    .hero h1 { font-size: clamp(44px, 13vw, 62px); }
+    .heroWorld { min-height: 390px; }
+    .heroLandscape { inset: 18px 0 64px 12px; border-width: 4px; box-shadow: 7px 7px 0 var(--c-gold-shade); }
+    .heroNote { width: 176px; padding: 11px 13px; }
+    .heroNote strong { font-size: 16px; }
+    .heroBee { top: -20px; right: -30px; width: 82px; }
+    .avatarGathering { right: 3px; }
+    .avatarGathering img { width: 58px; height: 58px; margin-left: -10px; border-width: 3px; outline-width: 2px; }
+    .avatarGathering span { display: none; }
+    .heroTicker div { justify-content: flex-start; }
+    .liveSection { gap: 42px; }
+    .opportunityBoard { width: 100%; }
+    .opportunityList li > a { gap: 9px; padding-inline: 12px; }
+    .pathway { grid-template-columns: 36px 28px minmax(0, 1fr); gap: 12px; }
+    .pathway > svg:last-child { display: none; }
+    .pathway div > span { font-size: 13px; }
+    .journeyArt { min-height: 410px; }
+    .artHeading { grid-template-columns: 1fr; }
+    .avatarCloud { flex-wrap: wrap; gap: 3px; padding: 0; }
+    .avatarCloud img { margin: 0; }
+    .coverMosaic { grid-template-columns: 1fr; grid-auto-rows: 180px; }
+    .coverMosaic figure, .coverMosaic figure:nth-child(1), .coverMosaic figure:nth-child(2), .coverMosaic figure:nth-child(3), .coverMosaic figure:nth-child(4) { grid-column: 1; }
+    .valueCopy ul { grid-template-columns: 1fr; }
+    .closingInner { grid-template-columns: 1fr; }
+    .closingMark { min-height: 310px; }
+  }
+  @media (max-width: 390px) {
+    .heroPromises { display: grid; gap: 8px; }
+    .heroWorld { min-height: 340px; }
+    .heroNote { width: 158px; }
+    .avatarGathering img { width: 52px; height: 52px; }
+    .journeyList li { grid-template-columns: 30px 26px 1fr; gap: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .coverMosaic img { transition: none; } .coverMosaic figure:hover img { transform: none; } }
+}

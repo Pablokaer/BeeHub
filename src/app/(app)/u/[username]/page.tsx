@@ -98,7 +98,7 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
           <div className="cm-hero-body">
             <div className="cm-hero-top">
               <div className="cm-hero-id">
-                <Avatar name={p.displayName} imageKey={p.avatarKey} art={p.avatarArt} size="xl" />
+                <Avatar seed={p.username} imageKey={p.avatarKey} art={p.avatarArt} size="xl" />
                 <div className="cm-hero-who">
                   <h1 id="profile-name">{p.displayName}</h1>
                   <p className="mt-1 text-[13px] text-muted [overflow-wrap:anywhere]">
@@ -392,5 +392,5 @@ function AboutTab({ p }: { p: Profile }) {
 async function ProfilePosts({ viewer, userId, name }: { viewer: Viewer | null; userId: string; name: string }) {
   const { items } = await listPostsFor(viewer, { authorId: userId, asSelfOnly: true }, { take: 10 });
   if (items.length === 0) return <EmptyTile>{name.split(" ")[0]} hasn&apos;t posted yet.</EmptyTile>;
-  return <PostList posts={items} signedIn={!!viewer} tiles />;
+  return <PostList posts={items} signedIn={!!viewer} />;
 }

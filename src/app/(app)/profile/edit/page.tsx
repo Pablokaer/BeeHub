@@ -29,7 +29,7 @@ export default async function EditProfilePage({ searchParams }: PageProps<"/prof
           Welcome aboard! Add a few skills and what you&apos;re open to — that&apos;s what lets the right projects find you.
         </FormAlert>
       )}
-      <ProfileForm data={data} />
+      <ProfileForm data={data} username={viewer.username} />
       <ExperienceEditor items={data.experiences} />
       <EducationEditor items={data.educations} />
     </div>

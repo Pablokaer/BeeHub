@@ -36,7 +36,7 @@ export default async function OrgMembersPage({ params }: PageProps<"/orgs/[slug]
             const manageable = canManage && m.user.id !== viewer.id && canManageMember(role, m.role);
             return (
               <li key={m.user.id} className="flex flex-wrap items-center gap-3 py-3">
-                <Avatar name={name} imageKey={m.user.profile?.avatarKey} art={m.user.profile?.avatarArt} size="sm" />
+                <Avatar seed={m.user.username} imageKey={m.user.profile?.avatarKey} art={m.user.profile?.avatarArt} size="sm" />
                 <div className="min-w-0 flex-1">
                   <Link href={`/u/${m.user.username}`} className="text-sm font-medium hover:underline">
                     {name}

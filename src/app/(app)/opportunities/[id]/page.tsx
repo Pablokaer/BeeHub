@@ -245,7 +245,7 @@ async function Candidates({ opportunityId }: { opportunityId: string }) {
             const name = user.profile?.displayName ?? user.username;
             return (
               <li key={user.id} className="flex items-start gap-2.5">
-                <Avatar name={name} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size="sm" />
+                <Avatar seed={user.username} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size="sm" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <Link href={`/u/${user.username}`} className="truncate text-sm font-medium hover:underline">

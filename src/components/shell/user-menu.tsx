@@ -42,7 +42,7 @@ export function UserMenu({ name, username, avatarKey, avatarArt, items }: { name
         onClick={() => setOpen((o) => !o)}
         className="cm-header-button px-1"
       >
-        <Avatar name={name} imageKey={avatarKey} art={avatarArt} size="sm" />
+        <Avatar seed={username} imageKey={avatarKey} art={avatarArt} size="sm" />
         <span className="sr-only">Account menu for {name}</span>
       </button>
       {open && (
