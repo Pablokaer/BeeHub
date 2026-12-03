@@ -1,11 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), sendMail: vi.fn(), error: vi.fn() }));
-vi.mock("@/server/db", () => ({ db: { emailOutbox: { create: mocks.create, update: mocks.update } } }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), sendMail: vi.fn(), error: vi.fn(), warn: vi.fn(), findSuppression: vi.fn() }));
+vi.mock("@/server/db", () => ({ db: { emailOutbox: { create: mocks.create, update: mocks.update }, emailSuppression: { findUnique: mocks.findSuppression } } }));
 vi.mock("@/server/env", () => ({ env: () => ({ NODE_ENV: "production", SMTP_URL: "smtp://test.invalid", MAIL_FROM: "app@test.invalid" }) }));
-vi.mock("@/server/logger", () => ({ logger: { error: mocks.error } }));
+vi.mock("@/server/logger", () => ({ logger: { error: mocks.error, warn: mocks.warn } }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: mocks.sendMail }) } }));
 import { sendEmail } from "@/server/mail/mailer";
-beforeEach(() => { vi.resetAllMocks(); mocks.create.mockResolvedValue({ id: "mail-1" }); });
+beforeEach(() => { vi.resetAllMocks(); mocks.create.mockResolvedValue({ id: "mail-1" }); mocks.findSuppression.mockResolvedValue(null); });
 it("delivers the recovery link without persisting its bearer token in production", async () => {
   const text = "https://app.test/reset?token=secret-recovery-token";
   await sendEmail({ to: "member@test.invalid", kind: "password-reset", subject: "Reset", text });

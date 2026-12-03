@@ -148,7 +148,7 @@ Weights add up to 100 (required skills 40, availability 15, topics 10, interests
 Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules.
 
 ### Notifications and email
-Services create notifications as side effects of actions. Emails are written to a database **outbox** first; with `SMTP_URL` they are delivered, otherwise they stay readable at `/dev/mailbox` in development. Digests are sent by `npm run notifications:email` or `POST /api/cron/notification-emails` (protected by `CRON_SECRET`). Expired rate-limit counters are deleted by `POST /api/cron/purge-rate-limits` (same secret); schedule it daily.
+Services create notifications as side effects of actions. Emails are written to a database **outbox** first; with `SMTP_URL` they are delivered, otherwise they stay readable at `/dev/mailbox` in development. See [Production email](#production-email) for deployment. Digests are sent by `npm run notifications:email` or `POST /api/cron/notification-emails` (protected by `CRON_SECRET`). Expired rate-limit counters are deleted by `POST /api/cron/purge-rate-limits` (same secret); schedule it daily.
 
 ### Protection
 Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
@@ -191,10 +191,39 @@ npm run dev                     # http://localhost:3000
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
-| `SMTP_URL` / `MAIL_FROM` | Email delivery (leave `SMTP_URL` empty to use the dev mailbox) |
+| `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
+| `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
+| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `LOG_LEVEL` | Structured log level |
 | `CRON_SECRET` | Protects the scheduled job endpoints (notification emails, rate-limit purge) |
+
+### Production email
+
+In production the app **refuses to start** unless `SMTP_URL` is set and `MAIL_FROM` is a real address (not `example.com`, `*.local`, `*.test`, ...). Checklist:
+
+1. Choose a transactional provider (Amazon SES, Postmark, Resend, ...) and verify your sending domain.
+2. Publish the provider's **SPF** and **DKIM** records and a **DMARC** record (start with `p=none` and read the reports, then tighten).
+3. Set `MAIL_FROM` to an address on the verified domain, for example `BeeHub <no-reply@mail.yourdomain.com>`.
+4. Set `SMTP_URL` to the provider's SMTP credentials: `smtps://USER:PASSWORD@host:465` (implicit TLS) or `smtp://USER:PASSWORD@host:587` (STARTTLS). URL-encode special characters.
+5. Set `EMAIL_WEBHOOK_SECRET` and configure the provider to report bounces and complaints (below).
+6. `MAIL_TRANSPORT=log` is **only for test environments** (the e2e suite and the local `docker compose` stack set it). It records mail in the outbox and sends nothing, so verification and reset links never reach members.
+
+Production outbox rows keep no email body. Sending is currently inline (no queue or retries yet; tracked separately).
+
+**Suppression list.** Addresses in `EmailSuppression` (reason `BOUNCE`, `COMPLAINT` or `MANUAL`) are never sent to. This includes transactional security mail (verification, password reset, failed-login alerts): mailing a hard-bounced or complaining address harms the domain's reputation, and the member cannot read it anyway. Skipped mail is recorded in `EmailOutbox` with status `SUPPRESSED`. To lift a suppression after the member fixes their mailbox, delete the row; to block an address by hand, insert it with reason `MANUAL`.
+
+**Bounce and complaint webhook.** `POST /api/webhooks/email-events` with `Authorization: Bearer $EMAIL_WEBHOOK_SECRET` (401 without a bearer token, 403 for a wrong one or when no secret is configured):
+
+```json
+{ "events": [ { "type": "bounce", "email": "a@b.com", "permanent": true }, { "type": "complaint", "email": "c@d.com" } ] }
+```
+
+Only permanent bounces (`permanent: true`) and complaints suppress; soft bounces are acknowledged and ignored. The endpoint is provider-agnostic and there is no native adapter yet (follow-up work). Map provider payloads with a small relay or the provider's webhook transform:
+
+- **Amazon SES**: SNS topic for bounce and complaint notifications, subscribed to a Lambda. For `notificationType: "Bounce"`, map only `bounce.bounceType === "Permanent"` (never `Transient` or `Undetermined`) and each `bounce.bouncedRecipients[].emailAddress` to `bounce` events with `permanent: true`; for `notificationType: "Complaint"`, map each `complaint.complainedRecipients[].emailAddress` to a `complaint` event.
+- **Postmark**: bounce webhook with `Type` `HardBounce` or `BadEmailAddress` maps to `bounce` with `permanent: true` (not `Blocked`, which usually means the receiving server rejected the sender, not that the address is dead); `Type` `SpamComplaint` (or the spam complaint webhook) maps to `complaint`; the address is in `Email`.
+- **Resend**: `email.bounced` with `data.bounce.type === "Permanent"` maps to a permanent bounce; `email.complained` maps to `complaint`; recipients are in `data.to[]`.
 
 ### Demo data
 

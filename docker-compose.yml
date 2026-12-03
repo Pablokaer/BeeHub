@@ -33,7 +33,9 @@ services:
       DATABASE_URL: postgresql://hub:hub@db:5432/collab_hub
       APP_URL: http://localhost:3000
       REQUIRE_EMAIL_VERIFICATION: "true"
-      # Set a real SMTP server to deliver emails; otherwise they stay in the EmailOutbox table.
+      # Local stack only: record emails in the EmailOutbox table instead of sending them. A real
+      # deployment removes MAIL_TRANSPORT and sets SMTP_URL and a MAIL_FROM on its verified domain.
+      MAIL_TRANSPORT: log
       SMTP_URL: ""
       MAIL_FROM: "Collab Hub <no-reply@example.com>"
       CRON_SECRET: change-me

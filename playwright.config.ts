@@ -34,6 +34,8 @@ export default defineConfig({
       APP_URL: `http://localhost:${PORT}`,
       RATE_LIMIT_MULTIPLIER: "100",
       TRUSTED_PROXY_HOPS: "0",
+      // Production mode refuses to start without SMTP; e2e reads mail from the outbox instead.
+      MAIL_TRANSPORT: "log",
       UPLOAD_DIR: "./storage/e2e-uploads",
       LOG_LEVEL: "warn",
     },

@@ -343,7 +343,14 @@ enum EmailStatus {
   QUEUED
   SENT
   FAILED
-  LOGGED // no transport configured (development)
+  LOGGED // no transport configured (development) or MAIL_TRANSPORT=log
+  SUPPRESSED // recipient is on the suppression list (hard bounce, complaint or manual); not sent
+}
+
+enum EmailSuppressionReason {
+  BOUNCE
+  COMPLAINT
+  MANUAL
 }
 
 // ───────────────────────────── Identity & auth ─────────────────────────────
@@ -1159,6 +1166,15 @@ model EmailOutbox {
 
   @@index([createdAt])
   @@index([to])
+}
+
+/// Addresses we must not send to again. Lowercased and unique.
+model EmailSuppression {
+  id        String                 @id @default(cuid())
+  address   String                 @unique
+  reason    EmailSuppressionReason
+  source    String
+  createdAt DateTime               @default(now())
 }
 
 model RateLimit {
