@@ -242,7 +242,9 @@ npm run worker                  # second terminal: background jobs (emails, foll
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string |
+| `DATABASE_URL` | PostgreSQL connection string (the app role in production) |
+| `MIGRATION_DATABASE_URL` | Connection string for `prisma migrate` (the migration role); falls back to `DATABASE_URL`. See [Database connections, roles and shutdown](#database-connections-roles-and-shutdown) |
+| `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size and connect, statement and idle-in-transaction timeouts per process |
 | `APP_URL` | Public base URL (links in emails, metadata) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
@@ -256,6 +258,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `LOG_LEVEL` | Structured log level |
 | `AUDIT_LOG_RETENTION_DAYS` | Days audit log entries are kept before the daily purge deletes them (default 365; `0` keeps them forever; otherwise 183 to 3650, the minimum being the 6-month legal floor for access logs under Marco Civil art. 15); see [Data retention](#data-retention) |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
+| `WORKER_SHUTDOWN_TIMEOUT_MS` | Longest the worker waits for its current batch on SIGTERM (default 25000) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 | `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default |
 
@@ -312,6 +315,62 @@ S3 settings (production refuses to start with `STORAGE_DRIVER=s3` and no bucket 
 
 **Moving existing files to S3.** Set the `S3_*` variables (keep `STORAGE_DRIVER=local` for now) and run `npm run storage:migrate -- --dry-run`, then `npm run storage:migrate`. It copies every file referenced by a `MediaAsset` row from `UPLOAD_DIR` to the bucket, skips objects already there with the same size (so it is safe to re-run), and prints a summary (`copied`, `skipped`, `missing`, `failed`; exit code 1 on failures; `--verbose` lists every key). Then switch to `STORAGE_DRIVER=s3`, restart, and run it once more to pick up uploads made in between. Keep the local files until you have checked the site.
 
+### Database connections, roles and shutdown
+
+**Pool and timeouts.** Each process (app server or worker) opens one bounded `pg` pool (`src/server/db.ts`), and every pooled session gets server-side limits, so one slow query or an abandoned transaction cannot hold a connection and its locks forever:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_POOL_MAX` | `10` | Most connections one process opens. Keep (app instances + workers) × this below the server's `max_connections`, leaving room for migrations and admin sessions |
+| `DATABASE_CONNECT_TIMEOUT_MS` | `5000` | A connection attempt fails after this instead of hanging |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | `15000` | `statement_timeout`: Postgres cancels a statement that runs longer (error `57014`) |
+| `DATABASE_IDLE_TX_TIMEOUT_MS` | `10000` | `idle_in_transaction_session_timeout`: Postgres ends a session that sits idle inside an open transaction |
+
+For the two session timeouts, `0` = don't set it (the server/role default applies, e.g. the `ALTER ROLE ... SET` values below); `DATABASE_CONNECT_TIMEOUT_MS=0` waits indefinitely. The worker reads the same variables; give it a longer `DATABASE_STATEMENT_TIMEOUT_MS` only if a job really needs one (scheduled tasks should work in bounded chunks instead). Migrations run through the Prisma CLI on their own connection and are not affected.
+
+**Roles.** Run migrations and the app as different database roles: the migration role owns the schema and can change it; the app role can only read and write rows. Point `MIGRATION_DATABASE_URL` at the migration role (it is used by `prisma migrate` and the other Prisma CLI commands, see `prisma.config.ts`) and `DATABASE_URL` at the app role. Without `MIGRATION_DATABASE_URL` the CLI falls back to `DATABASE_URL`, which is what local development and `docker compose` do (both use the `hub` superuser). Create the roles once, as a superuser, on the production database (here `collab_hub`; use your own passwords and database name):
+
+```sql
+-- Migration role: owns the database and the public schema, so it can create tables and the
+-- citext / pg_trgm extensions (trusted extensions, no superuser needed).
+CREATE ROLE beehub_migrator LOGIN PASSWORD 'change-me';
+-- App role: rows only. The connection limit is a backstop for DATABASE_POOL_MAX across instances.
+CREATE ROLE beehub_app LOGIN PASSWORD 'change-me' CONNECTION LIMIT 100;
+
+ALTER DATABASE collab_hub OWNER TO beehub_migrator;
+REVOKE ALL ON DATABASE collab_hub FROM PUBLIC;
+GRANT CONNECT ON DATABASE collab_hub TO beehub_app;
+
+\connect collab_hub
+ALTER SCHEMA public OWNER TO beehub_migrator;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO beehub_app;
+
+-- Tables and sequences the migration role creates from now on.
+ALTER DEFAULT PRIVILEGES FOR ROLE beehub_migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO beehub_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE beehub_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO beehub_app;
+
+-- An existing database migrated by another role: hand its objects over, then grant on them.
+-- REASSIGN OWNED BY hub TO beehub_migrator;   -- run as a superuser, once per old owner
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO beehub_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO beehub_app;
+-- The app never reads Prisma's migration history.
+REVOKE ALL ON TABLE public."_prisma_migrations" FROM beehub_app;  -- skip on an empty database
+
+-- Defence in depth: the same limits as the app's defaults, even for a client that does not set them.
+ALTER ROLE beehub_app SET statement_timeout = '15s';
+ALTER ROLE beehub_app SET idle_in_transaction_session_timeout = '10s';
+```
+
+Then deploy with `MIGRATION_DATABASE_URL=postgresql://beehub_migrator:…@host/collab_hub` for the migration step only, and `DATABASE_URL=postgresql://beehub_app:…@host/collab_hub` for the app and the worker. Run migrations as `beehub_migrator` from then on, so the default privileges cover every new table. Advisory locks (scheduled tasks) and `pg_trgm` search need no extra grants. Check the split with `psql "$DATABASE_URL" -c 'CREATE TABLE t (id int)'`, which must fail with `permission denied for schema public`.
+
+**Graceful shutdown.** On SIGTERM or SIGINT:
+
+- **App server** (`node server.js` or `next start`): Next.js stops accepting connections and finishes in-flight requests and pending `after()` callbacks. Meanwhile the readiness probe (`/api/health/ready` and its alias `/api/health`) answers `503 {"status":"stopping"}` while liveness (`/api/health/live`) stays 200, so load balancers stop routing to the instance. Once requests have drained, the database pool is closed (`$disconnect`, at most 5 s; `src/server/shutdown.ts`, installed by `src/instrumentation.ts`) and the process exits. Give the platform a grace period of 10 to 30 s before it kills the process (`stop_grace_period` in `docker-compose.yml`, `terminationGracePeriodSeconds` on Kubernetes).
+- **Worker** (`npm run worker`): claims no new jobs, finishes the current batch, closes the pool and exits. A batch still running after `WORKER_SHUTDOWN_TIMEOUT_MS` (default 25 s; keep it below the grace period) is abandoned with exit code 1; its `RUNNING` jobs are released by the stuck-job reclaim and retried.
+
 ### Demo data
 
 `npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin, sees `/moderation`).
@@ -334,7 +393,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
-| `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE` tune it) |
+| `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
@@ -389,6 +448,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
 - Health probes: `GET /api/health/live` (process up, no database access) for container liveness/restart checks; `GET /api/health/ready` (database reachable and no unfinished migration; otherwise 503 with `{"status":"error","db":"unavailable"}` or `{"status":"error","migrations":"pending"}`) for load balancer, uptime and post-deploy smoke checks. `/api/health` is an alias of `ready`.
 - Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
+- Production database: run migrations as a separate migration role (`MIGRATION_DATABASE_URL`) and the app and worker as a least-privilege app role, and size `DATABASE_POOL_MAX` for the number of processes; see [Database connections, roles and shutdown](#database-connections-roles-and-shutdown). Allow a 10 to 30 s stop grace period for the graceful shutdown.
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
