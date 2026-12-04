@@ -59,7 +59,7 @@ describe("profiles", () => {
     if (hidden.restricted) throw new Error("expected a full profile");
     expect(hidden.location).toBeNull();
     expect(hidden.connectionCount).toBeNull();
-    expect(await getPublicProfile(null, "ana")).toMatchObject({ restricted: true, displayName: "Ana Souza" });
+    expect(await getPublicProfile(null, "ana")).toEqual({ restricted: true, username: "ana" });
     expect(await getPublicProfile(null, "nobody")).toBeNull();
   });
 
