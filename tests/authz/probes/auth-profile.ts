@@ -376,11 +376,14 @@ const profile: ProbeTable = {
   },
   "PROF-14": {
     subjects: { ...PROFILE_SUBJECTS, "BLK (T↔viewer)": [] },
-    // A members-only author's card on a public post.
+    // A members-only author's card on a public post: the full card, or the "BeeHub member"
+    // placeholder (no username, no headline) a signed-out visitor gets (GH-20).
     run: (k) => asProfile(k, { profile: { visibility: "MEMBERS" } }, async (t, v) => {
       const post = await mkPost({ authorId: t.id });
       const p = await getPost(v as never, post.id);
-      return p?.author.profile?.headline ? "A" : "N";
+      if (!p) return "N";
+      if (p.author.profile?.headline) return "A";
+      return p.author.username === "" ? "R" : "N";
     }),
     custom: {
       // "mostly A*": blocked users stay visible in team lists (§20a); their posts are hidden.

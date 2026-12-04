@@ -20,6 +20,7 @@ import { blockedUserIds } from "./authz";
 import { publicOpportunityWhere } from "./opportunity-visibility";
 import { hydratePostIds, visiblePostSql } from "./posts";
 import { opportunityCardSelect, orgCardSelect, projectCardSelect, userCardSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 import type { Viewer } from "./auth/types";
 
 /**
@@ -27,7 +28,9 @@ import type { Viewer } from "./auth/types";
  * Free text is split into terms; every term must match a name/description field or a
  * tag (AND of ORs). Text columns are backed by pg_trgm GIN indexes, so ILIKE stays fast.
  * Posts are the exception: they use the full-text "searchVector" column (see searchPosts).
- * Private data (hidden profiles, private projects, hidden locations) is filtered here.
+ * Private data (hidden profiles, private projects, hidden locations) is filtered here;
+ * members-only people that still appear (opportunity creators, post authors) are
+ * redacted for signed-out viewers by `redactPeople`.
  */
 
 export function terms(q: string | undefined) {
@@ -108,7 +111,7 @@ export async function searchPeople(viewer: Viewer | null, f: PeopleFilters) {
     take,
     select: { ...userCardSelect, skills: { where: { kind: "SKILL" }, take: 6, select: { tag: { select: { slug: true, name: true } } } } },
   });
-  return pageOf(rows, page);
+  return pageOf(redactPeople(viewer, rows), page);
 }
 
 // ───────────── Projects ─────────────
@@ -282,13 +285,13 @@ export async function searchOpportunities(viewer: Viewer | null, f: OpportunityF
         }) as MatchResult | null,
       }))
       .sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0));
-    return pageOf(scored.slice(skip, skip + take), page);
+    return pageOf(redactPeople(viewer, scored.slice(skip, skip + take)), page);
   }
 
   const orderBy: Prisma.OpportunityOrderByWithRelationInput[] =
     f.sort === "deadline" ? [{ deadline: { sort: "asc", nulls: "last" } }, { publishedAt: "desc" }] : [{ publishedAt: "desc" }];
   const rows = await db.opportunity.findMany({ where, orderBy, skip, take, select });
-  return pageOf(rows.map((r) => ({ ...r, match: null as MatchResult | null })), page);
+  return pageOf(redactPeople(viewer, rows.map((r) => ({ ...r, match: null as MatchResult | null }))), page);
 }
 
 // ───────────── Posts ─────────────

@@ -15,6 +15,8 @@ import { rateLimit } from "./security/rate-limit";
 import { setPostTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
+import { redactPeople } from "./person-visibility";
+import { personSelect } from "./selects";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
 
 /** Followers notified per background job; the job enqueues the next page until all are reached. */
@@ -35,7 +37,7 @@ const postCore = {
   authorId: true,
   organizationId: true,
   projectId: true,
-  author: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, headline: true, avatarKey: true, avatarArt: true } } } },
+  author: { select: personSelect },
   organization: { select: { id: true, slug: true, name: true, logoKey: true, status: true } },
   project: { select: { id: true, slug: true, name: true, logoKey: true, status: true, visibility: true } },
   opportunity: {
@@ -108,7 +110,10 @@ export type HydratedPost = Omit<PostRow, "repostOf"> & {
   canDelete: boolean;
 };
 
-/** Adds viewer-specific state and hides reposted content that is no longer visible. */
+/**
+ * Adds viewer-specific state and hides reposted content that is no longer visible.
+ * Members-only authors are replaced by a placeholder for signed-out viewers.
+ */
 export async function hydratePosts(viewer: Viewer | null, posts: PostRow[]): Promise<HydratedPost[]> {
   if (posts.length === 0) return [];
   const ids = [...new Set([...posts.map((p) => p.id), ...posts.flatMap((p) => (p.repostOf ? [p.repostOf.id] : []))])];
@@ -125,7 +130,7 @@ export async function hydratePosts(viewer: Viewer | null, posts: PostRow[]): Pro
   const saved = new Set(saves.map((s) => s.postId));
   const pAdmin = new Set(adminProjects.map((p) => p.projectId));
   const oAdmin = new Set(adminOrgs.map((o) => o.organizationId));
-  return posts.map((p) => {
+  return redactPeople(viewer, posts.map((p) => {
     const repostVisible = p.repostOf ? isCoreVisible(p.repostOf, blocked) : false;
     return {
       ...p,
@@ -139,7 +144,7 @@ export async function hydratePosts(viewer: Viewer | null, posts: PostRow[]): Pro
         !!viewer &&
         (p.authorId === viewer.id || (p.projectId ? pAdmin.has(p.projectId) : false) || (p.organizationId ? oAdmin.has(p.organizationId) : false)),
     };
-  });
+  }));
 }
 
 async function storeMentions(tx: Tx, container: { postId: string } | { commentId: string }, handles: string[]) {
@@ -328,13 +333,13 @@ export async function listComments(viewer: Viewer | null, postId: string) {
     take: 500,
     select: {
       id: true, body: true, parentId: true, createdAt: true, authorId: true,
-      author: { select: { username: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } } } },
+      author: { select: personSelect },
       mentions: { select: { handle: true, userId: true, organizationId: true, projectId: true } },
     },
   });
   const top = comments.filter((c) => !c.parentId);
   const replies = comments.filter((c) => c.parentId);
-  return top.map((c) => ({ ...c, replies: replies.filter((r) => r.parentId === c.id) }));
+  return redactPeople(viewer, top.map((c) => ({ ...c, replies: replies.filter((r) => r.parentId === c.id) })));
 }
 
 export async function toggleLike(actor: Actor, postId: string) {
@@ -488,11 +493,12 @@ async function listTagPosts(viewer: Viewer | null, slug: string, blocked: string
 }
 
 /** Members who liked a post (visible to anyone who can see the post). */
-export async function listLikers(postId: string, take = 50) {
-  return db.reaction.findMany({
+export async function listLikers(viewer: Viewer | null, postId: string, take = 50) {
+  const rows = await db.reaction.findMany({
     where: { postId, user: { status: "ACTIVE" } },
     orderBy: { createdAt: "desc" },
     take,
-    select: { user: { select: { username: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } } } } },
+    select: { user: { select: personSelect } },
   });
+  return redactPeople(viewer, rows);
 }

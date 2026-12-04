@@ -12,7 +12,8 @@ import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
-import { opportunityCardSelect } from "./selects";
+import { opportunityCardSelect, personSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
   await assertHandleAvailable(input.slug, "slug");
@@ -105,7 +106,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
         orderBy: [{ role: "asc" }, { createdAt: "asc" }],
         select: {
           role: true, title: true,
-          user: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, headline: true, avatarKey: true, avatarArt: true } } } },
+          user: { select: personSelect },
         },
       },
     },
@@ -134,7 +135,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
     partnershipsFor({ organizationId: org.id }, "ACTIVE"),
   ]);
 
-  return {
+  return redactPeople(viewer, {
     org: { ...org, members: org.members.filter((m) => m.user.status === "ACTIVE") },
     viewerRole,
     projects,
@@ -142,7 +143,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
     followers,
     followStatus,
     partners,
-  };
+  });
 }
 
 

@@ -35,7 +35,8 @@ async function RedirectIfSignedIn() {
 
 async function LiveOpportunities() {
   await connection();
-  const items = await latestOpportunities(3);
+  // The landing page is only shown to signed-out visitors (RedirectIfSignedIn).
+  const items = await latestOpportunities(null, 3);
   if (items.length === 0) return <p className={styles.emptyOpportunities}>No open opportunities yet. Join the hive and be the first to publish what your project needs.</p>;
   return <ul className={styles.opportunityList}>{items.map((opportunity) => <li key={opportunity.id}><OpportunityRow opportunity={opportunity} /></li>)}</ul>;
 }

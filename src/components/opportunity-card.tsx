@@ -8,6 +8,8 @@ import { Avatar, EntityLogo } from "./ui/avatar";
 import { Badge, TagList } from "./ui/misc";
 import { MatchBadge } from "./match";
 import { findPosition } from "@/lib/positions";
+import { personHref, personName } from "@/lib/people";
+import { MaybeLink } from "./person-link";
 
 type Opp = Pick<OpportunityCardData, "id" | "title" | "collaborationType" | "workMode" | "location" | "isPaid" | "status" | "publishedAt" | "createdAt" | "project" | "organization" | "createdBy"> &
   Partial<Pick<OpportunityCardData, "tags" | "experienceLevel" | "deadline" | "_count" | "compensation" | "position">>;
@@ -22,8 +24,8 @@ type OwnerRef = {
 export function ownerOf(o: OwnerRef) {
   if (o.project) return { name: o.project.name, href: `/p/${o.project.slug}`, logo: <EntityLogo name={o.project.name} imageKey={o.project.logoKey} kind="project" size="md" /> };
   if (o.organization) return { name: o.organization.name, href: `/o/${o.organization.slug}`, logo: <EntityLogo name={o.organization.name} imageKey={o.organization.logoKey} kind="org" size="md" /> };
-  const name = o.createdBy?.profile?.displayName ?? "A member";
-  return { name, href: o.createdBy ? `/u/${o.createdBy.username}` : "#", logo: <Avatar seed={o.createdBy?.username ?? "member"} imageKey={o.createdBy?.profile?.avatarKey} art={o.createdBy?.profile?.avatarArt} size="md" /> };
+  const name = o.createdBy ? personName(o.createdBy) : "A member";
+  return { name, href: o.createdBy ? personHref(o.createdBy) : null, logo: <Avatar seed={o.createdBy?.username ?? "member"} imageKey={o.createdBy?.profile?.avatarKey} art={o.createdBy?.profile?.avatarArt} size="md" /> };
 }
 
 /** Compact one-line row used in sidebars and the landing page. */
@@ -49,9 +51,9 @@ export function OpportunityCard({ opportunity: o, match, showStatus }: { opportu
   const skills = (o.tags ?? []).filter((t) => t.kind === "SKILL").map((t) => t.tag);
   return (
     <article className="panel flex gap-3 p-4 transition-colors hover:border-line-strong">
-      <Link href={owner.href} className="shrink-0" tabIndex={-1} aria-hidden>
+      <MaybeLink href={owner.href} className="shrink-0" tabIndex={-1} aria-hidden>
         {owner.logo}
-      </Link>
+      </MaybeLink>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
           <div className="min-w-0">
@@ -73,9 +75,9 @@ export function OpportunityCard({ opportunity: o, match, showStatus }: { opportu
               </Link>
             </h3>
             <p className="text-[13px] text-muted">
-              <Link href={owner.href} className="link-subtle">
+              <MaybeLink href={owner.href} className="link-subtle">
                 {owner.name}
-              </Link>{" "}
+              </MaybeLink>{" "}
               · {timeAgo(o.publishedAt ?? o.createdAt)}
             </p>
           </div>

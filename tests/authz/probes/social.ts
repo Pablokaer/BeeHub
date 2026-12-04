@@ -141,7 +141,7 @@ const post: ProbeTable = withSubjects(POST_SUBJECTS, {
       await toggleLike(liker, p.id);
       if (k === "BLK") await block(liker.id, a!.id);
       if (!(await getPost(a as never, p.id))) return "N";
-      return (await listLikers(p.id)).some((l) => l.user.username === liker.username) ? "A" : "N";
+      return (await listLikers(a as never, p.id)).some((l) => l.user.username === liker.username) ? "A" : "N";
     }),
   },
   "POST-16": {

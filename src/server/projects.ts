@@ -11,7 +11,8 @@ import { setProjectTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
-import { opportunityCardSelect, projectCardSelect } from "./selects";
+import { opportunityCardSelect, personSelect, projectCardSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
 
 function projectData(input: z.infer<typeof projectSchema>) {
@@ -111,12 +112,12 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
       tags: { select: { kind: true, tag: { select: { slug: true, name: true } } } },
       images: { orderBy: { position: "asc" } },
       organization: { select: { id: true, slug: true, name: true, logoKey: true, status: true } },
-      createdBy: { select: { username: true, status: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true } } } },
+      createdBy: { select: personSelect },
       members: {
         orderBy: [{ role: "asc" }, { joinedAt: "asc" }],
         select: {
           role: true, title: true, joinedAt: true,
-          user: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, headline: true, avatarKey: true, avatarArt: true } } } },
+          user: { select: personSelect },
         },
       },
     },
@@ -136,14 +137,14 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
     getFollowStatus(viewer?.id, { projectId: project.id }),
   ]);
 
-  return {
+  return redactPeople(viewer, {
     project: { ...project, members: project.members.filter((m) => m.user.status === "ACTIVE") },
     viewerRole,
     opportunities,
     partners,
     followers,
     followStatus,
-  };
+  });
 }
 
 export async function getProjectForManage(actor: Actor, slug: string) {

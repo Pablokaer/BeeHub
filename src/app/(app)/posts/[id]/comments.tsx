@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { deleteCommentAction } from "@/app/actions/social";
 import { timeAgo } from "@/lib/format";
 import { CommentForm } from "@/components/comment-form";
@@ -9,6 +8,8 @@ import { ActionButton } from "@/components/ui/action-button";
 import { Avatar } from "@/components/ui/avatar";
 import { RichText, type MentionRef } from "@/components/rich-text";
 import { ReportButton } from "@/components/report-dialog";
+import { PersonLink } from "@/components/person-link";
+import { personName } from "@/lib/people";
 import { useToast } from "@/components/ui/toast";
 
 type C = {
@@ -21,15 +22,15 @@ type C = {
 };
 
 function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: string | null; canModerate: boolean; onReply?: () => void }) {
-  const name = c.author.profile?.displayName ?? c.author.username;
+  const name = personName(c.author);
   return (
     <div id={`c-${c.id}`} className="flex gap-2.5">
       <Avatar seed={c.author.username} imageKey={c.author.profile?.avatarKey} art={c.author.profile?.avatarArt} size="sm" />
       <div className="min-w-0 flex-1">
         <div className="rounded-lg bg-sunken px-3 py-2">
-          <Link href={`/u/${c.author.username}`} className="link-subtle text-[13px] font-semibold">
+          <PersonLink person={c.author} className="link-subtle text-[13px] font-semibold">
             {name}
-          </Link>
+          </PersonLink>
           {c.author.profile?.headline && <span className="ml-1.5 text-xs text-muted">{c.author.profile.headline}</span>}
           <RichText text={c.body} mentions={c.mentions} className="mt-0.5 text-sm text-ink" />
         </div>

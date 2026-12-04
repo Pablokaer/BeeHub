@@ -11,7 +11,8 @@ import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRol
 import { setOpportunityTags } from "./tags";
 import { explainMatch } from "./matching";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
-import { opportunityCardSelect } from "./selects";
+import { opportunityCardSelect, personSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
 
@@ -219,7 +220,7 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
       filledById: true,
       project: { select: { id: true, slug: true, name: true, logoKey: true, summary: true, stage: true, visibility: true, status: true } },
       organization: { select: { id: true, slug: true, name: true, logoKey: true, tagline: true, status: true } },
-      createdBy: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } } } },
+      createdBy: { select: personSelect },
     },
   });
   if (!o || o.status === "REMOVED") return null;
@@ -229,7 +230,7 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
     viewer ? db.application.findUnique({ where: { opportunityId_applicantId: { opportunityId, applicantId: viewer.id } }, select: { id: true, status: true, createdAt: true } }) : null,
     viewer && !canManage ? explainMatch(viewer.id, opportunityId) : null,
   ]);
-  return { opportunity: o, canManage, accepting: isAcceptingApplications(o), myApplication, match };
+  return redactPeople(viewer, { opportunity: o, canManage, accepting: isAcceptingApplications(o), myApplication, match });
 }
 
 /** Opportunities the actor can manage: personal ones plus those of projects/orgs where they're editor+. */
@@ -269,8 +270,9 @@ export async function getOpportunityForEdit(actor: Actor, opportunityId: string)
   });
 }
 
-export async function latestOpportunities(take = 6) {
-  return db.opportunity.findMany({ where: publicOpportunityWhere(), orderBy: { publishedAt: "desc" }, take, select: opportunityCardSelect });
+export async function latestOpportunities(viewer: Viewer | null, take = 6) {
+  const rows = await db.opportunity.findMany({ where: publicOpportunityWhere(), orderBy: { publishedAt: "desc" }, take, select: opportunityCardSelect });
+  return redactPeople(viewer, rows);
 }
 
 export { assertOrgPermission, assertProjectPermission };

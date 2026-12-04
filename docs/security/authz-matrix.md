@@ -98,7 +98,7 @@ Target is user T. Columns are the viewer.
 | ID | Action / data | ANON | MBR | SELF | BLK (T↔viewer) | STAFF | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | PROF-01 | View profile, T ACTIVE, visibility PUBLIC | A | A | A | N | A (no special access) | `src/server/profiles.ts:29-30 (getPublicProfile)`; page `src/app/(app)/u/[username]/page.tsx:30` |
-| PROF-02 | View profile, visibility MEMBERS | R (name + avatar only) | A | A | N | A | `profiles.ts:33` |
+| PROF-02 | View profile, visibility MEMBERS | R (username only, no name or avatar; avatar media denied) | A | A | N | A | `profiles.ts:33`; `media-access.ts` (GH-20) |
 | PROF-03 | View profile, T DEACTIVATED / SUSPENDED / DELETED | N | N | — | N | N | `profiles.ts:29` |
 | PROF-04 | See T's location when `showLocation=false` | N | N | A | N | N | `profiles.ts:73` (profile page); search filter `src/server/search.ts:92`; cards render only if `showLocation` (`src/components/entity-cards.tsx:32`). **Leak via matching reasons: F-10** |
 | PROF-05 | Connections list, `connectionsVisible=EVERYONE` | A | A | A | N | A | `profiles.ts:37`; `src/app/(app)/u/[username]/connections/page.tsx:17,32-36` |
@@ -110,7 +110,7 @@ Target is user T. Columns are the viewer.
 | PROF-11 | Appear in `/api/mentions` autocomplete | 401 | A (`searchable` only) | A | N | A | `src/app/api/mentions/route.ts:9-17` (filters blocked users and `searchable=false`; the F-09 gap here is fixed) |
 | PROF-12 | Appear in "Suggested people" on an opportunity (shown to MGR) | — | if `searchable` and PUBLIC and not UNAVAILABLE | — | A* (NE) | — | `src/server/matching.ts:120-135 (recommendCandidates)`; page passes no exclusions `src/app/(app)/opportunities/[id]/page.tsx:225` — F-09, F-10 |
 | PROF-13 | Appear in "People you may know" | — | if `searchable` | — | N | — | `matching.ts:172,207 (suggestPeople)` |
-| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, personal-opportunity cards | A* | A | A | mostly A* (see §20) | A | `posts.ts:33`, `posts.ts:251`, `posts.ts:390-396`, `projects.ts:107`, `organizations.ts:99`, `graph.ts:127-139,255-276`, `selects.ts:61` — F-03 |
+| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, opportunity creators | R (placeholder "BeeHub member", no link; GH-20) | A | A | mostly A* (see §20) | A | `redactPeople` in `src/server/person-visibility.ts`, applied by `hydratePosts`, `listComments`, `listLikers`, `getProjectPage`, `getOrganizationPage`, `getOpportunity`, `latestOpportunities`, `searchPeople`, `searchOpportunities`, `listConnections`, `listFollowers`, `listFollowing` — F-03 (fixed) |
 
 ---
 
@@ -516,6 +516,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Location: `src/server/posts.ts:33` (post author), `posts.ts:251` (comment authors), `posts.ts:390-396` + `src/app/(app)/posts/[id]/page.tsx:18` (likers), `src/server/projects.ts:107` + `src/app/(app)/p/[slug]/page.tsx:184` (project members), `src/server/organizations.ts:99` + `src/app/(app)/o/[slug]/page.tsx:143` (org members), `src/server/social/graph.ts:127-139,255-276` + `src/app/(app)/u/[username]/connections/page.tsx:44-71` (connection/follower/following lists rendered with `PersonCard`, which shows headline, availability and location when `showLocation`), `src/server/selects.ts:61` (personal opportunity cards).
 - Scenario: Maria sets visibility MEMBERS. A visitor who is not signed in opens `/u/<a public friend>/connections?tab=followers` or a public project page where Maria is a member, and sees Maria's name, headline, avatar, availability and city. Only the profile page, people search and suggested people honor the setting (`profiles.ts:33`, `search.ts:76`, `matching.ts:125`).
 - Fix: a shared `visibleUserCardWhere(viewer)` / redaction helper: for ANON, replace MEMBERS-only users with a minimal stub (name + avatar, as the profile stub does) or omit them, in all of the selects above.
+- Status: fixed in GH-20 (SEC-04). People are selected with `personSelect` / `userCardSelect` (which carry `profile.visibility`) and services pass results through `redactPeople`, which turns every non-PUBLIC person into a "BeeHub member" placeholder (no username, link, headline or avatar) for signed-out viewers and fails closed when `visibility` was not selected. The profile stub no longer shows the name or avatar. Covered by `tests/integration/members-only-visibility.test.ts`.
 
 ### F-04 (P2, environment-dependent) `/dev/mailbox` is unauthenticated outside production
 - **Resolved** (checked by `tests/authz`, EP-04): the page now requires an ADMIN viewer as well as a non-production environment.
@@ -658,6 +659,7 @@ Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `te
 | AUTH-17 | `auth.test.ts:114` |
 | PROF-01 (BLK) | `tests/integration/social.test.ts:76` |
 | PROF-03 | `auth.test.ts:91` |
+| PROF-02, PROF-14 | `tests/integration/members-only-visibility.test.ts` |
 | PROF-04 (search only) | `tests/integration/collaboration.test.ts:217-221` |
 | PROF-10 | `collaboration.test.ts:210-222` |
 | ORG-09, ORG-10, INV-02, INV-05 | `tests/integration/networking.test.ts:87-101` |
