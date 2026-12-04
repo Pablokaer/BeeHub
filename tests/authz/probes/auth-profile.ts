@@ -69,7 +69,8 @@ const auth: ProbeTable = {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
       await requestPasswordReset(u.email, { ip: uniq("ip") });
-      await drainJobs(); // the reset token is issued when the send-email job runs
+      // The reset email is queued; its token is issued when the send-email job runs.
+      await drainJobs();
       return (await db.authToken.count({ where: { userId: u.id, type: "PASSWORD_RESET" } })) ? "A" : "N";
     },
   },
@@ -85,7 +86,6 @@ const auth: ProbeTable = {
       const u = await mkUser({ status: status as UserStatus });
       await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href: "/network/requests", text: "Digest me", emailStatus: "QUEUED" } });
       await queueNotificationDigests();
-      await drainJobs();
       return (await db.emailOutbox.count({ where: { to: u.email, kind: "notification-digest" } })) ? "A" : "N";
     },
     custom: {
@@ -97,7 +97,6 @@ const auth: ProbeTable = {
           await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href: "/network/requests", text: "Digest me", emailStatus: "QUEUED" } });
         }
         await queueNotificationDigests();
-        await drainJobs();
         expect(await db.emailOutbox.count({ where: { to: verified.email, kind: "notification-digest" } })).toBe(1);
         expect(await db.emailOutbox.count({ where: { to: unverified.email, kind: "notification-digest" } })).toBe(0);
       },
