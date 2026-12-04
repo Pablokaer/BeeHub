@@ -7,6 +7,7 @@ import { listConnections, listFollowers, listFollowing } from "@/server/social/g
 import { PersonCard } from "@/components/entity-cards";
 import { EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
 import { EntityLogo } from "@/components/ui/avatar";
+import type { Viewer } from "@/server/auth/types";
 
 export const metadata: Metadata = { title: "Connections" };
 
@@ -20,7 +21,7 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader eyebrow={<Link href={`/u/${p.username}`} className="hover:underline">{p.displayName}</Link>} title="Network" />
+      <PageHeader eyebrow={<Link href={`/u/${p.username}`} className="link-subtle">{p.displayName}</Link>} title="Network" />
       <Tabs
         label="Network"
         items={[
@@ -33,16 +34,16 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
         (p.connectionCount === null ? (
           <EmptyState title="Connections are private">{p.displayName} only shares their connections with selected people.</EmptyState>
         ) : (
-          <ConnectionsList userId={p.id} />
+          <ConnectionsList viewer={viewer} userId={p.id} />
         ))}
-      {tab === "followers" && <Followers userId={p.id} />}
-      {tab === "following" && <Following userId={p.id} />}
+      {tab === "followers" && <Followers viewer={viewer} userId={p.id} />}
+      {tab === "following" && <Following viewer={viewer} userId={p.id} />}
     </div>
   );
 }
 
-async function ConnectionsList({ userId }: { userId: string }) {
-  const { items } = await listConnections(userId, { take: 100 });
+async function ConnectionsList({ viewer, userId }: { viewer: Viewer | null; userId: string }) {
+  const { items } = await listConnections(viewer, userId, { take: 100 });
   if (items.length === 0) return <EmptyState title="No connections yet" />;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -53,8 +54,8 @@ async function ConnectionsList({ userId }: { userId: string }) {
   );
 }
 
-async function Followers({ userId }: { userId: string }) {
-  const users = await listFollowers(userId, 100);
+async function Followers({ viewer, userId }: { viewer: Viewer | null; userId: string }) {
+  const users = await listFollowers(viewer, userId, 100);
   if (users.length === 0) return <EmptyState title="No followers yet" />;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -65,8 +66,8 @@ async function Followers({ userId }: { userId: string }) {
   );
 }
 
-async function Following({ userId }: { userId: string }) {
-  const rows = await listFollowing(userId, 100);
+async function Following({ viewer, userId }: { viewer: Viewer | null; userId: string }) {
+  const rows = await listFollowing(viewer, userId, 100);
   const visible = rows.filter((r) => r.user || (r.organization?.status === "ACTIVE") || (r.project?.status === "ACTIVE" && r.project.visibility === "PUBLIC"));
   if (visible.length === 0) return <EmptyState title="Not following anyone yet" />;
   return (

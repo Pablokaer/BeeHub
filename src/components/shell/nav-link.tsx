@@ -18,12 +18,13 @@ export function NavLink({ href, children, badge, variant = "rail", match }: { hr
     >
       {children}
       {count && (
-        <span
-          className={cn(variant === "rail" && "cm-nav-badge")}
-          aria-label={`${badge} unread`}
-        >
-          {count}
-        </span>
+        <>
+          {/* The visible count is decoration; the link's name carries it in words after the label (WCAG 2.5.3). */}
+          <span className={cn(variant === "rail" && "cm-nav-badge")} aria-hidden="true">
+            {count}
+          </span>
+          <span className="sr-only">, {badge} unread</span>
+        </>
       )}
     </Link>
   );

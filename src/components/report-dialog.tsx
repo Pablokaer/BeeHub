@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Flag } from "lucide-react";
 import type { ReportTarget } from "@/generated/prisma/enums";
 import { reportReasonLabels } from "@/lib/constants";
@@ -8,8 +8,12 @@ import { reportAction } from "@/app/actions/social";
 import { ActionForm, Field, Select, SubmitButton, Textarea } from "./ui/form";
 import { Button } from "./ui/button";
 
-/** Modal report form built on the native <dialog> element (focus trap and Escape for free). */
-export function ReportDialog({ targetType, targetId, onClose }: { targetType: ReportTarget; targetId: string; onClose: () => void }) {
+/**
+ * Modal report form built on the native <dialog> element (focus trap and Escape for free). On close,
+ * focus returns to `returnFocus`, the control that opened it (the browser's own return target may be
+ * a menu item that has unmounted).
+ */
+export function ReportDialog({ targetType, targetId, returnFocus, onClose }: { targetType: ReportTarget; targetId: string; returnFocus: RefObject<HTMLElement | null>; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -18,7 +22,10 @@ export function ReportDialog({ targetType, targetId, onClose }: { targetType: Re
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      onClose={() => {
+        onClose();
+        returnFocus.current?.focus();
+      }}
       aria-labelledby="report-title"
       className="m-auto w-[min(92vw,420px)] rounded-xl border border-line bg-surface p-0 text-ink shadow-xl backdrop:bg-black/40"
     >
@@ -53,12 +60,13 @@ export function ReportDialog({ targetType, targetId, onClose }: { targetType: Re
 
 export function ReportButton({ targetType, targetId, label = "Report" }: { targetType: ReportTarget; targetId: string; label?: string }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-danger">
+      <button ref={trigger} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-danger">
         <Flag className="size-3.5" aria-hidden /> {label}
       </button>
-      {open && <ReportDialog targetType={targetType} targetId={targetId} onClose={() => setOpen(false)} />}
+      {open && <ReportDialog targetType={targetType} targetId={targetId} returnFocus={trigger} onClose={() => setOpen(false)} />}
     </>
   );
 }
