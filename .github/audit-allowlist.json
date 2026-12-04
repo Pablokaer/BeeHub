@@ -14,6 +14,12 @@
       "expires": "2027-03-04"
     },
     {
+      "id": "GHSA-w3gc-668g-rf8f",
+      "package": "cross-spawn",
+      "reason": "Windows-only command injection when the command is not a plain program name or path; same exposure as GHSA-ghv9-86vm-4v8m (dev tooling only, Linux in production, no user input reaches spawn). Published after this gate was written; fixed by the same lockfile refresh.",
+      "expires": "2027-03-04"
+    },
+    {
       "id": "GHSA-7589-6fvf-x4pw",
       "package": "effect",
       "reason": "ReDoS in Schema.TemplateLiteral. Only used by @prisma/config to read prisma.config.ts at build and migrate time, never with request input. npm's only suggested fix is a Prisma downgrade to 6.x; wait for Prisma to ship a patched effect.",

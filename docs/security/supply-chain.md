@@ -34,7 +34,7 @@ Advisories accepted on 2026-12-04 (all in build tooling, none reachable from req
 
 | Advisory | Package | Path | Fix |
 | --- | --- | --- | --- |
-| GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh | `cross-spawn` 7.0.6 | `prisma` → `@prisma/dev`, `eslint` | Patched 7.x exists: refresh the lockfile. Windows-only; production runs on Linux |
+| GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f | `cross-spawn` 7.0.6 | `prisma` → `@prisma/dev`, `eslint` | Patched 7.x exists: refresh the lockfile. Windows-only; production runs on Linux |
 | GHSA-7589-6fvf-x4pw | `effect` 3.20.0 | `prisma` → `@prisma/config` | Waiting for Prisma to ship a patched `effect` (npm suggests a downgrade to Prisma 6) |
 | GHSA-cf2h-pxjq-68xw | `minimatch` 11.0.1 | `typescript-eslint` (pinned by our `overrides`) | Raise the override to a patched 11.x |
 
@@ -47,7 +47,7 @@ Advisories accepted on 2026-12-04 (all in build tooling, none reachable from req
 
 ## Container image
 
-Trivy scans the production image (`node:22-bookworm-slim` runner stage plus the standalone output) for high and critical vulnerabilities that have a fix upstream (`ignore-unfixed`). It reports without failing for now: the base image and the npm bundled with Node carry findings that need a first triage. To make it blocking, set `exit-code: "1"` on the table step and list accepted findings in a `.trivyignore` file with a comment on each.
+Trivy scans the production image (`node:22-bookworm-slim` runner stage plus the standalone output) for high and critical vulnerabilities that have a fix upstream (`ignore-unfixed`). It reports without failing for now: the base image and the npm bundled with Node carry findings that need a first triage. The deploy workflow (`.github/workflows/deploy.yml`) runs the same report-only scan on the exact image it pushes to GHCR, before migrating and deploying it. To make it blocking, set `exit-code: "1"` on the table step (and on the deploy scan) and list accepted findings in a `.trivyignore` file with a comment on each.
 
 Dependabot proposes base-image updates weekly (Node majors excluded: those are a deliberate upgrade).
 

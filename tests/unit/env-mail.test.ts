@@ -23,6 +23,15 @@ describe("production mail configuration", () => {
   it("allows the explicit MAIL_TRANSPORT=log opt-out without SMTP", () => {
     expect(parseEnv(make({ MAIL_TRANSPORT: "log" })).MAIL_TRANSPORT).toBe("log");
   });
+  it("refuses MAIL_STORE_BODIES (live links at rest) in production", () => {
+    expect(() => parseEnv(make({ ...real, MAIL_STORE_BODIES: "true" }))).toThrow(/MAIL_STORE_BODIES/);
+    expect(parseEnv(make(real)).MAIL_STORE_BODIES).toBe(false);
+  });
+  it("leaves MAIL_STORE_BODIES off by default and allows it in development", () => {
+    const dev = { DATABASE_URL: "postgresql://x", NODE_ENV: "development" } as unknown as NodeJS.ProcessEnv;
+    expect(parseEnv(dev).MAIL_STORE_BODIES).toBe(false);
+    expect(parseEnv({ ...dev, MAIL_STORE_BODIES: "true" }).MAIL_STORE_BODIES).toBe(true);
+  });
   it("is exempt during next build", () => {
     expect(() => parseEnv(make({ NEXT_PHASE: "phase-production-build" }))).not.toThrow();
   });
@@ -33,5 +42,22 @@ describe("production mail configuration", () => {
     expect(mailFromAddress("A B <a@b.co>")).toBe("a@b.co");
     expect(mailFromAddress("a@b.co")).toBe("a@b.co");
     expect(mailFromAddress("nonsense")).toBeNull();
+  });
+});
+
+describe("audit log retention", () => {
+  const dev = (extra: Record<string, string> = {}) => ({ DATABASE_URL: "postgresql://x", NODE_ENV: "development", ...extra }) as unknown as NodeJS.ProcessEnv;
+  it("defaults to 365 days and accepts 0 (forever) or at least 183 days", () => {
+    expect(parseEnv(dev()).AUDIT_LOG_RETENTION_DAYS).toBe(365);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "0" })).AUDIT_LOG_RETENTION_DAYS).toBe(0);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "183" })).AUDIT_LOG_RETENTION_DAYS).toBe(183);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "3650" })).AUDIT_LOG_RETENTION_DAYS).toBe(3650);
+  });
+  it("treats an empty value as unset", () => {
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "" })).AUDIT_LOG_RETENTION_DAYS).toBe(365);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "  " })).AUDIT_LOG_RETENTION_DAYS).toBe(365);
+  });
+  it("rejects periods below the 6-month legal floor for access logs", () => {
+    for (const v of ["1", "90", "182", "-1", "3651"]) expect(() => parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: v }))).toThrow(/AUDIT_LOG_RETENTION_DAYS/);
   });
 });
