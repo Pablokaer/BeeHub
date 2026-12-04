@@ -33,6 +33,10 @@
   --c-header: #352217;
   --c-header-ink: #fff2cf;
   --c-header-rule: #e7a63a;
+  /* The header stays dark in both themes, so its unread badge is shared: dark ink on the orange
+     reads 5.4:1 (white was 3.1:1), and the orange stands 4.6:1+ off the header. */
+  --c-header-badge: #e16b41;
+  --c-header-badge-ink: #21150f;
   --c-gold: #ffc44c;
   --c-gold-hover: #ffda6a;
   --c-gold-shade: #dc8a24;
