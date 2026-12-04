@@ -45,7 +45,8 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/no
                     <span className="block text-sm text-ink">{n.text}</span>
                     <span className="text-xs text-muted">{timeAgo(n.createdAt)}</span>
                   </span>
-                  {!n.readAt && <span className="mt-2 size-2 shrink-0 rounded-full bg-signal" aria-label="Unread" />}
+                  {/* Visual dot only: the button announces "Unread:" itself. */}
+                  {!n.readAt && <span className="mt-2 size-2 shrink-0 rounded-full bg-signal" aria-hidden />}
                 </NotificationLink>
               </li>
             );

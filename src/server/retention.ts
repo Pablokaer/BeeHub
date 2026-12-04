@@ -1,0 +1,105 @@
+import "server-only";
+import { Prisma } from "@/generated/prisma/client";
+import { db } from "./db";
+import { AUDIT_LOG_MIN_RETENTION_DAYS, env } from "./env";
+import { logger } from "./logger";
+
+/**
+ * Data retention (DATA-01). Rows that are no longer needed are deleted by the daily `purge-*`
+ * scheduled tasks (src/server/jobs/schedule.ts). Every purge is idempotent and deletes in batches of
+ * `PURGE_BATCH_SIZE`, each its own short statement, so a large backlog never holds one long lock and
+ * a crash mid-run only leaves work for the next run. Retention periods are documented in the README
+ * ("Data retention").
+ */
+
+/** Finished outbox emails (sent, logged, failed, suppressed or cancelled) are kept this long after they were queued. */
+export const EMAIL_OUTBOX_RETENTION_DAYS = 30;
+/** Read notifications are kept this long after they were read. Unread ones are kept. */
+export const READ_NOTIFICATION_RETENTION_DAYS = 180;
+/** Rows deleted per statement. */
+export const PURGE_BATCH_SIZE = 1000;
+
+const DAY_MS = 86_400_000;
+
+export type PurgeOptions = { now?: Date; days?: number; batchSize?: number };
+
+/** Deletes `batchSize` ids at a time from `table` where `where` holds, until none is left. Returns the number deleted. */
+async function deleteInBatches(table: string, where: Prisma.Sql, batchSize: number) {
+  const t = Prisma.raw(`"${table}"`);
+  let total = 0;
+  for (;;) {
+    const count = await db.$executeRaw`DELETE FROM ${t} WHERE id IN (SELECT id FROM ${t} WHERE ${where} LIMIT ${batchSize})`;
+    total += count;
+    if (count < batchSize) return total;
+  }
+}
+
+function cutoff(now: Date, days: number) {
+  return new Date(now.getTime() - days * DAY_MS);
+}
+
+/**
+ * Deletes outbox emails queued more than `days` ago that are finished (any status but QUEUED). A
+ * QUEUED row is deleted only when no live `send-email` job (PENDING, RUNNING or FAILED, i.e. due for
+ * a retry) is left for it, so an email that may still be delivered is never removed. Such a row may be
+ * a digest that never finished: in the same statement its still-QUEUED notifications are released
+ * (`emailOutboxId` null), so the next digest run picks them up instead of leaving them claimed forever.
+ */
+export async function purgeEmailOutbox({ now = new Date(), days = EMAIL_OUTBOX_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  const before = cutoff(now, days);
+  let deleted = 0;
+  let released = 0;
+  for (;;) {
+    // One statement per batch, so the delete and the release are atomic.
+    const [row] = await db.$queryRaw<{ deleted: number; released: number }[]>`
+      WITH gone AS (
+        DELETE FROM "EmailOutbox" WHERE id IN (
+          SELECT o.id FROM "EmailOutbox" o
+          WHERE o."createdAt" < ${before} AND (o.status <> 'QUEUED' OR NOT EXISTS (
+            SELECT 1 FROM "Job" j WHERE j."dedupeKey" = 'send-email:' || o.id AND j.status IN ('PENDING', 'RUNNING', 'FAILED')))
+          LIMIT ${batchSize})
+        RETURNING id, status
+      ), freed AS (
+        UPDATE "Notification" SET "emailOutboxId" = NULL
+        WHERE "emailStatus" = 'QUEUED' AND "emailOutboxId" IN (SELECT id FROM gone WHERE status = 'QUEUED')
+        RETURNING 1
+      )
+      SELECT (SELECT count(*)::int FROM gone) AS deleted, (SELECT count(*)::int FROM freed) AS released`;
+    deleted += row!.deleted;
+    released += row!.released;
+    if (row!.deleted < batchSize) break;
+  }
+  logger.info("retention.purged", { table: "EmailOutbox", days, deleted, releasedNotifications: released });
+  return { deleted, releasedNotifications: released };
+}
+
+/**
+ * Deletes notifications read more than `days` ago. Unread notifications are kept, and so are those
+ * still waiting on their digest email (`emailStatus` QUEUED).
+ */
+export async function purgeReadNotifications({ now = new Date(), days = READ_NOTIFICATION_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  const deleted = await deleteInBatches(
+    "Notification",
+    Prisma.sql`"readAt" < ${cutoff(now, days)} AND "emailStatus" IS DISTINCT FROM 'QUEUED'`,
+    batchSize,
+  );
+  logger.info("retention.purged", { table: "Notification", days, deleted });
+  return { deleted };
+}
+
+/**
+ * Deletes audit log entries older than `days` (the `AUDIT_LOG_RETENTION_DAYS` policy). 0 keeps the
+ * audit log forever: nothing is deleted. The audit log holds the access logs, which must be kept at
+ * least 6 months (Marco Civil da Internet, art. 15), so a shorter period is refused. Entries under
+ * legal hold or kept as evidence are MOD-02's concern; until then, set 0 to keep everything.
+ */
+export async function purgeAuditLog({ now = new Date(), days = env().AUDIT_LOG_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  if (days <= 0) {
+    logger.info("retention.purged", { table: "AuditLog", days, deleted: 0, kept: "forever" });
+    return { deleted: 0 };
+  }
+  if (days < AUDIT_LOG_MIN_RETENTION_DAYS) throw new Error(`Audit log retention must be 0 or at least ${AUDIT_LOG_MIN_RETENTION_DAYS} days`);
+  const deleted = await deleteInBatches("AuditLog", Prisma.sql`"createdAt" < ${cutoff(now, days)}`, batchSize);
+  logger.info("retention.purged", { table: "AuditLog", days, deleted });
+  return { deleted };
+}

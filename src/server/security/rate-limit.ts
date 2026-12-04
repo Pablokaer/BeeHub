@@ -17,6 +17,8 @@ export const RATE_RULES = {
   // Per address when the client address is unknown: high enough that others can't easily lock the owner out.
   passwordResetAddress: { limit: 20, windowSec: 60 * 60 },
   verifyEmail: { limit: 5, windowSec: 60 * 60 },
+  // Each request mails both the new and the current address.
+  emailChange: { limit: 5, windowSec: 60 * 60 },
   post: { limit: 30, windowSec: 60 * 60 },
   comment: { limit: 60, windowSec: 60 * 60 },
   message: { limit: 120, windowSec: 60 * 60 },
@@ -26,6 +28,8 @@ export const RATE_RULES = {
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
+  // Each export reads every table about the user into memory.
+  dataExport: { limit: 3, windowSec: 60 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;

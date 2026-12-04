@@ -8,6 +8,7 @@ import { randomToken } from "./security/crypto";
 import { rateLimit } from "./security/rate-limit";
 import { getStorage, readAll, type StoredObject } from "./storage";
 import type { Actor } from "./auth/types";
+import { assertNotDeletedUnderLock } from "./auth/erasure";
 
 export type UploadPurpose = "avatar" | "cover" | "logo" | "gallery" | "post";
 
@@ -57,6 +58,8 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
   await getStorage().put(key, output.data, { contentType: "image/webp" });
   try {
     await db.$transaction(async (tx) => {
+      // An account deleted meanwhile must not get a file its erasure no longer sees.
+      await assertNotDeletedUnderLock(tx, actor.id);
       // Serializes the member's uploads, so concurrent ones cannot overshoot the quota together.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${UPLOAD_QUOTA_LOCK}::int, hashtext(${actor.id}))`;
       await assertWithinQuota(tx, actor.id, output.info.size);
