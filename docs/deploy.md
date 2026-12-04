@@ -58,7 +58,7 @@ From `src/server/env.ts` and `.env.example`:
 2. Create the app service from `ghcr.io/<owner>/beehub:latest` (or a `sha-` tag): port 3000, health check path `/api/health`, the env vars above and a volume at `/app/storage`.
 3. DNS: point your domain at the host (CNAME to the provider's hostname, or an A record to the server IP).
 4. TLS: terminate HTTPS at the host (managed certificates on most PaaS) or at a reverse proxy (Caddy, nginx, Traefik with Let's Encrypt). Set `APP_URL` to the final `https://` URL.
-5. Backups: enable automated daily backups with point-in-time recovery on the managed Postgres, keep at least 7 days, and do a test restore before launch. Without a managed service, schedule `pg_dump` to off-site storage. Also back up the uploads volume.
+5. Backups: follow the [backup and restore runbook](ops/backup-restore-runbook.md). Enable automated daily backups with point-in-time recovery on the managed Postgres (14-day window proposed, 7 days at least), schedule `scripts/db/backup.sh` to off-site storage, back up the uploads volume, and run the restore drill before launch.
 6. Add the secrets and variable above, then run the **Deploy** workflow manually (Actions > Deploy > Run workflow) and confirm the smoke check passes.
 
 ## Rollback
@@ -68,12 +68,12 @@ From `src/server/env.ts` and `.env.example`:
 3. Pin the host to that tag (`ghcr.io/<owner>/beehub:sha-<short>`) and restart.
 4. Confirm `/api/health` returns 200. Re-enable auto-deploy only once a fix is merged.
 
-**Migrations are forward-only.** `prisma migrate deploy` never reverts anything, so rolling back the image does not roll back the schema. Write migrations to be backward compatible (add nullable columns or new tables first, remove old ones in a later release), so the previous image keeps working against the newer schema. If a migration itself is bad, fix forward with a new migration, or as a last resort restore the database from backup (this loses data written since the backup).
+**Migrations are forward-only.** `prisma migrate deploy` never reverts anything, so rolling back the image does not roll back the schema. Write migrations to be backward compatible (add nullable columns or new tables first, remove old ones in a later release), so the previous image keeps working against the newer schema. If a migration itself is bad, fix forward with a new migration, or as a last resort restore the database from backup into a new instance ([procedure A of the backup runbook](ops/backup-restore-runbook.md#a-point-in-time-recovery-data-loss-or-corruption-in-production); this loses data written since the restore point).
 
 ## Human checklist
 
 - [ ] Choose the hosting provider and record the decision in `docs/ARCHITECTURE.md`.
-- [ ] Provision Postgres with backups and test a restore.
+- [ ] Provision Postgres with backups and PITR, and run the first restore drill ([backup runbook](ops/backup-restore-runbook.md)).
 - [ ] Create the app service, volume, env vars and health check.
 - [ ] Register the domain, configure DNS and confirm HTTPS.
 - [ ] Create the `production` environment in GitHub (optionally with required reviewers for one-click promotion) and add `DATABASE_URL`, `DEPLOY_HOOK_URL` and `PUBLIC_URL`.
