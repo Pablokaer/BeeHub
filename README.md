@@ -154,19 +154,36 @@ Services create notifications as side effects of actions. Emails are asynchronou
 - A transport failure throws, so the queue retries it with backoff (up to 10 attempts, spanning up to about 1.5 hours); the row stays `QUEUED` with the sanitized error, and becomes `FAILED` when the job is `DEAD`. Delivery is at least once: a worker that dies between the SMTP send and recording it sends the email again.
 - **Secrets.** Verification and reset tokens are issued by the job when it sends the email, not when it is requested, and only their SHA-256 is stored. The job payload is just the outbox id; the row holds the recipient and template until the email is sent; error text (`Job.lastError`, `EmailOutbox.error`), which staff can see, has addresses, URLs and token parameters stripped. In production the rendered body is never written to the database; elsewhere it is stored once the email is finished, for `/dev/mailbox` and tests. A token issued for an attempt that failed is deleted.
 
-**Digests.** `npm run notifications:email` or `POST /api/cron/notification-emails` (protected by `CRON_SECRET`; schedule it, e.g. hourly) queues one `send-email` job per recipient. Each digest claims its notifications (`Notification.emailOutboxId`) with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that writes the job, so concurrent runs never put a notification in two digests. The job moves the notifications to the email's status: `SENT` (or `LOGGED`) only after delivery, `FAILED` once the job is dead. If the address changed or the member is no longer verified when the digest is sent, its notifications are released (still `QUEUED`, unclaimed) for the next digest run to re-evaluate.
+**Digests.** The `notification-digest` [scheduled task](#scheduled-tasks) runs every hour and queues one `send-email` job per recipient (`npm run notifications:email` runs it by hand; `POST /api/cron/notification-emails` still works). Each digest claims its notifications (`Notification.emailOutboxId`) with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that writes the job, so concurrent runs never put a notification in two digests. The job moves the notifications to the email's status: `SENT` (or `LOGGED`) only after delivery, `FAILED` once the job is dead. If the address changed or the member is no longer verified when the digest is sent, its notifications are released (still `QUEUED`, unclaimed) for the next digest run to re-evaluate.
 
-See [Production email](#production-email) for deployment. Expired rate-limit counters are deleted by `POST /api/cron/purge-rate-limits` (same secret); schedule it daily.
+See [Production email](#production-email) for deployment. Expired rate-limit counters are deleted every hour by the `purge-rate-limits` scheduled task.
 
 ### Background jobs
 
 Work that need not finish before the response runs in the background: every email (verification, password reset, security alerts, notification digests), follower fan-out when an organization or project posts (every follower, in pages of 500), mention notifications and opportunity match notifications. Jobs live in the Postgres `Job` table (`src/server/jobs`), so there is no extra infrastructure:
 
 - **Outbox.** Services call `enqueue(type, payload, { tx })` inside the transaction of the change that causes the job, so a job exists if and only if the change committed. An optional `dedupeKey` makes enqueueing idempotent.
-- **Workers** claim due jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so any number of workers can run without sharing a job. A failed job is retried with exponential backoff and jitter (10 s, 20 s, 40 s, ... up to 1 h) and becomes `DEAD` after `maxAttempts` (default 5). Jobs left `RUNNING` by a crashed worker are released after 5 minutes; `DONE` jobs are deleted after 7 days. Handlers are idempotent (a retried notification job skips members already notified).
-- **Running them.** Run `npm run worker` as a separate long-running process next to the app (the `worker` service in `docker compose`; it stops cleanly on SIGTERM after its current batch). Hosts that cannot run a second process can instead call `POST /api/cron/run-jobs` with `Authorization: Bearer $CRON_SECRET` every minute; each call runs up to 100 due jobs, releases stuck ones and purges old ones. Without either, no email is sent and notifications from posts, mentions and matching are never delivered.
+- **Workers** claim due jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so any number of workers can run without sharing a job. A failed job is retried with exponential backoff and jitter (10 s, 20 s, 40 s, ... up to 1 h) and becomes `DEAD` after `maxAttempts` (default 5). Jobs left `RUNNING` by a crashed worker are released after 5 minutes (checked on every scheduler tick); `DONE` jobs are deleted after 7 days (the `purge-jobs` scheduled task). Handlers are idempotent (a retried notification job skips members already notified).
+- **Running them.** Run `npm run worker` as a separate long-running process next to the app (the `worker` service in `docker compose`; it stops cleanly on SIGTERM after its current batch). Hosts that cannot run a second process can instead call `POST /api/cron/run-jobs` with `Authorization: Bearer $CRON_SECRET` every minute; each call is a scheduler tick (it releases stuck jobs and enqueues the due [scheduled tasks](#scheduled-tasks)) followed by up to 100 due jobs. Without either, no email is sent and notifications from posts, mentions and matching are never delivered.
 - **Failures** are logged (`job.failed`, `job.dead`) and shown to moderators and admins on `/moderation?tab=jobs` (counts by status and the latest dead jobs). `lastError` is stored with URLs, addresses and token parameters stripped. A job type can register a hook in `jobDeadHandlers` that records the final failure in the domain (the `send-email` hook marks the email `FAILED`).
 - **Adding a job type:** add its payload to `JobPayloads` in `src/server/jobs/types.ts` and its handler to `src/server/jobs/registry.ts`. Payloads are visible to staff: reference rows by id, never put addresses, message bodies or tokens in them.
+
+### Scheduled tasks
+
+Recurring work runs through the same job queue; there is no separate cron daemon. The schedule is a table in code, `src/server/jobs/schedule.ts`:
+
+| Task | Every | What it does |
+| --- | --- | --- |
+| `notification-digest` | hour | Queues notification email digests (`queueNotificationDigests`) |
+| `purge-rate-limits` | hour | Deletes expired rate-limit counters |
+| `purge-jobs` | hour | Deletes `DONE` jobs older than 7 days and dead `scheduled-task` jobs older than 30 days |
+| `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
+
+- **Ticks.** The worker is the scheduler: every 30 seconds it releases stuck jobs and, for each task, enqueues a `scheduled-task` job for the current slot (`slot start = floor(now / interval) * interval`, aligned to UTC, so hourly tasks are due at every full hour and daily ones at 00:00 UTC). Without a worker, `POST /api/cron/run-jobs` every minute does the same tick and then runs the jobs: **it is the only cron entry a host needs**. The older `notification-emails` and `purge-rate-limits` cron routes still work but are no longer needed.
+- **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
+- **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Alerting on these log lines and on dead jobs is OPS-01.
+- **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
+- **Not scheduled yet** (separate issues): `EmailOutbox` and other retention purges (DATA-01, DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02), and alerting on failures (OPS-01).
 
 ### Protection
 Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
@@ -215,7 +232,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `LOG_LEVEL` | Structured log level |
-| `CRON_SECRET` | Protects the scheduled job endpoints (notification emails, rate-limit purge, background jobs) |
+| `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 
 ### Production email
@@ -266,8 +283,8 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations |
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
-| `npm run notifications:email` | Queue notification email digests (the worker sends them) |
-| `npm run worker` | Background job worker (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE` tune it) |
+| `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
+| `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE` tune it) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
 
@@ -276,7 +293,7 @@ To review the product with a fuller community around an existing account, run `n
 ## Testing
 
 - **Unit** (`tests/unit`): validation, tags, slugs, matching, the avatar builder, position and vocabulary catalogs and other pure logic.
-- **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access and profile images.
+- **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access, profile images, the job queue and the scheduler.
 - **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility (axe).
 
 Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups. Integration tests run background jobs explicitly with the `drainJobs()` helper (that is also when emails are sent and their links can be read from the outbox); the e2e server sets `JOBS_INLINE=1` so notifications and emails are processed as soon as the action returns. The e2e build runs in production mode, where outbox rows keep no body, so the e2e signup helper checks that the verification email was queued and confirms the address with a token it issues itself.
@@ -317,8 +334,8 @@ docs/                   architecture, phases, audit, security and design referen
 ## Deployment and CI
 
 - `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
-- Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute.
-- For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage), and schedule the notification email and rate-limit purge jobs.
+- Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
+- For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage).
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests, the production build and the end-to-end suite on every push to `main` and on pull requests.
 - `.github/workflows/deploy.yml` builds and pushes the image to GHCR after CI passes on `main`, runs migrations and calls a deploy hook. See the [deploy and rollback runbook](docs/deploy.md).
 

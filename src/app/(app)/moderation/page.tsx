@@ -136,7 +136,7 @@ async function Audit({ viewerPromise }: { viewerPromise: Parameters<typeof listA
 }
 
 async function BackgroundJobs({ viewer }: { viewer: Parameters<typeof backgroundJobsOverview>[0] }) {
-  const { counts, dead } = await backgroundJobsOverview(viewer);
+  const { counts, dead, scheduled } = await backgroundJobsOverview(viewer);
   return (
     <div className="flex flex-col gap-3">
       <Panel className="flex flex-wrap gap-x-5 gap-y-1 p-4" aria-labelledby="jobs-counts">
@@ -146,6 +146,41 @@ async function BackgroundJobs({ viewer }: { viewer: Parameters<typeof background
         <Stat label="retrying" value={counts.FAILED} />
         <Stat label="dead" value={counts.DEAD} />
         <Stat label="done" value={counts.DONE} />
+      </Panel>
+      <Panel className="overflow-x-auto p-0" aria-labelledby="jobs-scheduled">
+        <h2 id="jobs-scheduled" className="px-4 pt-3 text-sm font-semibold">Scheduled tasks</h2>
+        <table className="w-full text-[13px]">
+          <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">
+            <tr>
+              <th scope="col" className="px-4 py-2 font-semibold">Task</th>
+              <th scope="col" className="px-4 py-2 font-semibold">Every</th>
+              <th scope="col" className="px-4 py-2 font-semibold">Last success</th>
+              <th scope="col" className="px-4 py-2 font-semibold">Last failure</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {scheduled.map((t) => (
+              <tr key={t.name}>
+                <td className="px-4 py-2">
+                  <span className="font-mono text-xs">{t.name}</span>
+                  <span className="block text-xs text-muted">{t.description}</span>
+                </td>
+                <td className="whitespace-nowrap px-4 py-2">{formatInterval(t.everyMs)}</td>
+                <td className="whitespace-nowrap px-4 py-2 text-muted">{t.lastSuccessAt ? timeAgo(t.lastSuccessAt) : "none in the last 7 days"}</td>
+                <td className="px-4 py-2 text-muted">
+                  {t.lastFailure ? (
+                    <>
+                      {timeAgo(t.lastFailure.at)} <Badge tone={t.lastFailure.status === "DEAD" ? "danger" : "warn"}>{t.lastFailure.status === "DEAD" ? "dead" : "retrying"}</Badge>
+                      <span className="block font-mono text-xs">{(t.lastFailure.error ?? "").slice(0, 200)}</span>
+                    </>
+                  ) : (
+                    "none"
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </Panel>
       {dead.length === 0 ? (
         <EmptyState icon={<ShieldCheck />} title="No dead jobs" />
@@ -176,4 +211,11 @@ async function BackgroundJobs({ viewer }: { viewer: Parameters<typeof background
       )}
     </div>
   );
+}
+
+function formatInterval(ms: number) {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes % 1440 === 0) return minutes === 1440 ? "day" : `${minutes / 1440} days`;
+  if (minutes % 60 === 0) return minutes === 60 ? "hour" : `${minutes / 60} hours`;
+  return minutes === 1 ? "minute" : `${minutes} minutes`;
 }

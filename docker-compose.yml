@@ -53,7 +53,8 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  # Runs background jobs (follower fan-out, mention and match notifications) with retries.
+  # Runs background jobs (emails, follower fan-out, mention and match notifications) with retries,
+  # and is the scheduler for the recurring tasks (digests, purges; src/server/jobs/schedule.ts).
   # Uses the build stage, which has the sources and tsx; the slim runner image only has the
   # standalone server. Scale with `docker compose up --scale worker=2`: workers never share a job.
   worker:

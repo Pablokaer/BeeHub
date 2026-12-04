@@ -3,12 +3,11 @@ import type { JobStatus } from "@/generated/prisma/enums";
 import { db } from "../db";
 import { logger } from "../logger";
 import { REDACT_MAX_INPUT, redactSecrets } from "../security/redact";
-import { jobDeadHandlers, jobHandlers, type JobDeadHandlers, type JobHandlers } from "./registry";
+import { jobDeadHandlers, jobHandlers, type JobContext, type JobDeadHandlers, type JobHandlers } from "./registry";
 
-/** A RUNNING job whose lock is older than this is assumed to belong to a crashed worker. */
-export const LOCK_TIMEOUT_MS = 5 * 60_000;
-/** DONE jobs are deleted after this many days. */
-export const DONE_RETENTION_DAYS = 7;
+import { DEAD_SCHEDULED_RETENTION_DAYS, DONE_RETENTION_DAYS, LOCK_TIMEOUT_MS } from "./constants";
+
+export { DONE_RETENTION_DAYS, LOCK_TIMEOUT_MS };
 const BACKOFF_BASE_MS = 10_000;
 const BACKOFF_MAX_MS = 60 * 60_000;
 
@@ -65,9 +64,9 @@ export async function runJobs(opts: { limit?: number; workerId: string; handlers
       continue;
     }
     try {
-      const handler = handlers[job.type as keyof JobHandlers] as ((payload: unknown, ctx: { jobId: string; attempt: number }) => Promise<void>) | undefined;
+      const handler = handlers[job.type as keyof JobHandlers] as ((payload: unknown, ctx: JobContext) => Promise<void>) | undefined;
       if (!handler) throw new UnknownJobTypeError(job.type);
-      await handler(job.payload, { jobId: job.id, attempt: job.attempts });
+      await handler(job.payload, { jobId: job.id, attempt: job.attempts, workerId: opts.workerId });
       await db.job.updateMany({ where: mine, data: { status: "DONE", lockedAt: null, lockedBy: null, lastError: null } });
       result.done++;
     } catch (err) {
@@ -130,6 +129,12 @@ async function runDeadHandler(deadHandlers: JobDeadHandlers, job: { id: string; 
 /** Deletes DONE jobs older than `days` (their dedupe keys become reusable). */
 export async function purgeDoneJobs(days = DONE_RETENTION_DAYS) {
   const { count } = await db.job.deleteMany({ where: { status: "DONE", updatedAt: { lt: new Date(Date.now() - days * 86_400_000) } } });
+  return { purged: count };
+}
+
+/** Deletes DEAD `scheduled-task` jobs older than `days`: every slot creates a new job, so a task failing for weeks would pile them up. */
+export async function purgeDeadScheduledJobs(days = DEAD_SCHEDULED_RETENTION_DAYS) {
+  const { count } = await db.job.deleteMany({ where: { type: "scheduled-task", status: "DEAD", updatedAt: { lt: new Date(Date.now() - days * 86_400_000) } } });
   return { purged: count };
 }
 

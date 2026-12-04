@@ -2,9 +2,11 @@ import "server-only";
 import { deliverOutboxEmail, failOutboxEmail } from "../mail/outbox";
 import { notifyMatchingMembers } from "../matching";
 import { deliverEntityFollowerNotifications, deliverMentionNotifications } from "../posts";
+import { logger } from "../logger";
 import type { JobPayloads, JobType } from "./types";
 
-export type JobContext = { jobId: string; attempt: number };
+/** `workerId` is the claim (`Job.lockedBy`); a long handler can use it with `jobId` to refresh its lock. */
+export type JobContext = { jobId: string; attempt: number; workerId: string };
 export type JobHandler<T extends JobType> = (payload: JobPayloads[T], ctx: JobContext) => Promise<void>;
 export type JobHandlers = { [K in JobType]: JobHandler<K> };
 export type JobDeadHandlers = { [K in JobType]?: (payload: JobPayloads[K]) => Promise<void> };
@@ -28,6 +30,12 @@ export const jobHandlers: JobHandlers = {
   "send-email": async (p) => {
     await deliverOutboxEmail(p.outboxId);
   },
+  // Runs the task under its advisory lock (skipped, not failed, while another run holds it). Loaded
+  // lazily: the scheduler imports the runner, which imports this registry.
+  "scheduled-task": async (p, ctx) => {
+    const { runScheduledJob } = await import("./scheduler");
+    await runScheduledJob(p, ctx);
+  },
 };
 
 /**
@@ -37,5 +45,9 @@ export const jobHandlers: JobHandlers = {
 export const jobDeadHandlers: JobDeadHandlers = {
   "send-email": async (p) => {
     await failOutboxEmail(p.outboxId);
+  },
+  // Every retry of this slot failed. The next slot enqueues a fresh run; alerting on this line is OPS-01.
+  "scheduled-task": async (p) => {
+    logger.error("scheduled_task.dead", { task: p.task, slot: p.slot });
   },
 };

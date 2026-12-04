@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/server/db";
 import { enqueue, flushInlineJobs } from "@/server/jobs/queue";
 import { createPost } from "@/server/posts";
+import { SCHEDULE } from "@/server/jobs/schedule";
 import { POST as runJobsRoute } from "@/app/api/cron/run-jobs/route";
 import { createUser, resetDb } from "../helpers";
 
@@ -54,10 +55,16 @@ describe("POST /api/cron/run-jobs", () => {
     expect(await db.job.count({ where: { status: "PENDING" } })).toBe(1);
   });
 
-  it("runs a bounded batch with the secret", async () => {
+  it("schedules the due recurring tasks, then runs a bounded batch with the secret", async () => {
     await enqueue("notify-matching-members", { opportunityId: "missing", actorId: "a" });
     const res = await runJobsRoute(cronRequest("test-cron-secret"));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ claimed: 1, done: 1, reclaimed: 0, purged: 0 });
+    const tasks = SCHEDULE.map((t) => t.name);
+    expect(await res.json()).toEqual({ claimed: 1 + tasks.length, done: 1 + tasks.length, failed: 0, dead: 0, reclaimed: 0, scheduled: tasks });
+    expect(await db.job.count({ where: { type: "scheduled-task", status: "DONE" } })).toBe(tasks.length);
+
+    // A second call in the same slot schedules nothing new.
+    const again = await runJobsRoute(cronRequest("test-cron-secret"));
+    expect(await again.json()).toMatchObject({ claimed: 0, scheduled: [] });
   });
 });
