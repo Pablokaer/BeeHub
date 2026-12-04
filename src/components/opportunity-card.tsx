@@ -72,7 +72,7 @@ export function OpportunityCard({ opportunity: o, match, showStatus }: { opportu
               </Link>
             </h3>
             <p className="text-[13px] text-muted">
-              <Link href={owner.href} className="hover:text-ink hover:underline">
+              <Link href={owner.href} className="link-subtle">
                 {owner.name}
               </Link>{" "}
               · {timeAgo(o.publishedAt ?? o.createdAt)}
