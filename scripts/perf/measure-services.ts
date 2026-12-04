@@ -73,10 +73,12 @@ async function main() {
 
   // ── Feed ──
   for (let i = 0; i < viewers.length; i++) {
-    await measure("feed for-you p1", labels[i], () => getFeed(viewers[i], { mode: "for-you", page: 1 }));
-    await measure("feed latest p1", labels[i], () => getFeed(viewers[i], { mode: "latest", page: 1 }));
+    await measure("feed for-you p1", labels[i], () => getFeed(viewers[i], { mode: "for-you" }));
+    await measure("feed latest p1", labels[i], () => getFeed(viewers[i], { mode: "latest" }));
   }
-  await measure("feed latest p20 (offset)", "median", () => getFeed(viewers[2], { mode: "latest", page: 20 }));
+  let latestP20: string | undefined;
+  for (let p = 1; p < 20; p++) latestP20 = (await getFeed(viewers[2], { mode: "latest", cursor: latestP20 })).nextCursor ?? undefined;
+  await measure("feed latest p20 (cursor)", "median", () => getFeed(viewers[2], { mode: "latest", cursor: latestP20 }));
   const forYouP2 = (await getFeed(viewers[0], { mode: "for-you" })).nextCursor ?? undefined;
   await measure("feed for-you p2 (cursor)", "heavy", () => getFeed(viewers[0], { mode: "for-you", cursor: forYouP2 }));
 
