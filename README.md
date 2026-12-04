@@ -188,6 +188,8 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 ### Protection
 Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
 
+Log lines are redacted before they are written (`src/server/security/log-redact.ts`): values under keys such as `email`, `ip`, `password`, `*token*`, `cookie`, `name`, `note`, `body` or `content` become `[redacted]` at any depth, and every other string has email addresses (also percent-encoded), URLs, `token`/`code`/`sig`/`key` parameters, bearer tokens, JWTs and public IP addresses stripped. Errors keep their name, code, message and stack (capped at 2 KB), scrubbed the same way. Add a key to the denylist there when a new log field can carry personal data.
+
 ---
 
 ## Technology
