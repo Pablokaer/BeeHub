@@ -6,6 +6,9 @@ const bool = z
   .optional()
   .transform((v) => (v === undefined ? undefined : ["1", "true", "yes"].includes(v.toLowerCase())));
 
+/** Legal floor for the audit log: 6 months of access logs (Marco Civil da Internet, Lei 12.965/2014, art. 15), rounded up. */
+export const AUDIT_LOG_MIN_RETENTION_DAYS = 183;
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
@@ -29,6 +32,21 @@ const schema = z.object({
   S3_FORCE_PATH_STYLE: bool.default(false),
   S3_ACCESS_KEY_ID: z.string().optional().default(""),
   S3_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  // Audit log entries older than this many days are deleted daily (the purge-audit-log task); 0 keeps them forever.
+  // The audit log holds the access logs (sign-ins with IP), which Marco Civil (Lei 12.965/2014, art. 15)
+  // requires keeping for at least 6 months, so any other value must be at least AUDIT_LOG_MIN_RETENTION_DAYS.
+  // An empty value (AUDIT_LOG_RETENTION_DAYS=) counts as unset.
+  AUDIT_LOG_RETENTION_DAYS: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce
+      .number()
+      .int()
+      .max(3650)
+      .default(365)
+      .refine((d) => d === 0 || d >= AUDIT_LOG_MIN_RETENTION_DAYS, {
+        message: `must be 0 (keep forever) or at least ${AUDIT_LOG_MIN_RETENTION_DAYS} days: access logs must be kept for 6 months (Marco Civil da Internet, art. 15)`,
+      }),
+  ),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCRYPT_FAST: bool.default(false),
   CRON_SECRET: z.string().optional().default(""),
