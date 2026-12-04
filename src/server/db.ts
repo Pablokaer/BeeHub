@@ -2,10 +2,16 @@ import "server-only";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { env } from "./env";
+import { dbQueryDuration } from "./observability/metrics";
 
 function createClient() {
   const adapter = new PrismaPg({ connectionString: env().DATABASE_URL });
-  return new PrismaClient({ adapter });
+  // Query timings feed beehub_db_query_duration_seconds, only when metrics are scraped (the event
+  // costs a little per query).
+  const timed = env().METRICS_TOKEN !== "";
+  const client = new PrismaClient({ adapter, log: timed ? [{ emit: "event" as const, level: "query" as const }] : [] });
+  if (timed) client.$on("query", (e) => dbQueryDuration.observe({}, e.duration / 1000));
+  return client;
 }
 
 const globalForPrisma = globalThis as unknown as { prisma?: ReturnType<typeof createClient> };

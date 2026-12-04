@@ -181,9 +181,17 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 
 - **Ticks.** The worker is the scheduler: every 30 seconds it releases stuck jobs and, for each task, enqueues a `scheduled-task` job for the current slot (`slot start = floor(now / interval) * interval`, aligned to UTC, so hourly tasks are due at every full hour and daily ones at 00:00 UTC). Without a worker, `POST /api/cron/run-jobs` every minute does the same tick and then runs the jobs: **it is the only cron entry a host needs**. The older `notification-emails` and `purge-rate-limits` cron routes still work but are no longer needed.
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
-- **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Alerting on these log lines and on dead jobs is OPS-01.
+- **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Failures and dead jobs are also handed to the error reporter and exposed as metrics, with alert rules in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): `EmailOutbox` and other retention purges (DATA-01, DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02), and alerting on failures (OPS-01).
+- **Not scheduled yet** (separate issues): `EmailOutbox` and other retention purges (DATA-01, DATA-03, DATA-04), and counter and orphan-upload reconciliation (DATA-02).
+
+### Observability
+- **Request ids.** The proxy gives every page and server action request an `x-request-id` (reusing a well-formed one from a load balancer) and echoes it on the response; route handlers get theirs in `handleApi`. Log lines written while handling the request carry it as `requestId` (AsyncLocalStorage, `src/server/observability/context.ts`); log lines of background jobs carry `jobId` and `jobType`.
+- **Errors.** Unhandled errors in route handlers, server actions, rendering (`onRequestError` in `src/instrumentation.ts`), jobs, scheduled tasks and the worker are logged and handed to a pluggable error reporter, scrubbed (URLs, addresses and tokens stripped; no headers, cookies or bodies). The reporter is a no-op until an error tracker is installed with `setErrorReporter`.
+- **Tracing.** Opt-in OpenTelemetry: with `OTEL_EXPORTER_OTLP_ENDPOINT` set, `src/instrumentation.ts` starts `@vercel/otel` and Next.js's spans (requests, renders, route handlers, fetches) are exported over OTLP; log lines then carry `traceId`.
+- **Metrics.** `GET /api/metrics` (Bearer `METRICS_TOKEN`) serves Prometheus text: request counts and latency, errors by source, job outcomes and durations, DB query time, and queue gauges read from the database (jobs by status, queue lag, each scheduled task's last success).
+
+See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) for the log fields, metrics, dashboards, alert rules and how to plug in an error tracker.
 
 ### Protection
 Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
@@ -200,6 +208,7 @@ Content Security Policy and security headers on every response, same-origin chec
 | UI | **Tailwind CSS 4** with semantic design tokens; Colmeia components in `src/styles/colmeia.css`; **IBM Plex Sans** for text and **Pixelify Sans** for short headings (self-hosted with `next/font`); pixel-art SVG glyphs plus `lucide-react` icons |
 | Images | **sharp**: validation, re-encoding and metadata removal; avatars are drawn as SVG pixel art in code |
 | Email | **nodemailer** over SMTP with a database outbox |
+| Observability | JSON logs with request ids, Prometheus metrics at `/api/metrics`, opt-in **OpenTelemetry** tracing (`@vercel/otel`), pluggable error reporter |
 | Tests | **Vitest** (unit and integration against a real Postgres), **Playwright** (end-to-end, mobile, accessibility with **axe-core**) |
 | Delivery | Docker (standalone Next.js output), Docker Compose, GitHub Actions |
 
@@ -233,6 +242,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage) |
 | `LOG_LEVEL` | Structured log level |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Opt-in OpenTelemetry tracing: an OTLP collector URL turns it on; the standard `OTEL_*` variables set protocol, headers, service name and sampling. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md#tracing-opentelemetry) |
+| `METRICS_TOKEN` | Bearer token for `GET /api/metrics` (Prometheus text); empty disables the endpoint and DB query timing. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 
@@ -373,5 +384,6 @@ docs/                   architecture, phases, audit, security and design referen
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design decisions |
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
+| [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | Request ids, tracing, error reporting, metrics, dashboards and alerts |
 | [docs/security/](docs/security/) | Threat model, authorization matrix, security review |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |

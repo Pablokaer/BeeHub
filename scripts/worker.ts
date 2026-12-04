@@ -7,12 +7,16 @@
  *
  *   JOBS_POLL_MS     wait between polls when the queue is empty (default 1000)
  *   JOBS_BATCH_SIZE  jobs claimed per batch (default 10)
+ *
+ * Errors are logged and handed to the error reporter (src/server/observability/reporter.ts), a no-op
+ * until an adapter is installed here with setErrorReporter, as in src/instrumentation.ts.
  */
 import "dotenv/config";
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/server/db";
 import { logger } from "../src/server/logger";
+import { reportError } from "../src/server/observability/reporter";
 import { runJobs } from "../src/server/jobs/runner";
 import { schedulerTick } from "../src/server/jobs/scheduler";
 
@@ -64,6 +68,7 @@ async function main() {
     } catch (err) {
       // Database unavailable or similar: log and back off instead of exiting.
       logger.error("worker.loop_failed", { err, workerId });
+      await reportError(err, { source: "worker", event: "worker.loop_failed" });
       await idle(Math.max(POLL_MS, 5000));
     }
   }
@@ -73,8 +78,9 @@ async function main() {
 
 main().then(
   () => process.exit(0),
-  (err) => {
+  async (err) => {
     logger.error("worker.crashed", { err, workerId });
+    await reportError(err, { source: "worker", event: "worker.crashed" });
     process.exit(1);
   },
 );
