@@ -1,6 +1,6 @@
 # Authorization matrix (M0 baseline audit)
 
-Status: baseline audit of the code as of 2026-11-11. No product code was changed. Every cell below was derived by reading the code; the "Enforced at" column cites `path:line (function)`. Anything not verified by reading is marked **unverified**.
+Status: baseline audit of the code as of 2026-11-11; cells re-checked on 2026-12-04 by the table-driven suite in `tests/authz` (see §22), which also corrected the cells that had drifted from the code. No product code was changed. Every cell below was derived by reading the code; the "Enforced at" column cites `path:line (function)`. Anything not verified by reading is marked **unverified**.
 
 Companion document: `docs/security/threat-model.md` (STRIDE for auth, messaging, uploads, moderation).
 
@@ -68,7 +68,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | AUTH-01 | Sign in with correct password | A | A (reactivates) | D (403 after password check) | D (generic "incorrect") | `src/server/auth/service.ts:56` (DELETED), `:65` (SUSPENDED), `:66-69` (DEACTIVATED) `authenticate` |
 | AUTH-02 | Existing session resolves to a viewer | A | N | N | N | `service.ts:109 (viewerFromSessionToken)`; sessions also deleted at `service.ts:262-265`, `moderation.ts:139`, `service.ts:315` |
 | AUTH-03 | Request password-reset email | A | A | N (silently ignored) | N (silently ignored) | `service.ts:190 (requestPasswordReset)` |
-| AUTH-04 | Reset password with a valid unexpired token | A | A | A (password set; new session is useless per AUTH-02) | — (tokens deleted at `service.ts:316`) | `service.ts:203-218 (resetPassword)` (no status check) |
+| AUTH-04 | Reset password with a valid unexpired token | A | A | D (token refused) | — (tokens deleted at `service.ts:316`) | `service.ts:242-276 (resetPassword)`: the token is consumed only for ACTIVE/DEACTIVATED accounts |
 | AUTH-05 | Receive notification e-mail digest | A (if verified) | N | N | N | `src/server/notification-email.ts:29` |
 
 ### 1b. Self-service account actions
@@ -76,7 +76,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | ID | Action | ANON | UNV | MBR (on self) | Other user's resource | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- |
 | AUTH-10 | Change password (needs current password) | 401 | A | A | — (always `actor.id`) | `src/app/actions/settings.ts:86`; `service.ts:233-242 (changePassword)` |
-| AUTH-11 | Change email (needs current password; clears verification) | 401 | A | A | — | `settings.ts:95`; `service.ts:244-256 (changeEmail)` |
+| AUTH-11 | Request an email change (needs current password; applied only when confirmed from the new address, which revokes other sessions; the old address can revert it) | 401 | A | A | — | `settings.ts (changeEmailAction)`; `service.ts (changeEmail, confirmEmailChange, revertEmailChange)` |
 | AUTH-12 | List sessions | 401 | A | A (own only) | N | `service.ts:131-137 (listSessions)` scoped by `userId` |
 | AUTH-13 | Revoke a session by id | 401 | A | A | N (no-op: `deleteMany` scoped to `userId`) | `settings.ts:105`; `service.ts:139-142 (revokeSession)` |
 | AUTH-14 | Revoke all other sessions | 401 | A | A | — | `settings.ts:114`; `service.ts:144-148` |
@@ -98,7 +98,7 @@ Target is user T. Columns are the viewer.
 | ID | Action / data | ANON | MBR | SELF | BLK (T↔viewer) | STAFF | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | PROF-01 | View profile, T ACTIVE, visibility PUBLIC | A | A | A | N | A (no special access) | `src/server/profiles.ts:29-30 (getPublicProfile)`; page `src/app/(app)/u/[username]/page.tsx:30` |
-| PROF-02 | View profile, visibility MEMBERS | R (name + avatar only) | A | A | N | A | `profiles.ts:33` |
+| PROF-02 | View profile, visibility MEMBERS | R (username only, no name or avatar; avatar media denied) | A | A | N | A | `profiles.ts:33`; `media-access.ts` (GH-20) |
 | PROF-03 | View profile, T DEACTIVATED / SUSPENDED / DELETED | N | N | — | N | N | `profiles.ts:29` |
 | PROF-04 | See T's location when `showLocation=false` | N | N | A | N | N | `profiles.ts:73` (profile page); search filter `src/server/search.ts:92`; cards render only if `showLocation` (`src/components/entity-cards.tsx:32`). **Leak via matching reasons: F-10** |
 | PROF-05 | Connections list, `connectionsVisible=EVERYONE` | A | A | A | N | A | `profiles.ts:37`; `src/app/(app)/u/[username]/connections/page.tsx:17,32-36` |
@@ -107,10 +107,10 @@ Target is user T. Columns are the viewer.
 | PROF-08 | Followers / following lists (any `connectionsVisible`) | A* | A* | A | N | A | `connections/page.tsx:38-39,56-71` (no audience gate) — F-11 |
 | PROF-09 | Projects listed on profile | PUBLIC+ACTIVE only | PUBLIC+ACTIVE only | incl. PRIVATE | N | PUBLIC only | `profiles.ts:40-44` |
 | PROF-10 | Appear in people search | if `searchable` and PUBLIC | if `searchable` | if `searchable` | N | if `searchable` | `src/server/search.ts:74-78 (searchPeople)` |
-| PROF-11 | Appear in `/api/mentions` autocomplete | 401 | A (incl. `searchable=false`) | A | A* (NE) | A | `src/app/api/mentions/route.ts:9,12-30` — F-09 |
+| PROF-11 | Appear in `/api/mentions` autocomplete | 401 | A (`searchable` only) | A | N | A | `src/app/api/mentions/route.ts:9-17` (filters blocked users and `searchable=false`; the F-09 gap here is fixed) |
 | PROF-12 | Appear in "Suggested people" on an opportunity (shown to MGR) | — | if `searchable` and PUBLIC and not UNAVAILABLE | — | A* (NE) | — | `src/server/matching.ts:120-135 (recommendCandidates)`; page passes no exclusions `src/app/(app)/opportunities/[id]/page.tsx:225` — F-09, F-10 |
 | PROF-13 | Appear in "People you may know" | — | if `searchable` | — | N | — | `matching.ts:172,207 (suggestPeople)` |
-| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, personal-opportunity cards | A* | A | A | mostly A* (see §20) | A | `posts.ts:33`, `posts.ts:251`, `posts.ts:390-396`, `projects.ts:107`, `organizations.ts:99`, `graph.ts:127-139,255-276`, `selects.ts:61` — F-03 |
+| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, opportunity creators | R (placeholder "BeeHub member", no link; GH-20) | A | A | mostly A* (see §20) | A | `redactPeople` in `src/server/person-visibility.ts`, applied by `hydratePosts`, `listComments`, `listLikers`, `getProjectPage`, `getOrganizationPage`, `getOpportunity`, `latestOpportunities`, `searchPeople`, `searchOpportunities`, `listConnections`, `listFollowers`, `listFollowing` — F-03 (fixed) |
 
 ---
 
@@ -179,7 +179,7 @@ Target is user T. Columns are the viewer.
 | PRJ-24 | Cancel pending project invitation | 401 | D | D | D | D | A | A | D | `invitations.ts:107` |
 | PRJ-25 | Publish post as project | 401 | D | D | D | A | A | A | D | `authz.ts:120-124` (ACTIVE required, PRIVATE allowed — F-20) |
 | PRJ-26 | Publish (OPEN) opportunity for a PUBLIC project | 401 | D | D | D | A | A | A | D | `src/server/opportunities.ts:71-76` |
-| PRJ-27 | Publish opportunity for a PRIVATE project (drafts allowed) | 401 | N | N | D | D | D | D | D | `opportunities.ts:73-76`, `:125-128`, `:154-157` |
+| PRJ-27 | Publish opportunity for a PRIVATE project (drafts allowed) | 401 | N | N | D | D | D | D | N | `opportunities.ts:73-76`, `:125-128`, `:154-157` |
 | PRJ-28 | Follow project | 401 | A (PUBLIC+ACTIVE only) | A | A | A | A | A | A | `graph.ts:196-199` |
 | PRJ-29 | Partnerships (request/respond/cancel/end) for the project | 401 | D | D | D | D | A | A | D | `partnerships.ts:15-18` |
 | PRJ-30 | Delete posts/comments published as the project | 401 | D | D | D | D | A (server); UI only for direct OWNER/ADMIN | A | D | `posts.ts:216-221 (canModeratePost)` vs `posts.ts:95-96,113-115` — F-19 |
@@ -209,7 +209,7 @@ Target is user T. Columns are the viewer.
 | OPP-14 | Apply (personal), OPEN, accepting | 401 | A (UNV: V) | N | A | D (managers can't apply) | A | `actions/opportunities.ts:53`; `src/server/applications.ts:36-45` |
 | OPP-15 | Apply to DRAFT / REMOVED | N | N | N | N | N | N | `applications.ts:36` |
 | OPP-16 | Apply to opportunity of PRIVATE / non-ACTIVE project | N | N | N | N | N | N | `applications.ts:37` |
-| OPP-17 | Apply to CLOSED/FILLED/ARCHIVED or past deadline | D | D | D | D | D | D | `applications.ts:38`; `opportunity-visibility.ts:27` |
+| OPP-17 | Apply to CLOSED/FILLED/ARCHIVED or past deadline | 401 | D | D | D | D | D | `applications.ts:38`; `opportunity-visibility.ts:27` |
 | OPP-18 | Apply to org-owned opportunity of ARCHIVED org (after reopen) / personal opportunity of a SUSPENDED creator | 401 | A* | — | — | — | A* | `applications.ts:36-40` (no org/creator status check) — F-07 |
 | OPP-19 | Apply when blocked with a manager who is not the creator | 401 | — | A* (NE) | — | — | — | `applications.ts:40` (creator only) — F-09 |
 | OPP-20 | List managed opportunities (`/opportunities/manage`) | 401 | own scope | — | none | A | own scope | `opportunities.ts:206-232 (listManagedOpportunities)` |
@@ -320,8 +320,8 @@ Target is user T. Columns are the viewer.
 | MSG-04 | Read conversation / poll `/api/messages/:id` | 401 | A (even when blocked) | N | A (read-only) | N | `messaging.ts:59-73,128-147,158-159`; `src/app/api/messages/[id]/route.ts:9-13` |
 | MSG-05 | Send message | 401 | A (UNV: V) | N | D | N | `actions/social.ts:179`; `messaging.ts:77-80` |
 | MSG-06 | Existing conversation after recipient switches to `CONNECTIONS` | — | A | — | D | — | `messaging.ts:34-35` (by design) |
-| MSG-07 | Open a conversation whose other participant deleted their account | — | crashes (500) | N | — | — | `messaging.ts:73,138` — F-13 |
-| MSG-08 | Report a message | 401 | A | N | A | A | `src/server/moderation.ts:25-29` |
+| MSG-07 | Open a conversation whose other participant deleted their account | — | A (read-only) | N | — | — | `messaging.ts:162-173` (`other: null`, `canSend: false`); `sendMessage :111` — F-13 resolved |
+| MSG-08 | Report a message | 401 | A | N | A | N | `src/server/moderation.ts:25-29` (participants only, staff included) |
 
 ## 13. Notification (`NTF`)
 
@@ -344,7 +344,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | PSH-01 | Request (target ACTIVE and PUBLIC) | 401 | D | A (UNV: V) | D | — | — | `actions/teams.ts:220`; `src/server/partnerships.ts:46-51` |
 | PSH-02 | Request targeting a PRIVATE / ARCHIVED / REMOVED entity | 401 | D | N | D | — | — | `partnerships.ts:51` |
-| PSH-03 | Request **from** a PRIVATE project | 401 | D | A* (name sent to B admins) | D | — | — | `partnerships.ts:49-51,88-90` — F-18 |
+| PSH-03 | Request **from** a PRIVATE project | 401 | N | A* (name sent to B admins) | D | — | — | `partnerships.ts:49-51,88-90` — F-18 |
 | PSH-04 | Mirror request while one is pending (auto-accept) | — | — | — | — | A | D | `partnerships.ts:57-62` |
 | PSH-05 | Accept / decline | 401 | D | D | D | A (UNV: A) | D | `actions/teams.ts:232`; `partnerships.ts:103-107` |
 | PSH-06 | Cancel pending request | 401 | D | A | D | D | D | `partnerships.ts:124-127` |
@@ -360,7 +360,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | INV-02 | Accept / decline | 401 | A (UNV: A) | N | N | N | `actions/teams.ts:189`; `invitations.ts:73` |
 | INV-03 | Accept into ARCHIVED/REMOVED entity | 401 | N | N | N | N | `invitations.ts:74-75` |
 | INV-04 | Accept an invitation whose inviter has since lost `manageMembers` or left | 401 | A* (role granted as snapshotted) | — | — | — | `invitations.ts:80-92` — F-02 |
-| INV-05 | Cancel | 401 | N (decline instead) | D | A | D | `invitations.ts:104-110` |
+| INV-05 | Cancel | 401 | D (decline instead) | D | A | D | `invitations.ts:104-110` |
 | INV-06 | List own pending invitations | 401 | A | — | — | — | `invitations.ts:112-123` |
 | INV-07 | See pending invitations of an entity | 401 | — | N | A (EDITOR+ via manage pages) | — | `projects.ts:154-158`, `organizations.ts:157-160` |
 
@@ -389,7 +389,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | --- | --- | --- | --- | --- | --- |
 | MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: A) | — | `src/app/api/uploads/route.ts:13-14`; `src/server/http.ts:26-35`; `uploads.ts:34-71` |
 | MED-02 | Reference a key in profile/org/project/post/gallery | — | D (not own) | A | `uploads.ts:74-83`; callers `profiles.ts:125`, `organizations.ts:19,58`, `projects.ts:40,76,187`, `posts.ts:151` |
-| MED-03 | Fetch `/api/media/<key>` (incl. private project gallery, members-only avatars, deleted users' files) | A (capability URL: 144-bit random key) | A | A | `src/app/api/media/[...key]/route.ts:4-15`; `uploads.ts:86-95` (path checks only) — F-12 |
+| MED-03 | Fetch `/api/media/<key>` of an image in a PRIVATE project's gallery | N | N | A | `src/app/api/media/[...key]/route.ts:6-8` → `src/server/media-access.ts (canReadMedia)`: owner, or an image attached to something the viewer can see |
 
 ## 18. AuditLog (`AUD`)
 
@@ -403,9 +403,9 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | ID | Endpoint | ANON | MBR | Enforced at |
 | --- | --- | --- | --- | --- |
 | EP-01 | `GET /api/tags` (tag names, usage counts) | A | A | `src/app/api/tags/route.ts:7-11` (public by design) |
-| EP-02 | `GET /api/health` | A | A | `src/app/api/health/route.ts` |
+| EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status only) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
-| EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | A* when `NODE_ENV !== "production"`, N in production | A* | `src/app/(app)/dev/mailbox/page.tsx:15` — F-04 |
+| EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
 
 ---
 
@@ -421,7 +421,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | People search, tag-page people panel | Yes | `search.ts:73,78` |
 | "People you may know" | Yes | `matching.ts:172` |
 | "Suggested people" on V's opportunity | **No** | `opportunities/[id]/page.tsx:225` (passes `[]`) |
-| `/api/mentions` autocomplete | **No** | `api/mentions/route.ts:12-30` |
+| `/api/mentions` autocomplete | Yes | `api/mentions/route.ts:10-15` |
 | Mention notifications | Yes (suppressed) | `posts.ts:143`, `notifications.ts:27` |
 | Mention link rendering in X's post | Still linked (Mention row stored) | `posts.ts:120-133` |
 | Feed (both modes), post search, tag-page posts, entity/profile post lists, saved list | Yes (by author) | `feed.ts:110,122`; `search.ts:296`; `posts.ts:379`; `posts.ts:359` |
@@ -464,7 +464,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | OPPORTUNITY_MATCH when a draft of an ARCHIVED/REMOVED project is published via edit | **Sent** | `opportunities.ts:125-138` (F-07) |
 | Matching candidates for its opportunities | Page-level only (managers) | `opportunities/[id]/page.tsx:118,162` |
 | Follow | Denied | `graph.ts:198` |
-| Media files under `/api/media` | Served to anyone with the key | `api/media/[...key]/route.ts` (F-12 note) |
+| Media files under `/api/media` | 404 unless the viewer can see what the image is attached to (or uploaded it) | `src/server/media-access.ts` |
 | Reports | Target id existence confirmed | `moderation.ts:14` (F-23) |
 
 ### 20c. Members-only profiles (visibility MEMBERS) for ANON
@@ -493,7 +493,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | Messages | Existing threads keep their messages; new messages to them denied | `messaging.ts:32,79` |
 | Notifications to them | Not created | `notifications.ts:26` |
 | Deleted: handle | Released and re-claimable; old mentions link to the new owner | `service.ts:320`; `rich-text.tsx:32` (F-12) |
-| Deleted: conversations | Other participant's thread crashes | F-13 |
+| Deleted: conversations | Other participant's thread stays readable, read-only ("Deleted member") | `messaging.ts:162-173` (F-13, resolved) |
 
 ---
 
@@ -516,8 +516,10 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Location: `src/server/posts.ts:33` (post author), `posts.ts:251` (comment authors), `posts.ts:390-396` + `src/app/(app)/posts/[id]/page.tsx:18` (likers), `src/server/projects.ts:107` + `src/app/(app)/p/[slug]/page.tsx:184` (project members), `src/server/organizations.ts:99` + `src/app/(app)/o/[slug]/page.tsx:143` (org members), `src/server/social/graph.ts:127-139,255-276` + `src/app/(app)/u/[username]/connections/page.tsx:44-71` (connection/follower/following lists rendered with `PersonCard`, which shows headline, availability and location when `showLocation`), `src/server/selects.ts:61` (personal opportunity cards).
 - Scenario: Maria sets visibility MEMBERS. A visitor who is not signed in opens `/u/<a public friend>/connections?tab=followers` or a public project page where Maria is a member, and sees Maria's name, headline, avatar, availability and city. Only the profile page, people search and suggested people honor the setting (`profiles.ts:33`, `search.ts:76`, `matching.ts:125`).
 - Fix: a shared `visibleUserCardWhere(viewer)` / redaction helper: for ANON, replace MEMBERS-only users with a minimal stub (name + avatar, as the profile stub does) or omit them, in all of the selects above.
+- Status: fixed in GH-20 (SEC-04). People are selected with `personSelect` / `userCardSelect` (which carry `profile.visibility`) and services pass results through `redactPeople`, which turns every non-PUBLIC person into a "BeeHub member" placeholder (no username, link, headline or avatar) for signed-out viewers and fails closed when `visibility` was not selected. The profile stub no longer shows the name or avatar. Covered by `tests/integration/members-only-visibility.test.ts`.
 
 ### F-04 (P2, environment-dependent) `/dev/mailbox` is unauthenticated outside production
+- **Resolved** (checked by `tests/authz`, EP-04): the page now requires an ADMIN viewer as well as a non-production environment.
 - Location: `src/app/(app)/dev/mailbox/page.tsx:13-16`; not covered by `src/proxy.ts:8-26`; `NODE_ENV` defaults to `development` (`src/server/env.ts:10`).
 - Scenario: Any instance run with `next dev` or `NODE_ENV=test` that is reachable by others (shared staging, demo, preview) lets anyone, signed in or not, read the last 30 emails, including password-reset and verification links for other users, and take over their accounts. `next start` and the Docker image set production, so the shipped build is not affected (Dockerfile sets `NODE_ENV=production`).
 - Fix: require `isStaff(viewer)` plus an explicit `DEV_MAILBOX=1` flag, or move it out of the app routes.
@@ -546,7 +548,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: filter private projects by `hasRank(viewerRole, "EDITOR")` or by actual project role.
 
 ### F-09 (P3) Blocks are not applied on several surfaces (see §20a)
-- Location: `src/app/api/mentions/route.ts:12-30` (also ignores `searchable=false`); `src/app/(app)/opportunities/[id]/page.tsx:225` → `src/server/matching.ts:120` (suggested people); `src/server/posts.ts:390-396` (likers); `src/server/social/graph.ts:127-139,255-276` (third-party lists); `src/server/projects.ts:103-109`, `src/server/organizations.ts:95-101` (member lists); `src/server/applications.ts:157-176` (received applications); `applications.ts:40` (apply when blocked with a non-creator manager); `src/server/posts.ts:296-300` (reply to a blocker's comment); `src/server/partnerships.ts:46-79` (no user-level check).
+- Location: ~~`src/app/api/mentions/route.ts:12-30` (also ignores `searchable=false`)~~ (resolved, PROF-11); `src/app/(app)/opportunities/[id]/page.tsx:225` → `src/server/matching.ts:120` (suggested people); `src/server/posts.ts:390-396` (likers); `src/server/social/graph.ts:127-139,255-276` (third-party lists); `src/server/projects.ts:103-109`, `src/server/organizations.ts:95-101` (member lists); `src/server/applications.ts:157-176` (received applications); `applications.ts:40` (apply when blocked with a non-creator manager); `src/server/posts.ts:296-300` (reply to a blocker's comment); `src/server/partnerships.ts:46-79` (no user-level check).
 - Scenario: V blocked X; V still gets X suggested as a candidate for V's opportunity, sees X in the mention picker, and X can reply under V's comments on a third party's post (V doesn't see it, but everyone else does). Notifications are suppressed centrally by `notify`.
 - Fix: pass `blockedUserIds(viewer)` into these queries; block-check the parent comment author in `addComment`.
 
@@ -562,12 +564,13 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 ### F-12 (P3) Account deletion leaves references that misattribute or retain data
 - Location: `src/server/auth/service.ts:274-333`.
   - Mention rows aren't deleted, and `RichText` links by stored handle (`src/components/rich-text.tsx:32`). After the handle is freed (`service.ts:320`), whoever signs up with that username is linked from every old @mention. The same happens after project/org slug changes (`projects.ts:80-83`, `organizations.ts:77-80`).
-  - `MediaAsset` rows and files aren't deleted; avatars/covers stay retrievable at `/api/media/<key>` by anyone who saved the URL.
+  - `MediaAsset` rows and files aren't deleted. (Retrieval is no longer by key alone: `/api/media` re-authorizes every read through `src/server/media-access.ts`, MED-03.)
   - Pending invitations **sent** by the user remain acceptable (with F-02); personal opportunities remain in their status (hidden by F-14 logic); `ApplicationEvent` notes remain.
   - Posts authored **as an org/project** by the user are hard-deleted (`service.ts:298`), erasing the entity's history.
 - Fix: delete or neutralize Mention rows (or resolve mentions by id at render time); purge media; cancel sent invitations; archive personal opportunities; keep entity posts with an anonymized author.
 
 ### F-13 (P3) Conversations with a deleted participant crash
+- **Resolved** (checked by `tests/authz`, MSG-07, and `tests/integration/networking.test.ts`): the remaining participant's thread renders read-only with "Deleted member", and sending is refused.
 - Location: `src/server/messaging.ts:73` (`find(...)!`) after `deleteAccount` removes the participant row (`service.ts:301`); `getConversation` dereferences `other.userId` at `:138` (TypeError → 500 on `/messages/:id` and in `/api/messages/:id` via `sendMessage :79`).
 - Fix: handle a missing counterpart (render "Deleted member", read-only).
 
@@ -637,6 +640,8 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 
 ## 22. Test coverage
 
+**Table-driven suite (QA-02).** `tests/authz/authz-matrix.test.ts` asserts every cell of §1–§19 (each non-`—` cell is one test, run as every fixture account the subject stands for, including delegated org roles for `P-ADM`/`P-EDT`). It reads `tests/authz/matrix.ts`, which is generated from this document (`npx tsx tests/authz/generate-matrix.ts`); `tests/authz/matrix-sync.test.ts` fails when the two disagree. `A*`, `NE` and `UI` cells pin today's behaviour and name their finding and issue (`tests/authz/findings.ts`): when a fix lands, that test fails on purpose, so update the cell here and regenerate. The tables below describe coverage before that suite.
+
 Totals: 214 matrix rows / 1,219 action × subject cells in §1-§19, plus 64 cross-surface rules in §20. 85 rows have at least one asserted cell; 129 rows (733 cells) have no test at all. Covered rows are usually asserted for one or two subjects only, so the real number of untested cells is higher. None of the `A*` / `NE` cells (the findings) is tested.
 
 Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `tests/e2e/*.spec.ts`. `tests/unit/lib.test.ts` covers pure helpers only (no authz rows).
@@ -654,6 +659,7 @@ Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `te
 | AUTH-17 | `auth.test.ts:114` |
 | PROF-01 (BLK) | `tests/integration/social.test.ts:76` |
 | PROF-03 | `auth.test.ts:91` |
+| PROF-02, PROF-14 | `tests/integration/members-only-visibility.test.ts` |
 | PROF-04 (search only) | `tests/integration/collaboration.test.ts:217-221` |
 | PROF-10 | `collaboration.test.ts:210-222` |
 | ORG-09, ORG-10, INV-02, INV-05 | `tests/integration/networking.test.ts:87-101` |

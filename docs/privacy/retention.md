@@ -16,11 +16,11 @@ How long BeeHub keeps each category of data, and what deletes it. Every period b
 | Relationships | Follows, connections, blocks, memberships, invitations received | Until removed or the account is deleted | Member actions; account erasure |
 | Sessions | `Session` (IP, user agent, timestamps) | Session lifetime (`SESSION_TTL_DAYS`, default 30) plus 24 hours | `purge-expired-auth` (daily), `src/server/auth/purge.ts` |
 | Sign-in tokens | `AuthToken` (verification, reset and restore links, hashed) | Until used or expired, plus 24 hours | `purge-expired-auth` (daily) |
-| Email records | `EmailOutbox` rows that are finished (sent, logged, suppressed, cancelled or failed): recipient, subject, status | 30 days (`RETENTION_DAYS.emailOutbox`) | `enforce-retention` (daily), `src/server/data-retention.ts` |
-| Notifications | `Notification` (read or not) | 180 days (`RETENTION_DAYS.notifications`) | `enforce-retention` (daily) |
-| Security log IPs | `AuditLog.ip` | 90 days (`RETENTION_DAYS.auditLogIp`), then cleared | `enforce-retention` (daily) |
-| Security and moderation log | `AuditLog` entries | 365 days (`RETENTION_DAYS.auditLog`); `moderation.*` entries about an account that is still suspended are kept until the suspension ends | `enforce-retention` (daily) |
-| Reports | `Report` once actioned or dismissed | 365 days after resolution (`RETENTION_DAYS.resolvedReports`); open reports until resolved | `enforce-retention` (daily) |
+| Email records | `EmailOutbox` rows that are finished (sent, logged, suppressed, cancelled or failed): recipient, subject, status | 30 days after they were queued (`EMAIL_OUTBOX_RETENTION_DAYS`); a queued row is kept while its send job may still run | `purge-email-outbox` (daily), `src/server/retention.ts` |
+| Notifications | `Notification` | Read: 180 days after they were read (`READ_NOTIFICATION_RETENTION_DAYS`); unread ones, and those waiting on their digest email, are kept | `purge-read-notifications` (daily) |
+| Security log IPs | `AuditLog.ip` | 183 days (`AUDIT_LOG_IP_RETENTION_DAYS`, the 6-month floor for access logs under Marco Civil art. 15), then cleared | `clear-audit-log-ips` (daily) |
+| Security and moderation log | `AuditLog` entries | `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps them forever; otherwise at least 183); `moderation.*` entries about an account that is still suspended are kept until the suspension ends. The table is append-only: younger than 180 days, an entry can't be deleted, only redacted | `purge-audit-log` (daily) |
+| Reports | `Report` once actioned or dismissed | 365 days after resolution (`RESOLVED_REPORT_RETENTION_DAYS`); open reports until resolved | `purge-resolved-reports` (daily) |
 | Rate-limit counters | `RateLimit` (keys may contain an IP or email) | Until their window ends | `purge-rate-limits` (hourly) |
 | Background jobs | `Job` rows (payloads reference rows by id only) | `DONE`: 7 days; dead scheduled tasks: 30 days | `purge-jobs` (hourly) |
 | Suppressed addresses | `EmailSuppression` (bounced or complaining addresses) | Indefinitely, so we never mail them again; deleted by hand on request | Manual |
@@ -32,7 +32,10 @@ How long BeeHub keeps each category of data, and what deletes it. Every period b
 2. The account is deactivated at once (hidden everywhere, all sessions signed out) and `User.deletionScheduledFor` is set `ACCOUNT_DELETION_GRACE_DAYS` ahead. An email with a restore link (`/restore-account?token=…`, valid until that time) is queued.
 3. Until then, the member keeps the account by using the link or simply signing in (`auth.deletion_cancelled` in the audit log). Each runs as one transaction under the account's row lock that re-checks the account is not erased: the link's token is consumed, the schedule cleared and the account reactivated together, or nothing changes. A sign-in that cancels a deletion also emails the member (`deletion-cancelled`), in case it was not them.
 4. Once the time passes, the hourly `erase-deleted-accounts` task erases the account (`auth.account_deleted`), so erasure happens up to an hour after the scheduled time. The restore link expires exactly at the scheduled time, but signing in still keeps the account until the task has actually erased it: a sign-in in that window cancels the deletion like one during the grace period. The erasure takes the same lock and re-checks the schedule, so whichever of a sign-in (or restore) and the erasure locks first wins; a sign-in that loses fails like a wrong password, and a link that loses reports itself expired.
-5. A moderator lifting a suspension from an account whose deletion is pending returns it to `DEACTIVATED`, not `ACTIVE`; the deletion goes ahead unless the member restores it.
+5. None of the retention purges touches an account, pending deletion or not: they only delete finished emails, read notifications, resolved reports, old audit entries and spent sessions and tokens. A restore token expires at the scheduled time, so `purge-expired-auth` removes it only after the grace period; the deletion email's outbox row is kept 30 days, so it cannot vanish before its job sends it.
+6. During the grace period the account counts as unavailable everywhere else: in a conversation the other member sees "Unavailable member" and can't send messages. Once the account is erased, its participant rows are removed and the conversation stays readable to the other member as "Deleted member", read-only. Restoring the account makes it available again with its conversations intact.
+7. Requesting the deletion drops any pending email change (its confirmation link stops working), so the restore link and the erasure always concern the address the account had when the deletion was requested. A "this wasn't me" link from an earlier email change still works during the grace period, as it secures the account.
+8. A moderator lifting a suspension from an account whose deletion is pending returns it to `DEACTIVATED`, not `ACTIVE`; the deletion goes ahead unless the member restores it.
 
 ## Terms acceptance records
 
@@ -45,5 +48,5 @@ How long BeeHub keeps each category of data, and what deletes it. Every period b
 ## Open items
 
 - Orphan uploads and per-user storage quotas (DATA-04), counter reconciliation (DATA-02).
-- Erasure gaps listed under PRIV-02 (media files, `EmailOutbox` addresses before the 30-day purge, audit IPs before the 90-day purge, report text).
+- Erasure gaps listed under PRIV-02 (media files, `EmailOutbox` addresses before the 30-day purge, audit IPs before the 183-day clearing, report text).
 - Backups: database and bucket backups keep deleted data until the backup itself expires. Set the backup retention (suggested: 30 days) and record it here.

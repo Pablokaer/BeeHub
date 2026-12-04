@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { account, addTags, expectToast, newUserPage, signUpAndVerify, uid, L, T, pickPosition } from "./helpers";
 
 test("Scenario C: an organization finds a partnership opportunity, applies and starts a conversation", async ({ page, browser }) => {
@@ -49,6 +50,11 @@ test("Scenario C: an organization finds a partnership opportunity, applies and s
   await expect(T(page, "thanks for your interest")).toBeVisible();
 
   await r.goto("/messages");
+  // The unread badge is part of the link's name, after its visible label (WCAG 2.5.3).
+  const rail = r.getByRole("navigation", { name: "Main" }).filter({ visible: true });
+  await expect(rail.getByRole("link", { name: /^Messages\s*, 1 unread$/ })).toBeVisible();
+  const names = await new AxeBuilder({ page: r }).withRules(["label-content-name-mismatch", "aria-prohibited-attr"]).analyze();
+  expect(names.violations.map((v) => v.id)).toEqual([]);
   await r.getByRole("link", { name: /Alice Acme/ }).click();
   await expect(T(r, "thanks for your interest")).toBeVisible();
   await L(r, "Message", { exact: true }).fill("Tomorrow at 10 works for us.");

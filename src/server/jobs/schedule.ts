@@ -1,8 +1,8 @@
 import "server-only";
 import { purgeExpiredAuth } from "../auth/purge";
 import { eraseDueAccounts } from "../auth/service";
-import { enforceRetention } from "../data-retention";
 import { queueNotificationDigests } from "../notification-email";
+import { clearAuditLogIps, purgeAuditLog, purgeEmailOutbox, purgeReadNotifications, purgeResolvedReports } from "../retention";
 import { purgeStaleRateLimits } from "../security/rate-limit";
 import { purgeDeadScheduledJobs, purgeDoneJobs } from "./runner";
 
@@ -35,5 +35,9 @@ export const SCHEDULE: readonly ScheduledTask[] = [
   { name: "purge-jobs", everyMs: HOUR, description: "Delete DONE jobs older than 7 days and dead scheduled-task jobs older than 30", run: async () => ({ done: (await purgeDoneJobs()).purged, deadScheduled: (await purgeDeadScheduledJobs()).purged }) },
   { name: "purge-expired-auth", everyMs: DAY, description: "Delete expired sessions and spent sign-in tokens", run: () => purgeExpiredAuth() },
   { name: "erase-deleted-accounts", everyMs: HOUR, description: "Erase accounts whose deletion grace period has ended", run: () => eraseDueAccounts() },
-  { name: "enforce-retention", everyMs: DAY, description: "Delete emails, notifications, resolved reports and audit entries past their retention period", run: () => enforceRetention() },
+  { name: "purge-email-outbox", everyMs: DAY, description: "Delete finished outbox emails queued more than 30 days ago", run: () => purgeEmailOutbox() },
+  { name: "purge-read-notifications", everyMs: DAY, description: "Delete notifications read more than 180 days ago", run: () => purgeReadNotifications() },
+  { name: "purge-audit-log", everyMs: DAY, description: "Delete audit log entries past AUDIT_LOG_RETENTION_DAYS", run: () => purgeAuditLog() },
+  { name: "purge-resolved-reports", everyMs: DAY, description: "Delete reports resolved more than 365 days ago", run: () => purgeResolvedReports() },
+  { name: "clear-audit-log-ips", everyMs: DAY, description: "Clear the IP address of audit log entries older than 183 days", run: () => clearAuditLogIps() },
 ];

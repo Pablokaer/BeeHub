@@ -8,6 +8,8 @@ export default defineConfig({
     seed: "tsx --conditions=react-server prisma/seed.ts",
   },
   datasource: {
-    url: env("DATABASE_URL"),
+    // Migrations need DDL rights the app role should not have: point MIGRATION_DATABASE_URL at the
+    // migration role (README "Database roles"). Without it the CLI uses DATABASE_URL.
+    url: process.env.MIGRATION_DATABASE_URL?.trim() || env("DATABASE_URL"),
   },
 });

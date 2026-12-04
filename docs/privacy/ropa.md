@@ -86,7 +86,7 @@ Retention periods for every activity are in [retention.md](retention.md).
 | Purpose | Keep the platform safe: reports, moderation decisions, blocks, rate limits, audit log of sensitive actions |
 | Legal basis | Legitimate interest in safety and security (Art. 6(1)(f)); legal obligations where content must be acted on |
 | Data subjects | Members; reported members |
-| Data | Reports (reason, details, resolution), audit entries (actor, action, target, IP for 90 days), blocks |
+| Data | Reports (reason, details, resolution), audit entries (actor, action, target, IP for 183 days), blocks |
 | Recipients | Staff |
 
 ### 7. Account deletion and data rights

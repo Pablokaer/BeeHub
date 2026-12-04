@@ -11,7 +11,8 @@ import {
   requestAccountDeletion,
   viewerFromSessionToken,
 } from "@/server/auth/service";
-import { RETENTION_DAYS, enforceRetention } from "@/server/data-retention";
+import { AUDIT_LOG_IP_RETENTION_DAYS, RESOLVED_REPORT_RETENTION_DAYS, clearAuditLogIps, purgeAuditLog, purgeResolvedReports } from "@/server/retention";
+import { purgeExpiredAuth } from "@/server/auth/purge";
 import { getPublicProfile } from "@/server/profiles";
 import { setUserSuspended } from "@/server/moderation";
 import { PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal";
@@ -253,56 +254,75 @@ describe("account deletion races", () => {
 describe("retention purge", () => {
   beforeEach(resetDb);
 
-  it("deletes data past its retention period and keeps the rest", async () => {
-    const now = new Date("2026-12-04T03:00:00.000Z");
+  // Email and notification purges are covered by tests/integration/retention.test.ts.
+  it("deletes resolved reports past their retention period and keeps open and recent ones", async () => {
+    const now = new Date();
     const ago = (days: number) => new Date(now.getTime() - days * DAY);
     const u = await createUser();
-    const old = (days: number) => ago(days + 1);
-    const recent = (days: number) => ago(days - 1);
-
-    await db.emailOutbox.createMany({
-      data: [
-        { id: "mail-old-sent", to: u.email, subject: "s", text: "t", kind: "password-changed", status: "SENT", createdAt: old(RETENTION_DAYS.emailOutbox) },
-        { id: "mail-old-queued", to: u.email, subject: "s", text: "t", kind: "password-changed", status: "QUEUED", createdAt: old(RETENTION_DAYS.emailOutbox) },
-        { id: "mail-recent", to: u.email, subject: "s", text: "t", kind: "password-changed", status: "SENT", createdAt: recent(RETENTION_DAYS.emailOutbox) },
-      ],
-    });
-    await db.notification.createMany({
-      data: [
-        { id: "n-old", userId: u.id, type: "NEW_FOLLOWER", href: "/", text: "old", createdAt: old(RETENTION_DAYS.notifications) },
-        { id: "n-recent", userId: u.id, type: "NEW_FOLLOWER", href: "/", text: "recent", createdAt: recent(RETENTION_DAYS.notifications) },
-      ],
-    });
+    const days = RESOLVED_REPORT_RETENTION_DAYS;
     await db.report.createMany({
       data: [
-        { id: "r-old", reporterId: u.id, targetType: "USER", targetId: u.id, reason: "SPAM", status: "DISMISSED", resolvedAt: old(RETENTION_DAYS.resolvedReports), createdAt: old(RETENTION_DAYS.resolvedReports) },
-        { id: "r-open", reporterId: u.id, targetType: "USER", targetId: u.id, reason: "SPAM", status: "OPEN", createdAt: old(RETENTION_DAYS.resolvedReports) },
-        { id: "r-recent", reporterId: u.id, targetType: "USER", targetId: u.id, reason: "SPAM", status: "ACTIONED", resolvedAt: recent(RETENTION_DAYS.resolvedReports), createdAt: old(RETENTION_DAYS.resolvedReports) },
+        { id: "r-old", reporterId: u.id, targetType: "USER", targetId: u.id, reason: "SPAM", status: "DISMISSED", resolvedAt: ago(days + 1), createdAt: ago(days + 1) },
+        { id: "r-open", reporterId: u.id, targetType: "USER", targetId: u.id, reason: "SPAM", status: "OPEN", createdAt: ago(days + 1) },
+        { id: "r-recent", reporterId: u.id, targetType: "USER", targetId: u.id, reason: "SPAM", status: "ACTIONED", resolvedAt: ago(days - 1), createdAt: ago(days + 1) },
       ],
     });
+    expect(await purgeResolvedReports({ now, batchSize: 1 })).toEqual({ deleted: 1 });
+    expect((await db.report.findMany({ orderBy: { id: "asc" } })).map((r) => r.id)).toEqual(["r-open", "r-recent"]);
+    expect(await purgeResolvedReports({ now })).toEqual({ deleted: 0 });
+  });
+
+  it("keeps the moderation history of a suspended account and clears old audit IPs", async () => {
+    const now = new Date();
+    const ago = (days: number) => new Date(now.getTime() - days * DAY);
+    const u = await createUser();
     const suspended = await createUser();
     await db.user.update({ where: { id: suspended.id }, data: { status: "SUSPENDED" } });
-    await db.auditLog.deleteMany();
+    // The audit log is append-only (young entries can't be deleted), so start from an empty table.
+    await db.$executeRawUnsafe(`TRUNCATE TABLE "AuditLog"`);
     await db.auditLog.createMany({
       data: [
-        { id: "a-mod-suspended", action: "moderation.user_suspended", entityType: "User", entityId: suspended.id, createdAt: old(RETENTION_DAYS.auditLog) },
-        { id: "a-mod-active", action: "moderation.user_restored", entityType: "User", entityId: u.id, createdAt: old(RETENTION_DAYS.auditLog) },
-        { id: "a-old", action: "x", entityType: "User", ip: "1.1.1.1", createdAt: old(RETENTION_DAYS.auditLog) },
-        { id: "a-ip-old", action: "x", entityType: "User", ip: "2.2.2.2", createdAt: old(RETENTION_DAYS.auditLogIp) },
-        { id: "a-recent", action: "x", entityType: "User", ip: "3.3.3.3", createdAt: recent(RETENTION_DAYS.auditLogIp) },
+        { id: "a-mod-suspended", action: "moderation.user_suspended", entityType: "User", entityId: suspended.id, createdAt: ago(400) },
+        { id: "a-mod-active", action: "moderation.user_restored", entityType: "User", entityId: u.id, createdAt: ago(400) },
+        { id: "a-old", action: "x", entityType: "User", ip: "1.1.1.1", createdAt: ago(400) },
+        { id: "a-ip-old", action: "x", entityType: "User", ip: "2.2.2.2", createdAt: ago(AUDIT_LOG_IP_RETENTION_DAYS + 1) },
+        { id: "a-recent", action: "x", entityType: "User", ip: "3.3.3.3", createdAt: ago(AUDIT_LOG_IP_RETENTION_DAYS - 1) },
       ],
     });
 
-    expect(await enforceRetention(now)).toEqual({ emailOutbox: 1, notifications: 1, reports: 1, auditLogs: 2, auditIps: 1 });
-    expect((await db.emailOutbox.findMany({ where: { id: { startsWith: "mail-" } }, orderBy: { id: "asc" } })).map((m) => m.id)).toEqual(["mail-old-queued", "mail-recent"]);
-    expect((await db.notification.findMany({ orderBy: { id: "asc" } })).map((n) => n.id)).toEqual(["n-recent"]);
-    expect((await db.report.findMany({ orderBy: { id: "asc" } })).map((r) => r.id)).toEqual(["r-open", "r-recent"]);
+    expect(await purgeAuditLog({ now, days: 365 })).toEqual({ deleted: 2 });
+    expect(await clearAuditLogIps({ now, batchSize: 1 })).toEqual({ cleared: 2 });
     expect((await db.auditLog.findMany({ orderBy: { id: "asc" } })).map((a) => [a.id, a.ip])).toEqual([
       ["a-ip-old", null],
       ["a-mod-suspended", null],
       ["a-recent", "3.3.3.3"],
     ]);
     // Idempotent.
-    expect(await enforceRetention(now)).toEqual({ emailOutbox: 0, notifications: 0, reports: 0, auditLogs: 0, auditIps: 0 });
+    expect(await purgeAuditLog({ now, days: 365 })).toEqual({ deleted: 0 });
+    expect(await clearAuditLogIps({ now })).toEqual({ cleared: 0 });
+    // The IP retention never goes below the 6-month legal floor for access logs.
+    await expect(clearAuditLogIps({ now, days: 90 })).rejects.toThrow(/at least 183 days/);
+  });
+
+  it("never purges an account pending deletion, nor its restore link, before the grace period ends", async () => {
+    const u = await createUser();
+    const { scheduledFor } = await requestAccountDeletion(u, PASSWORD);
+    const { token } = await restoreToken(u.id);
+    // Every daily purge, run on the last day of the grace period.
+    const now = new Date(scheduledFor.getTime() - DAY);
+    await purgeExpiredAuth(now);
+    await purgeResolvedReports({ now });
+    await clearAuditLogIps({ now });
+    expect(await eraseDueAccounts(now)).toEqual({ erased: 0 });
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).status).toBe("DEACTIVATED");
+    await cancelAccountDeletion(token);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).status).toBe("ACTIVE");
+  });
+
+  it("drops a pending email change when the deletion is requested", async () => {
+    const u = await createUser();
+    await db.user.update({ where: { id: u.id }, data: { pendingEmail: "new-address@example.com" } });
+    await requestAccountDeletion(u, PASSWORD);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).pendingEmail).toBeNull();
   });
 });

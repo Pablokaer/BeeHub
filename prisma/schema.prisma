@@ -36,6 +36,10 @@ enum AuthTokenType {
   PASSWORD_RESET
   /// Cancels a pending account deletion (link in the deletion email); expires with the grace period.
   ACCOUNT_RESTORE
+  /// Sent to the requested new address; confirming it applies the email change.
+  EMAIL_CHANGE
+  /// Sent to the previous address with an email-change notice; undoes the change and secures the account.
+  EMAIL_REVERT
 }
 
 enum ProfileVisibility {
@@ -364,6 +368,8 @@ model User {
   username        String     @unique @db.Citext
   passwordHash    String?
   emailVerifiedAt DateTime?
+  /// Requested new address, applied only once confirmed from that address (see auth/service.ts changeEmail).
+  pendingEmail    String?    @db.Citext
   status          UserStatus @default(ACTIVE)
   role            SiteRole   @default(USER)
   lastLoginAt     DateTime?
@@ -445,6 +451,8 @@ model AuthToken {
   userId    String
   type      AuthTokenType
   tokenHash String        @unique
+  /// The address the token is bound to: the new address (EMAIL_CHANGE) or the one to restore (EMAIL_REVERT).
+  email     String?       @db.Citext
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime      @default(now())
@@ -606,13 +614,15 @@ model OpportunityTag {
 }
 
 model PostTag {
-  postId String
-  tagId  String
-  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
-  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  postId    String
+  tagId     String
+  /// Copy of Post.createdAt, set by a trigger on insert, so tag pages are a keyset scan on one index.
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag       Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
 
   @@id([postId, tagId])
-  @@index([tagId])
+  @@index([tagId, createdAt(sort: Desc), postId(sort: Desc)])
 }
 
 // ───────────────────────────── Organizations ─────────────────────────────
@@ -894,6 +904,8 @@ model Post {
   shareCount     Int           @default(0)
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
+  /// Weighted full-text document (tag names and slugs A, body B), maintained by triggers; queried with raw SQL.
+  searchVector   Unsupported("tsvector")?
 
   author       User          @relation("PostAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -909,10 +921,12 @@ model Post {
   mentions     Mention[]
 
   @@index([status, createdAt])
+  @@index([opportunityId])
   @@index([authorId, createdAt])
   @@index([organizationId, createdAt])
   @@index([projectId, createdAt])
   @@index([repostOfId])
+  @@index([searchVector], type: Gin)
 }
 
 model PostImage {
@@ -1103,6 +1117,8 @@ model Notification {
   @@index([userId, readAt])
   @@index([userId, createdAt])
   @@index([emailOutboxId])
+  /// Retention purge of read notifications (src/server/retention.ts).
+  @@index([readAt])
 }
 
 model NotificationPreference {
@@ -1144,12 +1160,18 @@ model AuditLog {
   entityId   String?
   metadata   Json     @default("{}")
   ip         String?
+  /// Correlation id of the request that wrote the entry (`x-request-id`), when there was one.
+  requestId  String?
+  userAgent  String?
   createdAt  DateTime @default(now())
   actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
+  // Append-only: a trigger (migration 20261204120000) rejects edits other than redaction and
+  // deletes of entries younger than 180 days. See src/server/audit.ts.
   @@index([entityType, entityId])
   @@index([actorId])
   @@index([createdAt])
+  @@index([requestId])
 }
 
 model MediaAsset {
@@ -1178,7 +1200,9 @@ model EmailOutbox {
   to        String
   subject   String
   text      String
-  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest, account-deletion, deletion-cancelled.
+  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest,
+  /// email-change-confirm, email-change-notice, email-in-use, email-change-reverted,
+  /// account-deletion, deletion-cancelled.
   kind      String
   /// Recipient account the template is rendered for.
   userId    String?
