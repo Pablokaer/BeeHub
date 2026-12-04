@@ -27,7 +27,7 @@ function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: st
       <Avatar seed={c.author.username} imageKey={c.author.profile?.avatarKey} art={c.author.profile?.avatarArt} size="sm" />
       <div className="min-w-0 flex-1">
         <div className="rounded-lg bg-sunken px-3 py-2">
-          <Link href={`/u/${c.author.username}`} className="text-[13px] font-semibold hover:underline">
+          <Link href={`/u/${c.author.username}`} className="link-subtle text-[13px] font-semibold">
             {name}
           </Link>
           {c.author.profile?.headline && <span className="ml-1.5 text-xs text-muted">{c.author.profile.headline}</span>}
