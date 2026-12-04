@@ -19,7 +19,8 @@ export function CommentForm({
   autoFocus?: boolean;
   fieldId?: string;
 }) {
-  const id = fieldId ?? `c-${parentId ?? "root"}`;
+  // Not `c-<id>`: that is the comment anchor (#c-<id>), and a duplicate id would detach the label.
+  const id = fieldId ?? `comment-body-${parentId ?? "root"}`;
   return (
     <ActionForm action={commentAction} resetOnSuccess successToast={false} onSuccess={onDone} className="flex flex-col gap-2">
       <input type="hidden" name="postId" value={postId} />
