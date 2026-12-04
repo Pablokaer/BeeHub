@@ -291,7 +291,8 @@ describe("retention purge", () => {
     });
 
     expect(await purgeAuditLog({ now, days: 365 })).toEqual({ deleted: 2 });
-    expect(await clearAuditLogIps({ now, batchSize: 1 })).toEqual({ cleared: 2 });
+    // "a-old" (with an IP) went with the purge above, so only "a-ip-old" is left to clear.
+    expect(await clearAuditLogIps({ now, batchSize: 1 })).toEqual({ cleared: 1 });
     expect((await db.auditLog.findMany({ orderBy: { id: "asc" } })).map((a) => [a.id, a.ip])).toEqual([
       ["a-ip-old", null],
       ["a-mod-suspended", null],
