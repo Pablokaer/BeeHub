@@ -17,6 +17,9 @@ const schema = z.object({
   // "log" records emails in the outbox without sending (development and test environments).
   // Production only accepts it when set explicitly; otherwise it requires SMTP_URL and a real MAIL_FROM.
   MAIL_TRANSPORT: z.enum(["smtp", "log"]).optional(),
+  // Local development only: keep the rendered body of sent emails in the outbox, for /dev/mailbox.
+  // Verification and reset bodies hold live bearer links, so it is off by default and refused in production.
+  MAIL_STORE_BODIES: bool.default(false),
   // Bearer token for POST /api/webhooks/email-events (bounces and complaints). Empty disables the endpoint.
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
@@ -68,6 +71,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     }
     if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
       throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
+    }
+    if (data.MAIL_STORE_BODIES) {
+      throw new Error("Invalid environment configuration: MAIL_STORE_BODIES is for local development only; it stores live verification and reset links in the database");
     }
     // The safe proxy setting depends on the deployment, so production must state it.
     const hops = source.TRUSTED_PROXY_HOPS;
