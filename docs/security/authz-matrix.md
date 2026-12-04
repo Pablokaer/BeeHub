@@ -320,7 +320,7 @@ Target is user T. Columns are the viewer.
 | MSG-04 | Read conversation / poll `/api/messages/:id` | 401 | A (even when blocked) | N | A (read-only) | N | `messaging.ts:59-73,128-147,158-159`; `src/app/api/messages/[id]/route.ts:9-13` |
 | MSG-05 | Send message | 401 | A (UNV: V) | N | D | N | `actions/social.ts:179`; `messaging.ts:77-80` |
 | MSG-06 | Existing conversation after recipient switches to `CONNECTIONS` | — | A | — | D | — | `messaging.ts:34-35` (by design) |
-| MSG-07 | Open a conversation whose other participant deleted their account | — | crashes (500) | N | — | — | `messaging.ts:73,138` — F-13 |
+| MSG-07 | Open a conversation whose other participant deleted their account | — | A (read-only, F-13 fixed in #41) | N | — | — | `messaging.ts:73,138` — F-13 |
 | MSG-08 | Report a message | 401 | A | N | A | N | `src/server/moderation.ts:25-29` (participants only, staff included) |
 
 ## 13. Notification (`NTF`)
