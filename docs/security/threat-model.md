@@ -100,7 +100,7 @@ Trust boundaries:
 
 | Threat | Gap | Rating | Ref |
 | --- | --- | --- | --- |
-| XSS | User content is never rendered as HTML (good), but CSP allows `'unsafe-inline'` scripts, so any future HTML injection is directly exploitable | M | SEC-05 |
+| XSS | User content is never rendered as HTML (good). CSP scripts are nonce/hash-only (SEC-05 fixed); `style-src-attr 'unsafe-inline'` remains for dynamic style props (no script execution) | L | SEC-05 |
 | Header trust | `X-Forwarded-For` / `X-Forwarded-Host` trusted without a trusted-proxy list | **H** | SEC-01 |
 | Secrets at rest | Reset/verification links in `EmailOutbox`; `docker-compose.yml` ships `CRON_SECRET: change-me` and a placeholder action key | M | SEC-02, OPS-06 |
 | Database blast radius | App uses one role with DDL rights; no `statement_timeout`; no pool sizing | M | REL-03 |
