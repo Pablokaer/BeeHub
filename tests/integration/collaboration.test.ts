@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import { createProject, getProjectPage, updateProject, suggestComplementaryProjects } from "@/server/projects";
 import { createOrganization } from "@/server/organizations";
 import { createOpportunity, getOpportunity, setOpportunityStatus } from "@/server/opportunities";
 import { applyToOpportunity, listReceivedApplications, listSentApplications, updateApplicationStatus, withdrawApplication } from "@/server/applications";
-import { searchOpportunities, searchPeople, searchProjects } from "@/server/search";
+import { quickSearch, searchOpportunities, searchOrganizations, searchPeople, searchProjects } from "@/server/search";
+import { PAGE_SIZE } from "@/lib/constants";
 import { recommendCandidates, recommendOpportunities } from "@/server/matching";
 import { inviteToProject, respondToInvitation } from "@/server/invitations";
 import { requestPartnership, respondToPartnership, partnershipsFor } from "@/server/partnerships";
@@ -59,8 +60,8 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
     // Scenario E: AI projects in prototype stage that need frontend developers.
     const projects = await searchProjects(viewerOf(student), { q: "assistant", category: ["AI_ML"], stage: ["PROTOTYPE"], lookingFor: ["frontend"] });
     expect(projects.items.map((p) => p.slug)).toEqual(["study-ai"]);
-    expect((await searchProjects(null, { lookingFor: ["marketing"] })).total).toBe(0);
-    expect((await searchProjects(null, { beginnerFriendly: true, openSource: true })).total).toBe(1);
+    expect((await searchProjects(null, { lookingFor: ["marketing"] })).items).toHaveLength(0);
+    expect((await searchProjects(null, { beginnerFriendly: true, openSource: true })).items).toHaveLength(1);
 
     const opps = await searchOpportunities(viewerOf(student), { skills: ["reactjs"], collaborationType: ["VOLUNTEER"], sort: "match" });
     expect(opps.items[0].id).toBe(opp.id);
@@ -108,7 +109,7 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
     // Archiving keeps history.
     await setOpportunityStatus(owner, opp.id, "ARCHIVED");
     expect(await db.application.count({ where: { opportunityId: opp.id } })).toBe(1);
-    expect((await searchOpportunities(null, {})).total).toBe(0);
+    expect((await searchOpportunities(null, {})).items).toHaveLength(0);
   });
 
   it("keeps private projects and their data out of public discovery", async () => {
@@ -117,10 +118,10 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
     const p = await createProject(owner, projectInput("secret-lab", { visibility: "PRIVATE" }));
     await expect(createOpportunity(owner, oppInput(`project:${p.id}`))).rejects.toThrow(/public/);
     await createOpportunity(owner, oppInput(`project:${p.id}`, { publish: false }));
-    expect((await searchProjects(viewerOf(outsider), { q: "secret" })).total).toBe(0);
+    expect((await searchProjects(viewerOf(outsider), { q: "secret" })).items).toHaveLength(0);
     expect(await getProjectPage(viewerOf(outsider), "secret-lab")).toBeNull();
     expect(await getProjectPage(viewerOf(owner), "secret-lab")).not.toBeNull();
-    expect((await searchOpportunities(null, {})).total).toBe(0);
+    expect((await searchOpportunities(null, {})).items).toHaveLength(0);
   });
 
   it("only lets authorized members edit and manage", async () => {
@@ -220,8 +221,8 @@ describe("people discovery privacy", () => {
     const all = await searchPeople(viewerOf(viewer), { skills: ["react"] });
     expect(all.items.map((u) => u.id)).toEqual([a.id]);
     // A hidden location can't be used to find someone.
-    expect((await searchPeople(viewerOf(viewer), { location: "Lisbon" })).total).toBe(0);
-    expect((await searchPeople(viewerOf(viewer), { availability: ["OPEN_TO_PAID_WORK"], skills: ["react"] })).total).toBe(1);
+    expect((await searchPeople(viewerOf(viewer), { location: "Lisbon" })).items).toHaveLength(0);
+    expect((await searchPeople(viewerOf(viewer), { availability: ["OPEN_TO_PAID_WORK"], skills: ["react"] })).items).toHaveLength(1);
     const op = await getOpportunity(null, "missing");
     expect(op).toBeNull();
   });
@@ -244,11 +245,49 @@ describe("positions on opportunities", () => {
     const byAlias = await searchOpportunities(viewerOf(viewer), { q: "genai" });
     expect(byAlias.items.map((o) => o.position)).toEqual(["ai-engineer"]);
     // Unknown ids in the URL are ignored rather than matching nothing.
-    expect((await searchOpportunities(viewerOf(viewer), { position: ["nope"] })).total).toBe(3);
+    expect((await searchOpportunities(viewerOf(viewer), { position: ["nope"] })).items).toHaveLength(3);
   });
 
   it("rejects an unknown position in the service", async () => {
     const owner = await createUser();
     await expect(createOpportunity(owner, oppInput("user", { position: "chief-vibes-officer" }))).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+});
+
+describe("search pagination without COUNT", () => {
+  beforeEach(resetDb);
+
+  it("reports hasMore from one look-ahead row instead of a total", async () => {
+    const base = new Date("2026-01-01T00:00:00Z").getTime();
+    await db.organization.createMany({
+      data: Array.from({ length: PAGE_SIZE + 1 }, (_, i) => ({ slug: `paged-org-${i}`, name: `Paged Org ${i}`, updatedAt: new Date(base + i * 1000) })),
+    });
+    const first = await searchOrganizations({ q: "paged" });
+    expect(first).not.toHaveProperty("total");
+    expect(first.items).toHaveLength(PAGE_SIZE);
+    expect(first.hasMore).toBe(true);
+    const second = await searchOrganizations({ q: "paged", page: 2 });
+    expect(second.items.map((o) => o.slug)).toEqual(["paged-org-0"]);
+    expect(second.hasMore).toBe(false);
+    // An exactly full last page has no next page.
+    await db.organization.delete({ where: { slug: "paged-org-0" } });
+    expect((await searchOrganizations({ q: "paged" })).hasMore).toBe(false);
+
+    // The overview shows four of each kind and only says whether there are more.
+    const quick = await quickSearch(null, "paged");
+    expect(quick.organizations).toHaveLength(4);
+    expect(quick.more).toEqual({ people: false, projects: false, organizations: true, opportunities: false });
+    expect(quick).not.toHaveProperty("totals");
+  });
+
+  it("issues no COUNT query on the search path", async () => {
+    const spy = vi.spyOn(db.organization, "count");
+    const users = vi.spyOn(db.user, "count");
+    const projects = vi.spyOn(db.project, "count");
+    const opps = vi.spyOn(db.opportunity, "count");
+    const posts = vi.spyOn(db.post, "count");
+    await quickSearch(null, "anything");
+    expect([spy, users, projects, opps, posts].map((s) => s.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
+    vi.restoreAllMocks();
   });
 });
