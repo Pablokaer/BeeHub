@@ -16,6 +16,7 @@ import EditOpportunityPage from "@/app/(app)/opportunities/[id]/edit/page";
 import SentApplicationsPage from "@/app/(app)/applications/page";
 import ReceivedApplicationsPage from "@/app/(app)/applications/received/page";
 import { act, pageOutcome, pageProps, view, type Outcome } from "../harness";
+import { drainJobs } from "../../helpers";
 import { block, mkOpportunity, mkOrg, mkProject, mkUser, oppInput, uniq, who, type ProjectLadder, type U } from "../world";
 import { same, withSubjects, type ProbeTable } from "./types";
 import type { EntityStatus, OpportunityStatus, ProjectVisibility } from "@/generated/prisma/enums";
@@ -210,6 +211,7 @@ const opp: ProbeTable = withSubjects(OPP_SUBJECTS, {
       const c = await matchingCandidate(skills);
       await block(c.id, L.EDT.id);
       const o = await createOpportunity(L.EDT, oppInput(`project:${L.project.id}`, { skills }), { announce: false });
+      await drainJobs(); // match notifications are sent by the notify-matching-members job
       return (await matchNotified(c.id, o.id)) ? "A" : "N";
     },
     custom: Object.fromEntries((["MBR", "TEAM", "MGR", "STAFF"] as const).map((col) => [col, async () => {
@@ -222,6 +224,7 @@ const opp: ProbeTable = withSubjects(OPP_SUBJECTS, {
       if (teammate) await setUserTags(teammate.id, "SKILL", skills);
       await db.profile.updateMany({ where: { userId: teammate?.id ?? "" }, data: { availability: ["OPEN_TO_VOLUNTEER"], preferredCollabs: ["VOLUNTEER"], preferredWorkModes: ["REMOTE"] } });
       const o = await createOpportunity(L.EDT, oppInput(`project:${L.project.id}`, { skills }), { announce: false });
+      await drainJobs(); // match notifications are sent by the notify-matching-members job
       if (teammate) expect(await matchNotified(teammate.id, o.id), "team member excluded").toBe(false);
       else {
         expect(await matchNotified(matched.id, o.id), "matched").toBe(true);
