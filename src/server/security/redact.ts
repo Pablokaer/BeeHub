@@ -13,6 +13,7 @@ export function redactSecrets(text: string): string {
   return text
     .slice(0, REDACT_MAX_INPUT)
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[url]")
-    .replace(/[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+/g, "[address]")
+    // No "/" on either side, so scoped package paths in stacks (node_modules/@prisma/client) stay.
+    .replace(/[^\s@<>"'(),;:/]+@[^\s@<>"'(),;:/]+/g, "[address]")
     .replace(/\b(token|password|secret)=[^\s&"'<>]+/gi, "$1=[redacted]");
 }
