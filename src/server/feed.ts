@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@/generated/prisma/client";
 import { FEED_CONFIG } from "@/config/feed";
 import { db } from "./db";
 import { blockedUserIds } from "./authz";
@@ -146,65 +147,156 @@ const candidateSelect = {
 
 export type FeedMode = "for-you" | "latest";
 
-/**
- * "For you": candidates from the last N days, scored by the ranker, paged in memory.
- * "Latest": the viewer's network and follows in reverse-chronological order.
- */
-export async function getFeed(viewer: Viewer, opts: { mode?: FeedMode; page?: number } = {}, ranker: FeedRanker = new RuleBasedRanker()) {
-  const mode = opts.mode ?? "for-you";
-  const page = Math.max(1, opts.page ?? 1);
-  const size = FEED_CONFIG.pageSize;
-  const [ctx, blocked] = await Promise.all([buildContext(viewer.id), blockedUserIds(viewer.id)]);
-
-  const networkWhere = {
+/** Posts from the viewer's network: connections, people followed, and projects/orgs followed or joined. */
+function networkWhere(viewerId: string, ctx: FeedContext): Prisma.PostWhereInput {
+  return {
     OR: [
-      { authorId: { in: [viewer.id, ...ctx.connections, ...ctx.followedUsers] }, projectId: null, organizationId: null },
+      { authorId: { in: [viewerId, ...ctx.connections, ...ctx.followedUsers] }, projectId: null, organizationId: null },
       { projectId: { in: [...ctx.followedProjects, ...ctx.teamProjects] } },
       { organizationId: { in: [...ctx.followedOrgs, ...ctx.teamOrgs] } },
     ],
   };
+}
 
-  if (mode === "latest") {
-    const rows = await db.post.findMany({
-      where: { AND: [visiblePostWhere(blocked), networkWhere] },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: (page - 1) * size,
-      take: size + 1,
-      select: postSelect,
-    });
-    const items = await hydratePosts(viewer, rows.slice(0, size));
-    return { items: items.map((p) => ({ post: p, reason: null as string | null })), hasMore: rows.length > size, mode };
+/**
+ * Where a "For you" page continues: the clock the first page was ranked at, so every page ranks the
+ * same candidates the same way, and the sort key of the last post shown.
+ */
+type ForYouCursor = { at: number; score: number; createdAt: number; id: string };
+
+function encodeCursor(c: ForYouCursor) {
+  return Buffer.from(JSON.stringify([c.at, c.score, c.createdAt, c.id])).toString("base64url");
+}
+
+/** Null (start from the first page) unless the cursor is well formed and its clock is inside the window. */
+function decodeCursor(raw: string | undefined, now: Date): ForYouCursor | null {
+  if (!raw || raw.length > 256) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (!Array.isArray(parsed)) return null;
+    const [at, score, createdAt, id] = parsed as unknown[];
+    if (![at, score, createdAt].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+    if (typeof id !== "string" || id.length === 0 || id.length > 64) return null;
+    const earliest = now.getTime() - FEED_CONFIG.windowDays * 86400 * 1000;
+    if ((at as number) < earliest || (at as number) > now.getTime()) return null;
+    return { at: at as number, score: score as number, createdAt: createdAt as number, id };
+  } catch {
+    return null;
   }
+}
 
-  const since = new Date(Date.now() - FEED_CONFIG.windowDays * 86400 * 1000);
+type Scored = { row: CandidateRow; score: number; reason: string | null };
+
+/** Highest score first, then newest, then id: a total order, so a cursor names one position. */
+function byRank(a: { score: number; createdAt: number; id: string }, b: { score: number; createdAt: number; id: string }) {
+  return b.score - a.score || b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+const rankKey = (s: Scored) => ({ score: s.score, createdAt: s.row.createdAt.getTime(), id: s.row.id });
+
+/**
+ * The ids "For you" ranks: the union of the pools in FEED_CONFIG.candidates, each an indexed query
+ * capped at its size, all posted between the window start and `at`.
+ */
+async function forYouCandidateIds(viewerId: string, ctx: FeedContext, blocked: string[], at: Date): Promise<string[]> {
+  const cap = FEED_CONFIG.candidates;
+  const window = { gte: new Date(at.getTime() - FEED_CONFIG.windowDays * 86400 * 1000), lte: at };
+  const tagIds = [...ctx.profileTags.keys()];
+  const newest = (where: Prisma.PostWhereInput, take: number) =>
+    db.post
+      .findMany({ where: { AND: [visiblePostWhere(blocked), { createdAt: window }, where] }, orderBy: { createdAt: "desc" }, take, select: { id: true } })
+      .then((rows) => rows.map((r) => r.id));
+  const none = Promise.resolve([] as string[]);
+
+  const [network, tagged, opportunities, trending, fresh] = await Promise.all([
+    newest(networkWhere(viewerId, ctx), cap.network),
+    tagIds.length ? newest({ tags: { some: { tagId: { in: tagIds } } } }, cap.profileTags) : none,
+    tagIds.length
+      ? db.opportunity
+          .findMany({
+            where: { status: "OPEN", publishedAt: window, tags: { some: { tagId: { in: tagIds } } } },
+            orderBy: { publishedAt: "desc" },
+            take: cap.opportunities,
+            select: { id: true },
+          })
+          .then((opps) => (opps.length ? newest({ opportunityId: { in: opps.map((o) => o.id) } }, cap.opportunities) : []))
+      : none,
+    // Visibility is checked when the candidates are loaded.
+    db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Post"
+      WHERE status = 'PUBLISHED' AND "createdAt" >= ${new Date(at.getTime() - FEED_CONFIG.trendingHours * 3_600_000)} AND "createdAt" <= ${at}
+      ORDER BY ("likeCount" + 2 * "commentCount" + 3 * "shareCount") DESC, "createdAt" DESC
+      LIMIT ${cap.trending}`.then((rows) => rows.map((r) => r.id)),
+    newest({}, cap.fresh),
+  ]);
+  return [...new Set([...network, ...tagged, ...opportunities, ...trending, ...fresh])];
+}
+
+/**
+ * "For you": candidates from the viewer's network, their profile tags and the whole site (see
+ * forYouCandidateIds), scored by the ranker. Pages continue from a cursor that pins the ranking clock,
+ * so later pages neither repeat nor skip posts.
+ */
+async function getForYouFeed(viewer: Viewer, ctx: FeedContext, blocked: string[], rawCursor: string | undefined, ranker: FeedRanker) {
+  const size = FEED_CONFIG.pageSize;
+  const cursor = decodeCursor(rawCursor, ctx.now);
+  const at = cursor ? new Date(cursor.at) : ctx.now;
+  ctx.now = at;
+
+  const ids = await forYouCandidateIds(viewer.id, ctx, blocked, at);
   const rows = (await db.post.findMany({
-    where: { AND: [visiblePostWhere(blocked), { createdAt: { gte: since } }] },
-    orderBy: { createdAt: "desc" },
-    take: FEED_CONFIG.maxCandidates,
+    where: { AND: [{ id: { in: ids } }, visiblePostWhere(blocked)] },
     select: candidateSelect,
   })) as unknown as CandidateRow[];
 
-  const scored = rows
-    .map((r) => ({ row: r, ...ranker.score(r, ctx) }))
-    .sort((a, b) => b.score - a.score || b.row.createdAt.getTime() - a.row.createdAt.getTime());
+  const scored = rows.map((r): Scored => ({ row: r, ...ranker.score(r, ctx) })).sort((a, b) => byRank(rankKey(a), rankKey(b)));
+  const rest = cursor ? scored.filter((s) => byRank(cursor, rankKey(s)) < 0) : scored;
+  const slice = rest.slice(0, size);
+  const last = slice.at(-1);
+  const hasMore = rest.length > size;
 
-  const slice = scored.slice((page - 1) * size, page * size);
   const posts: PostRow[] = slice.map((s) => {
-    const { tags: _tags, ...rest } = s.row;
+    const { tags: _tags, ...row } = s.row;
     void _tags;
     return {
-      ...rest,
-      opportunity: rest.opportunity
-        ? { ...rest.opportunity, tags: rest.opportunity.tags.filter((t) => t.kind === "SKILL").slice(0, 6).map((t) => ({ tag: t.tag })) }
+      ...row,
+      opportunity: row.opportunity
+        ? { ...row.opportunity, tags: row.opportunity.tags.filter((t) => t.kind === "SKILL").slice(0, 6).map((t) => ({ tag: t.tag })) }
         : null,
     } as PostRow;
   });
   const hydrated = await hydratePosts(viewer, posts);
   return {
     items: hydrated.map((p, i) => ({ post: p, reason: slice[i].reason })),
-    hasMore: scored.length > page * size,
-    mode,
+    hasMore,
+    nextCursor: hasMore && last ? encodeCursor({ at: at.getTime(), ...rankKey(last) }) : null,
+    mode: "for-you" as FeedMode,
   };
+}
+
+/**
+ * "For you": see getForYouFeed; pass back `nextCursor` as `cursor` for the next page.
+ * "Latest": the viewer's network and follows in reverse-chronological order, by page number.
+ */
+export async function getFeed(
+  viewer: Viewer,
+  opts: { mode?: FeedMode; page?: number; cursor?: string } = {},
+  ranker: FeedRanker = new RuleBasedRanker(),
+) {
+  const mode = opts.mode ?? "for-you";
+  const [ctx, blocked] = await Promise.all([buildContext(viewer.id), blockedUserIds(viewer.id)]);
+  if (mode === "for-you") return getForYouFeed(viewer, ctx, blocked, opts.cursor, ranker);
+
+  const page = Math.max(1, opts.page ?? 1);
+  const size = FEED_CONFIG.pageSize;
+  const rows = await db.post.findMany({
+    where: { AND: [visiblePostWhere(blocked), networkWhere(viewer.id, ctx)] },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * size,
+    take: size + 1,
+    select: postSelect,
+  });
+  const items = await hydratePosts(viewer, rows.slice(0, size));
+  return { items: items.map((p) => ({ post: p, reason: null as string | null })), hasMore: rows.length > size, nextCursor: null as string | null, mode };
 }
 
 /** Public, signed-out view: most recent public posts. */

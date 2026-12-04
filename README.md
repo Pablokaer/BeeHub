@@ -139,7 +139,7 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 4. Catalog illustrations are static files and are stored on profiles only as validated ids.
 
 ### Feed ranking
-Candidate posts from the last 21 days are scored with explainable signals (your own posts, connections, followed people, followed projects and organizations, your teams, opportunity posts matching your skills, shared tags, engagement) and multiplied by a recency decay with a 36-hour half-life. Weights live in `src/config/feed.ts`.
+Candidate posts from the last 21 days (your network's newest posts, posts and open opportunities tagged with your profile tags, and a small trending and newest pool from the whole site) are scored with explainable signals (your own posts, connections, followed people, followed projects and organizations, your teams, opportunity posts matching your skills, shared tags, engagement) and multiplied by a recency decay with a 36-hour half-life. Weights live in `src/config/feed.ts`.
 
 ### Matching
 Weights add up to 100 (required skills 40, availability 15, topics 10, interests 10, collaboration type 10, work mode 5, experience 5, location 5). Items appear in recommendations from a score of 35; publishing an opportunity notifies up to 50 members scoring 60 or more. See `src/config/matching.ts`.

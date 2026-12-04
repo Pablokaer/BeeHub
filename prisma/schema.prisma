@@ -890,6 +890,7 @@ model Post {
   mentions     Mention[]
 
   @@index([status, createdAt])
+  @@index([opportunityId])
   @@index([authorId, createdAt])
   @@index([organizationId, createdAt])
   @@index([projectId, createdAt])
