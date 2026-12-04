@@ -219,6 +219,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run notifications:email` | Send queued notification email digests |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
+| `scripts/db/backup.sh` / `restore.sh` / `verify-restore.sh` | Back up a database, restore it into an empty one, and check the result (see the [backup runbook](docs/ops/backup-restore-runbook.md)) |
 
 ---
 
@@ -256,9 +257,10 @@ src/config/             tunable feed, matching and promotion settings
 src/components/         shared UI: ui/ primitives, shell (header, rail, theme), colmeia/
                         (pixel glyphs, apiary, blocks), cards, composer, post actions
 src/styles/colmeia.css  Colmeia visual language (frames, buttons, portraits, layout)
-scripts/                notification emails, performance tools, brand assets, demo data
+scripts/                notification emails, performance tools, brand assets, demo data,
+                        database backup and restore (db/)
 tests/                  unit, integration (Vitest) and e2e (Playwright)
-docs/                   architecture, phases, audit, security and design references
+docs/                   architecture, phases, audit, security, operations and design references
 ```
 
 ---
@@ -267,6 +269,7 @@ docs/                   architecture, phases, audit, security and design referen
 
 - `docker compose up --build` starts Postgres, runs migrations once and serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`).
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage), and schedule the notification email job.
+- Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests, the production build and the end-to-end suite on every push to `main` and on pull requests.
 
 ---
@@ -279,4 +282,5 @@ docs/                   architecture, phases, audit, security and design referen
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
 | [docs/security/](docs/security/) | Threat model, authorization matrix, security review |
+| [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md) | Backup and restore runbook, RPO/RTO targets, restore drills |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |
