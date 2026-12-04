@@ -195,7 +195,7 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
                     Track applications
                   </ButtonLink>
                   {["RECEIVED", "IN_REVIEW", "CONTACTED"].includes(myApplication.status) && (
-                    <ActionButton action={withdrawApplicationAction} fields={{ applicationId: myApplication.id }} variant="ghost" confirm="Withdraw?">
+                    <ActionButton action={withdrawApplicationAction} fields={{ applicationId: myApplication.id }} variant="ghost" confirm="Withdraw?" swapFocus={`application:${o.id}`}>
                       Withdraw
                     </ActionButton>
                   )}

@@ -7,7 +7,7 @@ import {
   resendVerification, resetPassword, revokeOtherSessions, revokeSession, signup, verifyEmail, viewerFromSessionToken,
 } from "@/server/auth/service";
 import { sha256 } from "@/server/security/crypto";
-import { deliverQueuedNotificationEmails } from "@/server/notification-email";
+import { queueNotificationDigests } from "@/server/notification-email";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { deleteExperience, getPublicProfile, updateProfile, upsertExperience } from "@/server/profiles";
 import { searchPeople } from "@/server/search";
@@ -26,7 +26,7 @@ import { GET as exportRoute } from "@/app/api/me/export/route";
 import { GET as mentionsRoute } from "@/app/api/mentions/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, connect, mkOpportunity, mkPost, mkUser, uniq, who, type U } from "../world";
-import { createUser } from "../../helpers";
+import { createUser, drainJobs } from "../../helpers";
 import { same, type ProbeTable } from "./types";
 import type { UserStatus } from "@/generated/prisma/enums";
 import type { Prisma } from "@/generated/prisma/client";
@@ -69,6 +69,8 @@ const auth: ProbeTable = {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
       await requestPasswordReset(u.email, { ip: uniq("ip") });
+      // The reset email is queued; its token is issued when the send-email job runs.
+      await drainJobs();
       return (await db.authToken.count({ where: { userId: u.id, type: "PASSWORD_RESET" } })) ? "A" : "N";
     },
   },
@@ -83,7 +85,7 @@ const auth: ProbeTable = {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
       await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href: "/network/requests", text: "Digest me", emailStatus: "QUEUED" } });
-      await deliverQueuedNotificationEmails();
+      await queueNotificationDigests();
       return (await db.emailOutbox.count({ where: { to: u.email, kind: "notification-digest" } })) ? "A" : "N";
     },
     custom: {
@@ -94,7 +96,7 @@ const auth: ProbeTable = {
         for (const u of [verified, unverified]) {
           await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href: "/network/requests", text: "Digest me", emailStatus: "QUEUED" } });
         }
-        await deliverQueuedNotificationEmails();
+        await queueNotificationDigests();
         expect(await db.emailOutbox.count({ where: { to: verified.email, kind: "notification-digest" } })).toBe(1);
         expect(await db.emailOutbox.count({ where: { to: unverified.email, kind: "notification-digest" } })).toBe(0);
       },

@@ -320,7 +320,7 @@ Target is user T. Columns are the viewer.
 | MSG-04 | Read conversation / poll `/api/messages/:id` | 401 | A (even when blocked) | N | A (read-only) | N | `messaging.ts:59-73,128-147,158-159`; `src/app/api/messages/[id]/route.ts:9-13` |
 | MSG-05 | Send message | 401 | A (UNV: V) | N | D | N | `actions/social.ts:179`; `messaging.ts:77-80` |
 | MSG-06 | Existing conversation after recipient switches to `CONNECTIONS` | — | A | — | D | — | `messaging.ts:34-35` (by design) |
-| MSG-07 | Open a conversation whose other participant deleted their account | — | crashes (500) | N | — | — | `messaging.ts:73,138` — F-13 |
+| MSG-07 | Open a conversation whose other participant deleted their account | — | A (read-only) | N | — | — | `messaging.ts:162-173` (`other: null`, `canSend: false`); `sendMessage :111` — F-13 resolved |
 | MSG-08 | Report a message | 401 | A | N | A | N | `src/server/moderation.ts:25-29` (participants only, staff included) |
 
 ## 13. Notification (`NTF`)
@@ -493,7 +493,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | Messages | Existing threads keep their messages; new messages to them denied | `messaging.ts:32,79` |
 | Notifications to them | Not created | `notifications.ts:26` |
 | Deleted: handle | Released and re-claimable; old mentions link to the new owner | `service.ts:320`; `rich-text.tsx:32` (F-12) |
-| Deleted: conversations | Other participant's thread crashes | F-13 |
+| Deleted: conversations | Other participant's thread stays readable, read-only ("Deleted member") | `messaging.ts:162-173` (F-13, resolved) |
 
 ---
 
@@ -569,6 +569,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: delete or neutralize Mention rows (or resolve mentions by id at render time); purge media; cancel sent invitations; archive personal opportunities; keep entity posts with an anonymized author.
 
 ### F-13 (P3) Conversations with a deleted participant crash
+- **Resolved** (checked by `tests/authz`, MSG-07, and `tests/integration/networking.test.ts`): the remaining participant's thread renders read-only with "Deleted member", and sending is refused.
 - Location: `src/server/messaging.ts:73` (`find(...)!`) after `deleteAccount` removes the participant row (`service.ts:301`); `getConversation` dereferences `other.userId` at `:138` (TypeError → 500 on `/messages/:id` and in `/api/messages/:id` via `sendMessage :79`).
 - Fix: handle a missing counterpart (render "Deleted member", read-only).
 
