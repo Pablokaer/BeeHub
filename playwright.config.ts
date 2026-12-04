@@ -26,7 +26,7 @@ export default defineConfig({
   ],
   webServer: {
     command: `npx next start -p ${PORT}`,
-    url: `http://localhost:${PORT}/api/health`,
+    url: `http://localhost:${PORT}/api/health/ready`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
