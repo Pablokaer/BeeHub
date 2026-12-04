@@ -31,7 +31,7 @@ Browser ──► Next.js (App Router)
 - Forms submit through a transition (`ActionForm`) so React does not clear what the user typed when validation fails; they still work without JavaScript through the native `action` attribute.
 - Toasts are raised when an action settles, so feedback survives even when the button that triggered it disappears from the refreshed page.
 - `proxy.ts` (formerly middleware) does an optimistic redirect to `/login` for member-only paths when no session cookie is present; the real session check happens in every page/action.
-- Streaming starts with a `200`, so "not found" for private resources renders the 404 UI with `noindex` rather than a 404 status (documented framework behavior). No private data is sent.
+- Streaming starts with a `200` (with Cache Components the prerendered shell is sent before any request-time `notFound()`), so `proxy.ts` also gates entity pages (`/u`, `/p`, `/o`, `/posts`, `/opportunities`, `/tags`): `src/server/entity-gate.ts` runs a lean existence and visibility check with the pages' own rules (`profileAccess`, `canViewProject`, …) and rewrites misses to an unmatched path, which answers a real `404`. Private entities get the same 404 as missing ones. Pages keep their own `notFound()` (UI with `noindex`) as the fallback if the gate fails open.
 
 ## 3. Data model
 
@@ -136,4 +136,4 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 - Posts are public to signed-in members and visitors (no per-post audience yet); private project updates are visible to the team only through the admin pages.
 - Group conversations, comment reactions, post editing and link previews (which need SSRF-safe fetching) are not implemented.
 - OAuth sign-in is prepared in the data model but not wired to providers.
-- 404s for streamed pages return status 200 with `noindex`; a proxy-level existence check could return real 404s if analytics require it.
+- Entity pages pay one extra lean lookup per request (and per prefetch) for the proxy's 404 gate. Other streamed pages that call `notFound()` (e.g. `/messages/[id]`, manage pages) still answer 200 with `noindex`.
