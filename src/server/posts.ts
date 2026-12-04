@@ -282,10 +282,19 @@ export async function deletePost(actor: Actor, postId: string) {
   if (p.authorId !== actor.id) await audit({ actorId: actor.id, action: "post.deleted_by_admin", entityType: "Post", entityId: p.id });
 }
 
-export async function getPost(viewer: Viewer | null, postId: string) {
+/**
+ * The post `postId` if `viewer` may open it: staff see everything not deleted, others only
+ * visible posts by authors they haven't blocked (or been blocked by). Shared by the post page
+ * and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export async function viewablePostWhere(viewer: Pick<Viewer, "id" | "role"> | null, postId: string): Promise<Prisma.PostWhereInput> {
+  if (isStaff(viewer)) return { id: postId, status: { not: "DELETED" } };
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
-  const where: Prisma.PostWhereInput = isStaff(viewer) ? { id: postId, status: { not: "DELETED" } } : { id: postId, ...visiblePostWhere(blocked) };
-  const p = await db.post.findFirst({ where, select: postSelect });
+  return { id: postId, ...visiblePostWhere(blocked) };
+}
+
+export async function getPost(viewer: Viewer | null, postId: string) {
+  const p = await db.post.findFirst({ where: await viewablePostWhere(viewer, postId), select: postSelect });
   if (!p) return null;
   const [hydrated] = await hydratePosts(viewer, [p]);
   return hydrated;
