@@ -130,6 +130,7 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 ### Accounts and sessions
 - Passwords are hashed with **scrypt** (OWASP parameters); sessions are random tokens stored only as SHA-256 hashes, sent in an HTTP-only cookie.
 - Email verification and password reset use single-use, expiring tokens. Unverified members can browse but not publish, apply, connect or message.
+- Changing the email (current password required) only stores the new address as pending: it takes effect once confirmed from a link sent to that address (24 hours), which also signs out every other session. The current address gets a notice with a "this wasn't me" link (7 days, valid even after the change was confirmed) that keeps or restores it, signs out every session, clears the password and mails a reset link (the address taken back from is told). After a change, the old address stays reserved for 7 days (while that link works): nobody can sign up with it or move another account to it. A new request, a cancel or a password change drops the pending change; the address is re-checked for uniqueness on confirmation, and a request for an address that already has an account looks the same to the requester (that address gets a heads-up instead of a link).
 - Usernames (the `/u/…` address) are generated from the name at signup and share one namespace with organization and project handles.
 
 ### Media
@@ -150,9 +151,9 @@ Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined wi
 ### Notifications and email
 Services create notifications as side effects of actions. Emails are asynchronous (`src/server/mail/outbox.ts`): requesting one writes an `EmailOutbox` row (status `QUEUED`) and a `send-email` [background job](#background-jobs) in the transaction of the change that causes it, so no request waits on SMTP. The job renders and delivers the email and records the outcome:
 
-- `SENT` only once the SMTP server accepted the message; `LOGGED` without a transport (no `SMTP_URL` in development, or `MAIL_TRANSPORT=log`), listed at `/dev/mailbox` in development (bodies only with `MAIL_STORE_BODIES=true`); `SUPPRESSED` for addresses on the suppression list; `CANCELLED` when the email no longer applied by the time it was sent (address changed, already verified, reset superseded by a password change).
+- `SENT` only once the SMTP server accepted the message; `LOGGED` without a transport (no `SMTP_URL` in development, or `MAIL_TRANSPORT=log`), listed at `/dev/mailbox` in development (bodies only with `MAIL_STORE_BODIES=true`); `SUPPRESSED` for addresses on the suppression list; `CANCELLED` when the email no longer applied by the time it was sent (address changed, already verified, reset superseded by a password change, email change cancelled or superseded).
 - A transport failure throws, so the queue retries it with backoff (up to 10 attempts, spanning up to about 1.5 hours); the row stays `QUEUED` with the sanitized error, and becomes `FAILED` when the job is `DEAD`. Delivery is at least once: a worker that dies between the SMTP send and recording it sends the email again.
-- **Secrets.** Verification and reset tokens are issued by the job when it sends the email, not when it is requested, and only their SHA-256 is stored. The job payload is just the outbox id; the row holds the recipient and template until the email is sent; error text (`Job.lastError`, `EmailOutbox.error`), which staff can see, has addresses, URLs and token parameters stripped. The rendered body is never written to the database unless `MAIL_STORE_BODIES=true`, a local-development switch (off by default, refused in production) that keeps it once the email is finished, for `/dev/mailbox` and the integration tests. Bodies stored before this rule were redacted by the `20261204000000_redact_outbox_token_links` migration; deleting old outbox rows is the retention purge (#16). Rows written while `MAIL_STORE_BODIES` was on keep their links until that purge removes them. A token issued for an attempt that failed is deleted.
+- **Secrets.** Verification, reset and email-change tokens are issued by the job when it sends the email, not when it is requested, and only their SHA-256 is stored. The job payload is just the outbox id; the row holds the recipient and template until the email is sent; error text (`Job.lastError`, `EmailOutbox.error`), which staff can see, has addresses, URLs and token parameters stripped. The rendered body is never written to the database unless `MAIL_STORE_BODIES=true`, a local-development switch (off by default, refused in production) that keeps it once the email is finished, for `/dev/mailbox` and the integration tests. Bodies stored before this rule were redacted by the `20261204000000_redact_outbox_token_links` migration; deleting old outbox rows is the retention purge (#16). Rows written while `MAIL_STORE_BODIES` was on keep their links until that purge removes them. A token issued for an attempt that failed is deleted.
 
 **Digests.** The `notification-digest` [scheduled task](#scheduled-tasks) runs every hour and queues one `send-email` job per recipient (`npm run notifications:email` runs it by hand; `POST /api/cron/notification-emails` still works). Each digest claims its notifications (`Notification.emailOutboxId`) with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that writes the job, so concurrent runs never put a notification in two digests. The job moves the notifications to the email's status: `SENT` (or `LOGGED`) only after delivery, `FAILED` once the job is dead. If the address changed or the member is no longer verified when the digest is sent, its notifications are released (still `QUEUED`, unclaimed) for the next digest run to re-evaluate.
 
@@ -242,7 +243,9 @@ npm run worker                  # second terminal: background jobs (emails, foll
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string |
+| `DATABASE_URL` | PostgreSQL connection string (the app role in production) |
+| `MIGRATION_DATABASE_URL` | Connection string for `prisma migrate` (the migration role); falls back to `DATABASE_URL`. See [Database connections, roles and shutdown](#database-connections-roles-and-shutdown) |
+| `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size and connect, statement and idle-in-transaction timeouts per process |
 | `APP_URL` | Public base URL (links in emails, metadata) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
@@ -256,6 +259,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `LOG_LEVEL` | Structured log level |
 | `AUDIT_LOG_RETENTION_DAYS` | Days audit log entries are kept before the daily purge deletes them (default 365; `0` keeps them forever; otherwise 183 to 3650, the minimum being the 6-month legal floor for access logs under Marco Civil art. 15); see [Data retention](#data-retention) |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
+| `WORKER_SHUTDOWN_TIMEOUT_MS` | Longest the worker waits for its current batch on SIGTERM (default 25000) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 | `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default |
 
@@ -312,6 +316,62 @@ S3 settings (production refuses to start with `STORAGE_DRIVER=s3` and no bucket 
 
 **Moving existing files to S3.** Set the `S3_*` variables (keep `STORAGE_DRIVER=local` for now) and run `npm run storage:migrate -- --dry-run`, then `npm run storage:migrate`. It copies every file referenced by a `MediaAsset` row from `UPLOAD_DIR` to the bucket, skips objects already there with the same size (so it is safe to re-run), and prints a summary (`copied`, `skipped`, `missing`, `failed`; exit code 1 on failures; `--verbose` lists every key). Then switch to `STORAGE_DRIVER=s3`, restart, and run it once more to pick up uploads made in between. Keep the local files until you have checked the site.
 
+### Database connections, roles and shutdown
+
+**Pool and timeouts.** Each process (app server or worker) opens one bounded `pg` pool (`src/server/db.ts`), and every pooled session gets server-side limits, so one slow query or an abandoned transaction cannot hold a connection and its locks forever:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_POOL_MAX` | `10` | Most connections one process opens. Keep (app instances + workers) × this below the server's `max_connections`, leaving room for migrations and admin sessions |
+| `DATABASE_CONNECT_TIMEOUT_MS` | `5000` | A connection attempt fails after this instead of hanging |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | `15000` | `statement_timeout`: Postgres cancels a statement that runs longer (error `57014`) |
+| `DATABASE_IDLE_TX_TIMEOUT_MS` | `10000` | `idle_in_transaction_session_timeout`: Postgres ends a session that sits idle inside an open transaction |
+
+For the two session timeouts, `0` = don't set it (the server/role default applies, e.g. the `ALTER ROLE ... SET` values below); `DATABASE_CONNECT_TIMEOUT_MS=0` waits indefinitely. The worker reads the same variables; give it a longer `DATABASE_STATEMENT_TIMEOUT_MS` only if a job really needs one (scheduled tasks should work in bounded chunks instead). Migrations run through the Prisma CLI on their own connection and are not affected.
+
+**Roles.** Run migrations and the app as different database roles: the migration role owns the schema and can change it; the app role can only read and write rows. Point `MIGRATION_DATABASE_URL` at the migration role (it is used by `prisma migrate` and the other Prisma CLI commands, see `prisma.config.ts`) and `DATABASE_URL` at the app role. Without `MIGRATION_DATABASE_URL` the CLI falls back to `DATABASE_URL`, which is what local development and `docker compose` do (both use the `hub` superuser). Create the roles once, as a superuser, on the production database (here `collab_hub`; use your own passwords and database name):
+
+```sql
+-- Migration role: owns the database and the public schema, so it can create tables and the
+-- citext / pg_trgm extensions (trusted extensions, no superuser needed).
+CREATE ROLE beehub_migrator LOGIN PASSWORD 'change-me';
+-- App role: rows only. The connection limit is a backstop for DATABASE_POOL_MAX across instances.
+CREATE ROLE beehub_app LOGIN PASSWORD 'change-me' CONNECTION LIMIT 100;
+
+ALTER DATABASE collab_hub OWNER TO beehub_migrator;
+REVOKE ALL ON DATABASE collab_hub FROM PUBLIC;
+GRANT CONNECT ON DATABASE collab_hub TO beehub_app;
+
+\connect collab_hub
+ALTER SCHEMA public OWNER TO beehub_migrator;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO beehub_app;
+
+-- Tables and sequences the migration role creates from now on.
+ALTER DEFAULT PRIVILEGES FOR ROLE beehub_migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO beehub_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE beehub_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO beehub_app;
+
+-- An existing database migrated by another role: hand its objects over, then grant on them.
+-- REASSIGN OWNED BY hub TO beehub_migrator;   -- run as a superuser, once per old owner
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO beehub_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO beehub_app;
+-- The app never reads Prisma's migration history.
+REVOKE ALL ON TABLE public."_prisma_migrations" FROM beehub_app;  -- skip on an empty database
+
+-- Defence in depth: the same limits as the app's defaults, even for a client that does not set them.
+ALTER ROLE beehub_app SET statement_timeout = '15s';
+ALTER ROLE beehub_app SET idle_in_transaction_session_timeout = '10s';
+```
+
+Then deploy with `MIGRATION_DATABASE_URL=postgresql://beehub_migrator:…@host/collab_hub` for the migration step only, and `DATABASE_URL=postgresql://beehub_app:…@host/collab_hub` for the app and the worker. Run migrations as `beehub_migrator` from then on, so the default privileges cover every new table. Advisory locks (scheduled tasks) and `pg_trgm` search need no extra grants. Check the split with `psql "$DATABASE_URL" -c 'CREATE TABLE t (id int)'`, which must fail with `permission denied for schema public`.
+
+**Graceful shutdown.** On SIGTERM or SIGINT:
+
+- **App server** (`node server.js` or `next start`): Next.js stops accepting connections and finishes in-flight requests and pending `after()` callbacks. Meanwhile the readiness probe (`/api/health/ready` and its alias `/api/health`) answers `503 {"status":"stopping"}` while liveness (`/api/health/live`) stays 200, so load balancers stop routing to the instance. Once requests have drained, the database pool is closed (`$disconnect`, at most 5 s; `src/server/shutdown.ts`, installed by `src/instrumentation.ts`) and the process exits. Give the platform a grace period of 10 to 30 s before it kills the process (`stop_grace_period` in `docker-compose.yml`, `terminationGracePeriodSeconds` on Kubernetes).
+- **Worker** (`npm run worker`): claims no new jobs, finishes the current batch, closes the pool and exits. A batch still running after `WORKER_SHUTDOWN_TIMEOUT_MS` (default 25 s; keep it below the grace period) is abandoned with exit code 1; its `RUNNING` jobs are released by the stuck-job reclaim and retried.
+
 ### Demo data
 
 `npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin, sees `/moderation`).
@@ -329,12 +389,13 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run typecheck` | Route types + `tsc` |
 | `npm run lint` | ESLint |
 | `npm test` | Unit and integration tests (uses the database in `.env.test`) |
+| `npm run test:coverage` | The same tests with V8 coverage of `src/server` and `src/lib`; fails below the thresholds in `vitest.config.mts` (CI runs it and uploads `coverage/`) |
 | `npm run test:e2e` | Playwright end-to-end tests against the production build on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations |
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
-| `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE` tune it) |
+| `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
@@ -389,6 +450,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
 - Health probes: `GET /api/health/live` (process up, no database access) for container liveness/restart checks; `GET /api/health/ready` (database reachable and no unfinished migration; otherwise 503 with `{"status":"error","db":"unavailable"}` or `{"status":"error","migrations":"pending"}`) for load balancer, uptime and post-deploy smoke checks. `/api/health` is an alias of `ready`.
 - Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
+- Production database: run migrations as a separate migration role (`MIGRATION_DATABASE_URL`) and the app and worker as a least-privilege app role, and size `DATABASE_POOL_MAX` for the number of processes; see [Database connections, roles and shutdown](#database-connections-roles-and-shutdown). Allow a 10 to 30 s stop grace period for the graceful shutdown.
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.

@@ -14,6 +14,7 @@ export type ExportDecision = { export: string } | { exclude: string };
 export const USER_FIELDS: Record<string, ExportDecision> = {
   id: { export: "user.id" },
   email: { export: "user.email" },
+  pendingEmail: { export: "user.pendingEmail" },
   username: { export: "user.username" },
   passwordHash: { exclude: "Secret: a password hash is never exported." },
   emailVerifiedAt: { export: "user.emailVerifiedAt" },
@@ -25,7 +26,7 @@ export const USER_FIELDS: Record<string, ExportDecision> = {
 
   profile: { export: "user.profile" },
   sessions: { export: "user.sessions[].ip" },
-  authTokens: { exclude: "Secret: single-use email-verification and password-reset token hashes." },
+  authTokens: { exclude: "Secret: single-use email-verification, password-reset and email-change token hashes." },
   externalAccounts: { export: "user.externalAccounts" },
   notificationPrefs: { export: "user.notificationPrefs" },
   skills: { export: "user.skills" },

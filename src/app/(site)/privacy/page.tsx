@@ -358,7 +358,7 @@ const sections: LegalSection[] = [
         <p>Settings → Your data downloads one JSON file with everything we hold about you:</p>
         <List>
           <li>
-            Your account (email, username, role, status, sign-up and last sign-in dates), profile, skills and interests, experience, education, linked sign-in providers and
+            Your account (email and any new address waiting for confirmation, username, role, status, sign-up and last sign-in dates), profile, skills and interests, experience, education, linked sign-in providers and
             notification preferences.
           </li>
           <li>

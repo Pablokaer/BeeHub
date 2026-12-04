@@ -43,7 +43,7 @@ export async function exportAccountData(actor: Actor) {
   const found = await db.user.findUnique({
     where: { id: actor.id },
     select: {
-      id: true, email: true, username: true, role: true, status: true,
+      id: true, email: true, pendingEmail: true, username: true, role: true, status: true,
       createdAt: true, updatedAt: true, emailVerifiedAt: true, lastLoginAt: true,
       handle: { select: { handle: true } },
       profile: true,

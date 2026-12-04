@@ -7,7 +7,17 @@ import { logger } from "../logger";
 import { randomToken, sha256 } from "../security/crypto";
 import { EmailDeliveryError, describeDeliveryError, sendEmail } from "./mailer";
 import { isSuppressed } from "./suppression";
-import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "./templates";
+import {
+  emailChangeConfirmTemplate,
+  emailChangeNoticeTemplate,
+  emailChangeRevertedTemplate,
+  emailInUseTemplate,
+  failedLoginsTemplate,
+  notificationDigestTemplate,
+  passwordChangedTemplate,
+  resetPasswordTemplate,
+  verifyEmailTemplate,
+} from "./templates";
 
 /**
  * Asynchronous email (outbox + `send-email` job).
@@ -28,12 +38,35 @@ import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTempla
  * 20261204000000_redact_outbox_token_links migration; purging old outbox rows is the retention job (#16).
  */
 
-export type EmailKind = "verify-email" | "password-reset" | "password-changed" | "failed-logins" | "notification-digest";
+export type EmailKind =
+  | "verify-email"
+  | "password-reset"
+  | "password-changed"
+  | "failed-logins"
+  | "notification-digest"
+  /** To the requested new address: the link that applies an email change. */
+  | "email-change-confirm"
+  /** To the current address: an email change was requested, with a link to undo it. */
+  | "email-change-notice"
+  /** To a requested new address that already has an account, instead of a confirmation link. */
+  | "email-in-use"
+  /** To the address an account was taken back from by a revert link. */
+  | "email-change-reverted";
 
 /** With the backoff of src/server/jobs/runner.ts, 10 attempts span up to about 1.5 hours of provider outage. */
 export const SEND_EMAIL_MAX_ATTEMPTS = 10;
 export const VERIFY_TTL_MS = 48 * 3600 * 1000;
 export const RESET_TTL_MS = 3600 * 1000;
+export const EMAIL_CHANGE_TTL_MS = 24 * 3600 * 1000;
+/** Long enough for the owner to notice a hijack after it was confirmed. */
+export const EMAIL_REVERT_TTL_MS = 7 * 24 * 3600 * 1000;
+
+const TOKEN_TTL_MS: Record<AuthTokenType, number> = {
+  EMAIL_VERIFY: VERIFY_TTL_MS,
+  PASSWORD_RESET: RESET_TTL_MS,
+  EMAIL_CHANGE: EMAIL_CHANGE_TTL_MS,
+  EMAIL_REVERT: EMAIL_REVERT_TTL_MS,
+};
 
 const PENDING_SUBJECT = "(rendered when sent)";
 const PENDING_BODY = "[Rendered when the email is sent]";
@@ -138,7 +171,7 @@ async function discardToken(rendered: Rendered) {
 }
 
 const nameOf = (u: { username: string; profile: { displayName: string } | null }) => u.profile?.displayName ?? u.username;
-const userSelect = { email: true, username: true, status: true, emailVerifiedAt: true, profile: { select: { displayName: true } } } as const;
+const userSelect = { email: true, pendingEmail: true, username: true, status: true, emailVerifiedAt: true, profile: { select: { displayName: true } } } as const;
 
 /** Renders the email; null when it no longer applies (CANCELLED), RELEASE for a digest whose recipient changed. */
 async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null> {
@@ -148,6 +181,21 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       return issueTokenAndRender(row, row.userId, "EMAIL_VERIFY");
     case "password-reset":
       return issueTokenAndRender(row, row.userId, "PASSWORD_RESET");
+    case "email-change-confirm":
+      return issueTokenAndRender(row, row.userId, "EMAIL_CHANGE");
+    case "email-change-notice":
+      return issueTokenAndRender(row, row.userId, "EMAIL_REVERT");
+    case "email-in-use": {
+      // Only while that address is still the pending request; a newer request or a cancel supersedes it.
+      const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
+      if (!user || user.status === "DELETED" || !sameAddress(user.pendingEmail, row.to)) return null;
+      return emailInUseTemplate();
+    }
+    case "email-change-reverted": {
+      const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
+      if (!user || user.status === "DELETED") return null;
+      return emailChangeRevertedTemplate();
+    }
     case "password-changed":
     case "failed-logins": {
       // Security alerts go to the address the account had when the event happened, even if it changed since.
@@ -173,27 +221,56 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
   }
 }
 
+const sameAddress = (a: string | null | undefined, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
+
+type User = { email: string; pendingEmail: string | null; status: string; emailVerifiedAt: Date | null };
+
 /**
- * Issues the verification or reset token for this email, under the user's row lock (the same lock the
- * credential changes take). Returns null when the email no longer applies: cancelled meanwhile, the
- * address changed, already verified, or the account can no longer use the link.
+ * Whether the email still applies, and the address the token is bound to (AuthToken.email). For the
+ * notice to the previous address, `newEmail` is the address being moved to.
+ */
+function tokenTarget(type: AuthTokenType, user: User, to: string): { email: string | null; newEmail?: string } | null {
+  switch (type) {
+    case "EMAIL_VERIFY":
+      return user.email === to && !user.emailVerifiedAt && user.status !== "DELETED" ? { email: null } : null;
+    case "PASSWORD_RESET":
+      return user.email === to && user.status !== "DELETED" && user.status !== "SUSPENDED" ? { email: null } : null;
+    case "EMAIL_CHANGE":
+      return sameAddress(user.pendingEmail, to) && user.status !== "DELETED" && user.status !== "SUSPENDED" ? { email: to } : null;
+    case "EMAIL_REVERT": {
+      if (user.status === "DELETED") return null;
+      // Still pending, or already confirmed (the account moved away from this address). Neither: the
+      // change was cancelled or superseded, so there is nothing to undo.
+      const newEmail = user.pendingEmail ?? (user.email !== to ? user.email : null);
+      return newEmail ? { email: to, newEmail } : null;
+    }
+  }
+}
+
+/**
+ * Issues the token for this email, under the user's row lock (the same lock the credential changes
+ * take). Returns null when the email no longer applies: cancelled meanwhile, the address changed,
+ * already verified, the change was cancelled, or the account can no longer use the link.
  */
 async function issueTokenAndRender(row: OutboxRow, userId: string, type: AuthTokenType): Promise<Rendered | null> {
   const token = randomToken(32);
   const tokenHash = sha256(token);
-  const name = await db.$transaction(async (tx) => {
+  const issued = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const current = await tx.emailOutbox.findUnique({ where: { id: row.id }, select: { status: true } });
     if (current?.status !== "QUEUED") return null;
     const user = await tx.user.findUnique({ where: { id: userId }, select: userSelect });
-    if (!user || user.email !== row.to) return null;
-    if (type === "EMAIL_VERIFY" && (user.emailVerifiedAt || user.status === "DELETED")) return null;
-    if (type === "PASSWORD_RESET" && (user.status === "DELETED" || user.status === "SUSPENDED")) return null;
-    const ttl = type === "EMAIL_VERIFY" ? VERIFY_TTL_MS : RESET_TTL_MS;
-    await tx.authToken.create({ data: { userId, type, tokenHash, expiresAt: new Date(Date.now() + ttl) } });
-    return nameOf(user);
+    const target = user && tokenTarget(type, user, row.to);
+    if (!user || !target) return null;
+    await tx.authToken.create({ data: { userId, type, tokenHash, email: target.email, expiresAt: new Date(Date.now() + TOKEN_TTL_MS[type]) } });
+    return { name: nameOf(user), newEmail: target.newEmail };
   });
-  if (name === null) return null;
-  const tpl = type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token) : resetPasswordTemplate(name, token);
+  if (issued === null) return null;
+  const { name, newEmail } = issued;
+  const tpl =
+    type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token)
+    : type === "PASSWORD_RESET" ? resetPasswordTemplate(name, token)
+    : type === "EMAIL_CHANGE" ? emailChangeConfirmTemplate(name, token)
+    : emailChangeNoticeTemplate(name, newEmail ?? "", token);
   return { subject: tpl.subject, text: tpl.text, tokenHash };
 }
