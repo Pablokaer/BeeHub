@@ -372,7 +372,7 @@ const sections: LegalSection[] = [
           </li>
           <li>Notifications you received, reports you filed, and the emails we sent you (type, address, subject and status).</li>
           <li>
-            Security history: your sessions, sign-ins and failed sign-in attempts with their IP address, and device for sessions; moderation actions on your account are listed
+            Security history: your sessions, sign-ins and failed sign-in attempts with their IP address and device (browser); moderation actions on your account are listed
             with the date only.
           </li>
           <li>Every image you uploaded, with its size and type and a download link. The link works while you are signed in to your account.</li>

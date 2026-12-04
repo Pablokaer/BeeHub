@@ -118,15 +118,16 @@ describe("account data export", () => {
   it("includes sign-in history with IPs, and events by others without their identity", async () => {
     const me = await createUser();
     const other = await createUser();
-    await audit({ actorId: me.id, action: "auth.login", entityType: "User", entityId: me.id, ip: "203.0.113.7" });
-    await audit({ actorId: other.id, action: "moderation.user_suspended", entityType: "User", entityId: me.id, ip: "198.51.100.99" });
+    await audit({ actorId: me.id, action: "auth.login", entityType: "User", entityId: me.id, ip: "203.0.113.7", userAgent: "MyBrowser/1.0", requestId: "req-own-12345678" });
+    await audit({ actorId: other.id, action: "moderation.user_suspended", entityType: "User", entityId: me.id, ip: "198.51.100.99", userAgent: "ModeratorBrowser/9.9", requestId: "req-moderator-1234" });
     await blockUser(other, me.id);
     const data = await exportAccountData(me);
-    expect(data.user.auditLogs).toContainEqual(expect.objectContaining({ action: "auth.login", ip: "203.0.113.7" }));
+    expect(data.user.auditLogs).toContainEqual(expect.objectContaining({ action: "auth.login", ip: "203.0.113.7", userAgent: "MyBrowser/1.0", requestId: "req-own-12345678" }));
     // Only allowlisted events by others: a moderator's suspension shows, another member blocking the user doesn't.
     expect(data.accountEvents.map((e) => e.action)).toEqual(["moderation.user_suspended"]);
     expect(JSON.stringify(data)).not.toContain("user.blocked");
-    expect(JSON.stringify(data)).not.toContain("198.51.100.99");
+    // The moderator's IP, browser and request id stay out.
+    for (const secret of ["198.51.100.99", "ModeratorBrowser/9.9", "req-moderator-1234"]) expect(JSON.stringify(data)).not.toContain(secret);
     expect(JSON.stringify(data)).not.toContain(other.id);
   });
 

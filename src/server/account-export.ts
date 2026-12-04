@@ -95,8 +95,8 @@ export async function exportAccountData(actor: Actor) {
       notifications: { select: { id: true, type: true, text: true, href: true, readAt: true, emailStatus: true, createdAt: true } },
       reportsFiled: { select: { id: true, targetType: true, targetId: true, reason: true, details: true, status: true, createdAt: true, resolvedAt: true } },
       sessions: { select: { createdAt: true, lastSeenAt: true, expiresAt: true, ip: true, userAgent: true } },
-      // What the user did (sign-ins, password changes, ...), with the IP it came from.
-      auditLogs: { orderBy: { createdAt: "asc" }, select: { action: true, entityType: true, entityId: true, ip: true, createdAt: true } },
+      // What the user did (sign-ins, password changes, ...), with the IP, browser and request id it came from.
+      auditLogs: { orderBy: { createdAt: "asc" }, select: { action: true, entityType: true, entityId: true, ip: true, userAgent: true, requestId: true, createdAt: true } },
       mediaAssets: { orderBy: { createdAt: "asc" }, select: { key: true, mimeType: true, sizeBytes: true, width: true, height: true, createdAt: true } },
     },
   });
