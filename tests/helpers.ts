@@ -2,6 +2,7 @@ import { db } from "@/server/db";
 import { signup } from "@/server/auth/service";
 import type { Actor } from "@/server/auth/types";
 import { updateProfile } from "@/server/profiles";
+import { drainJobs as drain } from "@/server/jobs/runner";
 
 let seq = 0;
 
@@ -42,6 +43,11 @@ export async function setSkills(actor: Actor, skills: string[], extra: Partial<P
     interests: [],
     ...extra,
   });
+}
+
+/** Runs every due background job, as the worker would (notifications from posts, mentions, matching). */
+export async function drainJobs() {
+  return drain({ workerId: "test" });
 }
 
 export const viewerOf = (u: TestUser) => ({ ...u, displayName: u.username, avatarKey: null, avatarArt: null, headline: null });

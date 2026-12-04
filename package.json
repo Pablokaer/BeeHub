@@ -18,6 +18,7 @@
     "db:reset": "prisma migrate reset --force",
     "db:placeholders": "tsx --conditions=react-server scripts/demo/populate-placeholders.ts",
     "notifications:email": "tsx --conditions=react-server scripts/send-notification-emails.ts",
+    "worker": "tsx --conditions=react-server scripts/worker.ts",
     "postinstall": "prisma generate",
     "perf:seed": "tsx scripts/perf/seed-large.ts",
     "perf:services": "tsx --conditions=react-server scripts/perf/measure-services.ts",

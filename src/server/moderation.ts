@@ -5,6 +5,7 @@ import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
 import { isStaff, type Actor } from "./auth/types";
+import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 
 async function targetExists(type: ReportTarget, id: string) {
   switch (type) {
@@ -155,4 +156,11 @@ export async function moderationStats(actor: Actor) {
     db.project.count({ where: { status: "ACTIVE" } }),
   ]);
   return { open, users, posts, projects };
+}
+
+/** Background job queue health for staff: counts by status and the most recent dead jobs. */
+export async function backgroundJobsOverview(actor: Actor) {
+  assertStaff(actor);
+  const [counts, dead] = await Promise.all([jobCountsByStatus(), listDeadJobs(10)]);
+  return { counts, dead };
 }

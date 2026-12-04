@@ -10,7 +10,7 @@ import { createProject } from "@/server/projects";
 import { canMessage } from "@/server/messaging";
 import { getPublicProfile } from "@/server/profiles";
 import { fileReport, resolveReport } from "@/server/moderation";
-import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
+import { createUser, drainJobs, resetDb, setSkills, viewerOf } from "../helpers";
 import { createOpportunity } from "@/server/opportunities";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
@@ -91,6 +91,9 @@ describe("Scenario F: posts and interactions", () => {
     await follow(bea, { projectId: p.id });
     await expect(createPost(ana, post("not mine", { actingAs: `project:${p.id}` }))).rejects.toMatchObject({ code: "FORBIDDEN" });
     const update = await createPost(owner, post("v2 is live! Thanks @ana for testing #Launch #AI", { actingAs: `project:${p.id}`, type: "PROJECT_UPDATE" }));
+    // Mention and follower notifications are background jobs.
+    expect(await db.notification.count({ where: { userId: ana.id, type: "MENTION" } })).toBe(0);
+    await drainJobs();
     expect(await db.notification.count({ where: { userId: ana.id, type: "MENTION" } })).toBe(1);
     expect(await db.notification.count({ where: { userId: bea.id, type: "ENTITY_UPDATE" } })).toBe(1);
     expect(await db.postTag.count({ where: { postId: update.id } })).toBe(2);

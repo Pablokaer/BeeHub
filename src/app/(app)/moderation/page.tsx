@@ -4,12 +4,12 @@ import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { isStaff } from "@/server/auth/types";
-import { listAuditLog, listReports, moderationStats } from "@/server/moderation";
+import { backgroundJobsOverview, listAuditLog, listReports, moderationStats } from "@/server/moderation";
 import { reportReasonLabels } from "@/lib/constants";
 import { timeAgo } from "@/lib/format";
 import { resolveReportAction } from "@/app/actions/social";
 import { ActionButton } from "@/components/ui/action-button";
-import { Badge, EmptyState, PageHeader, Panel, Tabs } from "@/components/ui/misc";
+import { Badge, EmptyState, PageHeader, Panel, Stat, Tabs } from "@/components/ui/misc";
 import type { ReportStatus } from "@/generated/prisma/enums";
 
 export const metadata: Metadata = { title: "Moderation" };
@@ -18,7 +18,7 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
   const sp = await searchParams;
   const viewer = await requireViewerPage("/moderation");
   if (!isStaff(viewer)) notFound();
-  const tab = sp.tab === "audit" ? "audit" : sp.tab === "resolved" ? "resolved" : "open";
+  const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : "open";
   const stats = await moderationStats(viewer);
   return (
     <div className="mx-auto max-w-5xl">
@@ -29,9 +29,16 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
           { href: "/moderation", label: "Open reports", active: tab === "open", count: stats.open },
           { href: "/moderation?tab=resolved", label: "Resolved", active: tab === "resolved" },
           { href: "/moderation?tab=audit", label: "Audit log", active: tab === "audit" },
+          { href: "/moderation?tab=jobs", label: "Background jobs", active: tab === "jobs" },
         ]}
       />
-      {tab === "audit" ? <Audit viewerPromise={viewer} /> : <Reports viewer={viewer} status={tab === "open" ? "OPEN" : "ACTIONED"} />}
+      {tab === "audit" ? (
+        <Audit viewerPromise={viewer} />
+      ) : tab === "jobs" ? (
+        <BackgroundJobs viewer={viewer} />
+      ) : (
+        <Reports viewer={viewer} status={tab === "open" ? "OPEN" : "ACTIONED"} />
+      )}
     </div>
   );
 }
@@ -125,5 +132,48 @@ async function Audit({ viewerPromise }: { viewerPromise: Parameters<typeof listA
         </tbody>
       </table>
     </Panel>
+  );
+}
+
+async function BackgroundJobs({ viewer }: { viewer: Parameters<typeof backgroundJobsOverview>[0] }) {
+  const { counts, dead } = await backgroundJobsOverview(viewer);
+  return (
+    <div className="flex flex-col gap-3">
+      <Panel className="flex flex-wrap gap-x-5 gap-y-1 p-4" aria-labelledby="jobs-counts">
+        <h2 id="jobs-counts" className="sr-only">Jobs by status</h2>
+        <Stat label="pending" value={counts.PENDING} />
+        <Stat label="running" value={counts.RUNNING} />
+        <Stat label="retrying" value={counts.FAILED} />
+        <Stat label="dead" value={counts.DEAD} />
+        <Stat label="done" value={counts.DONE} />
+      </Panel>
+      {dead.length === 0 ? (
+        <EmptyState icon={<ShieldCheck />} title="No dead jobs" />
+      ) : (
+        <Panel className="overflow-x-auto p-0" aria-labelledby="jobs-dead">
+          <h2 id="jobs-dead" className="px-4 pt-3 text-sm font-semibold">Recent dead jobs</h2>
+          <table className="w-full text-[13px]">
+            <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">
+              <tr>
+                <th scope="col" className="px-4 py-2 font-semibold">Failed</th>
+                <th scope="col" className="px-4 py-2 font-semibold">Type</th>
+                <th scope="col" className="px-4 py-2 font-semibold">Attempts</th>
+                <th scope="col" className="px-4 py-2 font-semibold">Last error</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {dead.map((j) => (
+                <tr key={j.id}>
+                  <td className="whitespace-nowrap px-4 py-2 text-muted">{timeAgo(j.updatedAt)}</td>
+                  <td className="px-4 py-2 font-mono text-xs">{j.type}</td>
+                  <td className="px-4 py-2">{j.attempts}</td>
+                  <td className="px-4 py-2 font-mono text-xs text-muted">{(j.lastError ?? "").slice(0, 200)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Panel>
+      )}
+    </div>
   );
 }
