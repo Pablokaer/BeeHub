@@ -13,7 +13,7 @@ import { explainMatch } from "./matching";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
 import { opportunityCardSelect } from "./selects";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -204,7 +204,7 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
   });
   if (!o || o.status === "REMOVED") return null;
   const canManage = await canManageOpportunity(viewer, o);
-  if (!canManage && !isStaff(viewer)) {
+  if (!canManage && !hasStaffAccess(viewer)) {
     if (o.status === "DRAFT") return null;
     if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return null;
     if (o.organization && o.organization.status !== "ACTIVE") return null;

@@ -14,6 +14,8 @@ x-app-env: &app-env
   CRON_SECRET: change-me
   # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
   TRUSTED_PROXY_HOPS: "0"
+  # Encrypts TOTP secrets at rest (AES-256-GCM). Local stack only: generate your own with `openssl rand -base64 32`.
+  TWO_FACTOR_ENCRYPTION_KEY: "bG9jYWwtc3RhY2stdHdvLWZhY3Rvci1rZXktMzJieXQ="
   # Uploads stay on the `uploads` volume (STORAGE_DRIVER=local), which suits this single app instance.
   # To run several app instances, use a bucket instead: STORAGE_DRIVER: s3 plus S3_BUCKET, S3_REGION and,
   # for R2/MinIO, S3_ENDPOINT (and S3_FORCE_PATH_STYLE: "true" for MinIO). See README "Media storage".

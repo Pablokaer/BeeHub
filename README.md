@@ -96,6 +96,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 
 ### Settings, data and safety
 - Account settings, privacy, notification preferences, blocked members.
+- **Two-factor authentication** (authenticator app codes, with one-time recovery codes), required for moderators and admins.
 - **Data export** (JSON) and **account deletion**.
 - Reports on people, posts and other content, a **moderation console** for staff, and an audit log of sensitive actions.
 - Personal **analytics**: followers, connections, posts and interactions over the last 30 days, visible only to you.
@@ -130,6 +131,8 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 ### Accounts and sessions
 - Passwords are hashed with **scrypt** (OWASP parameters); sessions are random tokens stored only as SHA-256 hashes, sent in an HTTP-only cookie.
 - Email verification and password reset use single-use, expiring tokens. Unverified members can browse but not publish, apply, connect or message.
+- **Two-factor authentication** (TOTP, RFC 6238, implemented with `node:crypto`) is set up on `/settings/security`: the user adds the key to an authenticator app (setup key or `otpauth://` link; there is no QR code, to avoid a rendering dependency), confirms with a first code and receives 10 one-time recovery codes, stored only as SHA-256 hashes. The TOTP seed is encrypted at rest with AES-256-GCM under `TWO_FACTOR_ENCRYPTION_KEY`. With 2FA on, a correct password only opens a second sign-in step (a 10-minute, single-use challenge in an HTTP-only cookie, not a session); a password reset also ends at that step. Codes are accepted once per time step, after 5 failed attempts per account each further attempt must wait 30 seconds, doubling up to an hour, and enabling, disabling, failed codes, step-ups and recovery-code use are audit-logged. Turning 2FA on or off needs the password and a code.
+- **Staff** (moderators and admins) must have 2FA on and must have entered a code in the last 15 minutes (at sign-in or on `/moderation/verify`) to use moderation tools or see content only staff can see; until then the console redirects to enrolment or to the step-up page, and the services refuse with `STEP_UP_REQUIRED`.
 - Usernames (the `/u/…` address) are generated from the name at signup and share one namespace with organization and project handles.
 
 ### Media
@@ -226,6 +229,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `APP_URL` | Public base URL (links in emails, metadata) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
+| `TWO_FACTOR_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts TOTP secrets at rest. Required in production; development and test use a fixed public key when unset. Changing it makes existing authenticator enrolments unreadable (members must set 2FA up again) |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
@@ -289,7 +293,7 @@ S3 settings (production refuses to start with `STORAGE_DRIVER=s3` and no bucket 
 
 ### Demo data
 
-`npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin, sees `/moderation`).
+`npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin; `/moderation` first asks to set up two-factor authentication).
 
 To review the product with a fuller community around an existing account, run `npm run db:placeholders -- you@example.com`. It fills that account's profile in every field and adds fictitious people, organizations, public and private projects, galleries, opportunities, applications, connections, follows, posts, comments, shares, partnerships, invitations and conversations, all through the service layer. It runs once per database and refuses to run in production.
 

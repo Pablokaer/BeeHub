@@ -12,7 +12,7 @@ import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
 import { opportunityCardSelect, projectCardSelect } from "./selects";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 function projectData(input: z.infer<typeof projectSchema>) {
   return {
@@ -111,9 +111,9 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
   });
   if (!project || project.status === "REMOVED") return null;
   const viewerRole = await getProjectRole(viewer?.id, project.id);
-  const canView = project.visibility === "PUBLIC" || !!viewerRole || isStaff(viewer);
+  const canView = project.visibility === "PUBLIC" || !!viewerRole || hasStaffAccess(viewer);
   if (!canView) return null;
-  if (project.status === "ARCHIVED" && !viewerRole && !isStaff(viewer)) return null;
+  if (project.status === "ARCHIVED" && !viewerRole && !hasStaffAccess(viewer)) return null;
 
   const [opportunities, partners, followers, followStatus] = await Promise.all([
     db.opportunity.findMany({

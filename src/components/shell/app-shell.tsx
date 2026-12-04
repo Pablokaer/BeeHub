@@ -113,6 +113,16 @@ export async function TopBar() {
         </div>
         <Drips />
       </header>
+      {viewer && isStaff(viewer) && !viewer.twoFactorEnabled && (
+        <div className="cm-verify">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 pt-4 text-[13px]">
+            <span>Your staff role requires two-factor authentication before you can use the moderation tools.</span>
+            <Link href="/settings/security" className="font-semibold underline underline-offset-2">
+              Set it up
+            </Link>
+          </div>
+        </div>
+      )}
       {viewer && !viewer.emailVerified && (
         <div className="cm-verify">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 pt-4 text-[13px]">

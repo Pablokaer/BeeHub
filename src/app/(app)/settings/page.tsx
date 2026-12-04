@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireViewerPage, getSessionToken } from "@/server/auth/viewer";
 import { listSessions } from "@/server/auth/service";
 import { sha256 } from "@/server/security/crypto";
@@ -78,7 +79,13 @@ export default async function AccountSettingsPage() {
       </Panel>
       <Panel>
         <SectionTitle>Sign-in methods</SectionTitle>
-        <p className="text-sm text-muted">Email and password. Signing in with external providers (GitHub, Google) is planned; the account model already supports linked accounts.</p>
+        <p className="text-sm text-muted">
+          Email and password{viewer.twoFactorEnabled ? ", plus a code from your authenticator app" : ""}.{" "}
+          <Link href="/settings/security" className="link">
+            {viewer.twoFactorEnabled ? "Manage two-factor authentication" : "Turn on two-factor authentication"}
+          </Link>
+          . Signing in with external providers (GitHub, Google) is planned; the account model already supports linked accounts.
+        </p>
       </Panel>
     </div>
   );

@@ -57,4 +57,7 @@ export async function drainJobs() {
   return drain({ workerId: "test" });
 }
 
-export const viewerOf = (u: TestUser) => ({ ...u, displayName: u.username, avatarKey: null, avatarArt: null, headline: null });
+/** A staff actor whose session entered a second factor just now (what staff tools require, SEC-09). */
+export const withRecentTwoFactor = <T extends Actor>(u: T): T => ({ ...u, twoFactorVerifiedAt: new Date() });
+
+export const viewerOf = (u: TestUser) => ({ ...u, displayName: u.username, avatarKey: null, avatarArt: null, headline: null, twoFactorEnabled: false });

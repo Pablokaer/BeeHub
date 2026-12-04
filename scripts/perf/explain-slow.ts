@@ -38,7 +38,7 @@ async function main() {
 
   const viewer = async (id: string) => {
     const u = await client.user.findUniqueOrThrow({ where: { id }, select: { id: true, email: true, username: true, role: true, status: true } });
-    return { ...u, emailVerified: true, displayName: u.username, avatarKey: null, avatarArt: null, headline: null };
+    return { ...u, emailVerified: true, displayName: u.username, avatarKey: null, avatarArt: null, headline: null, twoFactorEnabled: false };
   };
   const median = await viewer("u25000");
   const heavy = await viewer("u1");

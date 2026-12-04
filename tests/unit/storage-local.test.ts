@@ -108,6 +108,7 @@ describe("production storage configuration", () => {
     NODE_ENV: "production",
     TRUSTED_PROXY_HOPS: "0",
     MAIL_TRANSPORT: "log",
+    TWO_FACTOR_ENCRYPTION_KEY: "a".repeat(64),
   } as unknown as NodeJS.ProcessEnv;
   const make = (extra: Record<string, string>) => ({ ...prod, ...extra }) as NodeJS.ProcessEnv;
 

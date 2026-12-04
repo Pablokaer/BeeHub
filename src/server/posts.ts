@@ -15,7 +15,7 @@ import { rateLimit } from "./security/rate-limit";
 import { setPostTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 /** Followers notified per background job; the job enqueues the next page until all are reached. */
 export const FOLLOWER_FANOUT_PAGE_SIZE = 500;
@@ -284,7 +284,7 @@ export async function deletePost(actor: Actor, postId: string) {
 
 export async function getPost(viewer: Viewer | null, postId: string) {
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
-  const where: Prisma.PostWhereInput = isStaff(viewer) ? { id: postId, status: { not: "DELETED" } } : { id: postId, ...visiblePostWhere(blocked) };
+  const where: Prisma.PostWhereInput = hasStaffAccess(viewer) ? { id: postId, status: { not: "DELETED" } } : { id: postId, ...visiblePostWhere(blocked) };
   const p = await db.post.findFirst({ where, select: postSelect });
   if (!p) return null;
   const [hydrated] = await hydratePosts(viewer, [p]);

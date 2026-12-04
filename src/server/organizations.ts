@@ -11,7 +11,7 @@ import { setOrganizationTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { opportunityCardSelect } from "./selects";
 
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
@@ -103,7 +103,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
   });
   if (!org || org.status === "REMOVED") return null;
   const viewerRole = await getOrgRole(viewer?.id, org.id);
-  if (org.status === "ARCHIVED" && !viewerRole && !isStaff(viewer)) return null;
+  if (org.status === "ARCHIVED" && !viewerRole && !hasStaffAccess(viewer)) return null;
 
   const [projects, opportunities, followers, followStatus, partners] = await Promise.all([
     db.project.findMany({

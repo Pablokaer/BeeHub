@@ -10,7 +10,7 @@ import { createProject } from "@/server/projects";
 import { canMessage } from "@/server/messaging";
 import { getPublicProfile } from "@/server/profiles";
 import { fileReport, resolveReport } from "@/server/moderation";
-import { createUser, drainJobs, resetDb, setSkills, viewerOf } from "../helpers";
+import { createUser, drainJobs, resetDb, setSkills, viewerOf, withRecentTwoFactor } from "../helpers";
 import { createOpportunity } from "@/server/opportunities";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
@@ -179,7 +179,7 @@ describe("Scenario F: posts and interactions", () => {
   it("moderation removes reported content from public access", async () => {
     const author = await createUser();
     const reporter = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const p = await createPost(author, post("spammy spam"));
     const r = await fileReport(reporter, { targetType: "POST", targetId: p.id, reason: "SPAM" });
     await expect(fileReport(reporter, { targetType: "POST", targetId: p.id, reason: "SPAM" })).rejects.toMatchObject({ code: "CONFLICT" });

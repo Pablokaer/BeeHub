@@ -12,6 +12,9 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // 32-byte key (base64 or 64 hex characters) that encrypts TOTP secrets at rest with AES-256-GCM.
+  // Required in production; development and test fall back to a fixed, public key.
+  TWO_FACTOR_ENCRYPTION_KEY: z.string().optional().default(""),
   SMTP_URL: z.string().optional().default(""),
   MAIL_FROM: z.string().default("BeeHub <no-reply@collabhub.local>"),
   // "log" records emails in the outbox without sending (development and test environments).
@@ -53,6 +56,15 @@ export function mailFromAddress(from: string): string | null {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr) ? addr : null;
 }
 
+/** A 32-byte key given as 64 hex characters or base64(url), or null when it is anything else. */
+export function decodeEncryptionKey(raw: string): Buffer | null {
+  const value = raw.trim();
+  if (/^[0-9a-f]{64}$/i.test(value)) return Buffer.from(value, "hex");
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return null;
+  const buf = Buffer.from(value, "base64");
+  return buf.length === 32 ? buf : null;
+}
+
 /** Parses and validates an environment (pure; `env()` applies it to `process.env`). */
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const parsed = schema.safeParse(source);
@@ -61,6 +73,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     throw new Error(`Invalid environment configuration: ${issues}`);
   }
   const data = parsed.data;
+  if (data.TWO_FACTOR_ENCRYPTION_KEY.trim() && !decodeEncryptionKey(data.TWO_FACTOR_ENCRYPTION_KEY)) {
+    throw new Error("Invalid environment configuration: TWO_FACTOR_ENCRYPTION_KEY must be 32 bytes, as base64 or 64 hex characters (generate one with: openssl rand -base64 32)");
+  }
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
     if (data.STORAGE_DRIVER === "s3" && (!data.S3_BUCKET.trim() || !data.S3_REGION.trim())) {
@@ -68,6 +83,10 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     }
     if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
       throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
+    }
+    // Without it, TOTP secrets would be encrypted with the public development key.
+    if (!data.TWO_FACTOR_ENCRYPTION_KEY.trim()) {
+      throw new Error("Invalid environment configuration: TWO_FACTOR_ENCRYPTION_KEY must be set in production (generate one with: openssl rand -base64 32)");
     }
     // The safe proxy setting depends on the deployment, so production must state it.
     const hops = source.TRUSTED_PROXY_HOPS;

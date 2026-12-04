@@ -39,7 +39,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | `MGR` | Opportunity manager: `canManageOpportunity` (`src/server/opportunities.ts:43-48`) = project EDITOR+ (effective, incl. delegated) for project-owned, org EDITOR+ for org-owned, `createdById` for personal opportunities. Uses the project's **current** organization. |
 | `APPL` | The applicant (`Application.applicantId`). |
 | `PART` | Conversation participant (`ConversationParticipant`). |
-| `MOD` / `ADM` / `STAFF` | Site roles `MODERATOR` / `ADMIN`; `STAFF` = either (`src/server/auth/types.ts:22 isStaff`). |
+| `MOD` / `ADM` / `STAFF` | Site roles `MODERATOR` / `ADMIN`; `STAFF` = either (`src/server/auth/types.ts isStaff`). Since SEC-09, staff powers (moderation services, staff visibility of private or removed content) also require two-factor authentication and a code entered in the session within the last 15 minutes (`hasStaffAccess` / `hasRecentTwoFactor`); otherwise staff are treated as members and moderation services throw `STEP_UP_REQUIRED`. |
 
 ### Enforcement primitives (referenced throughout)
 

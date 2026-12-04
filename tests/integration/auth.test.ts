@@ -70,7 +70,8 @@ describe("authentication", () => {
     const u = await createUser({ username: "bob" });
     await expect(authenticate(u.email, "wrong password!!", { ip: "1.1.1.1" })).rejects.toThrow(/Incorrect/);
     await expect(authenticate("nobody@example.test", "whatever123", { ip: "1.1.1.1" })).rejects.toThrow(/Incorrect/);
-    const user = await authenticate(u.email, "correct horse battery", { ip: "1.1.1.1" });
+    const { user, twoFactorChallenge } = await authenticate(u.email, "correct horse battery", { ip: "1.1.1.1" });
+    expect(twoFactorChallenge).toBeNull();
     const { token } = await createSession(user.id);
     const viewer = await viewerFromSessionToken(token);
     expect(viewer).toMatchObject({ id: u.id, username: "bob", emailVerified: true });
