@@ -480,6 +480,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
+- `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker image with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
 - `.github/workflows/deploy.yml` builds and pushes the image to GHCR after CI passes on `main`, runs migrations and calls a deploy hook. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
@@ -493,6 +494,6 @@ docs/                   architecture, phases, audit, security, operations and de
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | Request ids, tracing, error reporting, metrics, dashboards and alerts |
-| [docs/security/](docs/security/) | Threat model, authorization matrix, security review |
+| [docs/security/](docs/security/) | Threat model, authorization matrix, security review, supply-chain scanning |
 | [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md) | Backup and restore runbook, RPO/RTO targets, restore drills |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |

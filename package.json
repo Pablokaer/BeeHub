@@ -64,6 +64,12 @@
     "typescript": "^5",
     "vitest": "^5.1.0"
   },
+  "allowScripts": {
+    "@prisma/engines": true,
+    "prisma": false,
+    "esbuild": false,
+    "fsevents": false
+  },
   "overrides": {
     "@typescript-eslint/typescript-estree": {
       "minimatch": "11.0.1"
