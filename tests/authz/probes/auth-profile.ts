@@ -7,7 +7,7 @@ import {
   resendVerification, resetPassword, revokeOtherSessions, revokeSession, signup, verifyEmail, viewerFromSessionToken,
 } from "@/server/auth/service";
 import { sha256 } from "@/server/security/crypto";
-import { deliverQueuedNotificationEmails } from "@/server/notification-email";
+import { queueNotificationDigests } from "@/server/notification-email";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { deleteExperience, getPublicProfile, updateProfile, upsertExperience } from "@/server/profiles";
 import { searchPeople } from "@/server/search";
@@ -83,7 +83,7 @@ const auth: ProbeTable = {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
       await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href: "/network/requests", text: "Digest me", emailStatus: "QUEUED" } });
-      await deliverQueuedNotificationEmails();
+      await queueNotificationDigests();
       return (await db.emailOutbox.count({ where: { to: u.email, kind: "notification-digest" } })) ? "A" : "N";
     },
     custom: {
@@ -94,7 +94,7 @@ const auth: ProbeTable = {
         for (const u of [verified, unverified]) {
           await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href: "/network/requests", text: "Digest me", emailStatus: "QUEUED" } });
         }
-        await deliverQueuedNotificationEmails();
+        await queueNotificationDigests();
         expect(await db.emailOutbox.count({ where: { to: verified.email, kind: "notification-digest" } })).toBe(1);
         expect(await db.emailOutbox.count({ where: { to: unverified.email, kind: "notification-digest" } })).toBe(0);
       },
