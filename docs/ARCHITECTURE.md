@@ -126,7 +126,7 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 - Structured JSON logs (`src/server/logger.ts`).
 - `/api/health` checks the database and is never prerendered.
 - Docker: standalone output, non-root user, migrations as a separate one-off job (`docker-compose.yml`).
-- Uploads are on local disk (`UPLOAD_DIR`); for several instances use a shared volume or replace `src/server/uploads.ts` with an S3-compatible implementation (same interface).
+- Uploads go through the `Storage` interface (`src/server/storage/`): local disk under `UPLOAD_DIR` by default (single instance with a volume), or a private S3-compatible bucket with `STORAGE_DRIVER=s3` for several instances. `/api/media` authorizes before fetching and streams the object; `npm run storage:migrate` copies existing files to the bucket.
 
 ## 11. Known limitations and next steps
 

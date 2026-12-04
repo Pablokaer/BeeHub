@@ -231,6 +231,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
+| `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage) |
 | `LOG_LEVEL` | Structured log level |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
@@ -262,6 +263,30 @@ Only permanent bounces (`permanent: true`) and complaints suppress; soft bounces
 - **Postmark**: bounce webhook with `Type` `HardBounce` or `BadEmailAddress` maps to `bounce` with `permanent: true` (not `Blocked`, which usually means the receiving server rejected the sender, not that the address is dead); `Type` `SpamComplaint` (or the spam complaint webhook) maps to `complaint`; the address is in `Email`.
 - **Resend**: `email.bounced` with `data.bounce.type === "Permanent"` maps to a permanent bounce; `email.complained` maps to `complaint`; recipients are in `data.to[]`.
 
+### Media storage
+
+Uploaded images (photos, covers, logos, gallery and post images) are written through a small storage interface (`src/server/storage/`: `put`, `get`, `delete`, `stat`). Whatever the driver, they are only ever served by `GET /api/media/…`, which checks `canReadMedia` **before** fetching the object and then streams it; the bucket stays private and no public or signed bucket URL is handed out.
+
+| `STORAGE_DRIVER` | Where files go | Use it for |
+| --- | --- | --- |
+| `local` (default) | `UPLOAD_DIR` on the instance's disk | Development, and **single-instance** deployments with a persistent volume (the Docker image uses `/app/storage/uploads`; mount a volume there or uploads are lost on redeploy) |
+| `s3` | A private S3-compatible bucket | **Several instances**, or hosts without persistent disks: every instance sees every file and redeploys lose nothing |
+
+S3 settings (production refuses to start with `STORAGE_DRIVER=s3` and no bucket or region):
+
+| Variable | Purpose |
+| --- | --- |
+| `S3_BUCKET` / `S3_REGION` | Bucket and region (required for `s3`) |
+| `S3_ENDPOINT` | Custom endpoint for S3-compatible services; empty for AWS S3 |
+| `S3_FORCE_PATH_STYLE` | `true` for `endpoint/bucket/key` URLs (MinIO usually needs it) |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Static credentials; leave both empty to use the AWS SDK's default chain (IAM role, `AWS_*` variables, profile) |
+
+- **AWS S3**: `S3_REGION` is your bucket's region, no endpoint; grant the app `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on `arn:aws:s3:::<bucket>/*` **and `s3:ListBucket` on `arn:aws:s3:::<bucket>`**, and keep Block Public Access on. Without `ListBucket`, S3 answers 403 instead of 404 for missing keys: the migration then fails on every key not yet copied (even with `--dry-run`) and missing media becomes a server error instead of a 404. R2 and MinIO keys with read/write access on the bucket cover this.
+- **Cloudflare R2**: `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `S3_REGION=auto`, and an R2 API token's access key pair.
+- **MinIO**: `S3_ENDPOINT=http://minio:9000`, `S3_REGION=us-east-1`, `S3_FORCE_PATH_STYLE=true`.
+
+**Moving existing files to S3.** Set the `S3_*` variables (keep `STORAGE_DRIVER=local` for now) and run `npm run storage:migrate -- --dry-run`, then `npm run storage:migrate`. It copies every file referenced by a `MediaAsset` row from `UPLOAD_DIR` to the bucket, skips objects already there with the same size (so it is safe to re-run), and prints a summary (`copied`, `skipped`, `missing`, `failed`; exit code 1 on failures; `--verbose` lists every key). Then switch to `STORAGE_DRIVER=s3`, restart, and run it once more to pick up uploads made in between. Keep the local files until you have checked the site.
+
 ### Demo data
 
 `npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin, sees `/moderation`).
@@ -285,6 +310,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
 | `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE` tune it) |
+| `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
 
@@ -335,8 +361,8 @@ docs/                   architecture, phases, audit, security and design referen
 
 - `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
 - Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
-- For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage).
-- GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests, the production build and the end-to-end suite on every push to `main` and on pull requests.
+- For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
+- GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
 
 ---
 
