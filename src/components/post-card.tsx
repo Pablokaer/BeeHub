@@ -29,7 +29,8 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
       </Link>
       <div className="min-w-0 leading-tight">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <Link href={entity?.href ?? `/u/${post.author.username}`} className="truncate text-[15px] font-bold hover:underline">
+          {/* leading-6 keeps the name a 24 px target (WCAG 2.5.8) above the small meta links. */}
+          <Link href={entity?.href ?? `/u/${post.author.username}`} className="truncate text-[15px] leading-6 font-bold hover:underline">
             {entity?.name ?? authorName}
           </Link>
           {post.type !== "TEXT" && post.type !== "OPPORTUNITY" && <Badge tone={typeTone(post.type)}>{postTypeLabels[post.type]}</Badge>}
