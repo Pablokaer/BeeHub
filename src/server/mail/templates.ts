@@ -38,3 +38,12 @@ Someone tried several times to sign in to your account with a wrong password, so
 `,
   };
 }
+
+export function notificationDigestTemplate(name: string, items: { text: string; href: string }[]) {
+  const lines = items.slice(0, 20).map((i) => `• ${i.text}\n  ${url(i.href)}`);
+  const more = items.length > 20 ? `\n…and ${items.length - 20} more.` : "";
+  return {
+    subject: `${items.length} new update${items.length === 1 ? "" : "s"} on ${siteConfig.name}`,
+    text: `Hi ${name},\n\n${lines.join("\n\n")}${more}\n\nManage email notifications: ${url("/settings/notifications")}\n`,
+  };
+}

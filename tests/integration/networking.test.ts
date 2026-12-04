@@ -3,13 +3,13 @@ import { db } from "@/server/db";
 import { canMessage, getConversation, listConversations, messagesSince, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
 import { listNotifications, markAllNotificationsRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
-import { deliverQueuedNotificationEmails } from "@/server/notification-email";
+import { queueNotificationDigests } from "@/server/notification-email";
 import { createOrganization, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
 import { cancelInvitation, inviteToOrganization, respondToInvitation } from "@/server/invitations";
 import { createProject, removeProjectMember, transferProjectOwnership } from "@/server/projects";
 import { createPost } from "@/server/posts";
 import { resolveActingAs } from "@/server/authz";
-import { createUser, resetDb } from "../helpers";
+import { createUser, drainJobs, resetDb } from "../helpers";
 
 describe("messaging", () => {
   beforeEach(resetDb);
@@ -62,10 +62,12 @@ describe("notifications", () => {
     expect(items[0]).toMatchObject({ type: "CONNECTION_REQUEST", href: "/network/requests" });
     expect(await db.notification.count({ where: { userId: b.id, emailStatus: "QUEUED" } })).toBe(1);
 
-    const r = await deliverQueuedNotificationEmails();
+    const r = await queueNotificationDigests();
     expect(r.users).toBe(1);
     expect(await db.emailOutbox.count({ where: { to: b.email, kind: "notification-digest" } })).toBe(1);
+    await drainJobs(); // the send-email job delivers the digest
     expect(await db.notification.count({ where: { userId: b.id, emailStatus: "QUEUED" } })).toBe(0);
+    expect(await db.notification.count({ where: { userId: b.id, emailStatus: "LOGGED" } })).toBe(1);
 
     await markAllNotificationsRead(b);
     expect(await unreadNotificationCount(b.id)).toBe(0);

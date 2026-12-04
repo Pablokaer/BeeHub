@@ -2,7 +2,8 @@ import "server-only";
 import type { JobStatus } from "@/generated/prisma/enums";
 import { db } from "../db";
 import { logger } from "../logger";
-import { jobHandlers, type JobHandlers } from "./registry";
+import { REDACT_MAX_INPUT, redactSecrets } from "../security/redact";
+import { jobDeadHandlers, jobHandlers, type JobDeadHandlers, type JobHandlers } from "./registry";
 
 /** A RUNNING job whose lock is older than this is assumed to belong to a crashed worker. */
 export const LOCK_TIMEOUT_MS = 5 * 60_000;
@@ -48,8 +49,9 @@ async function claimJobs(limit: number, workerId: string, now: Date): Promise<Cl
 export type RunResult = { claimed: number; done: number; failed: number; dead: number };
 
 /** Claims and runs one batch of due jobs, one at a time. Handler errors are recorded, never thrown. */
-export async function runJobs(opts: { limit?: number; workerId: string; handlers?: JobHandlers }): Promise<RunResult> {
+export async function runJobs(opts: { limit?: number; workerId: string; handlers?: JobHandlers; deadHandlers?: JobDeadHandlers }): Promise<RunResult> {
   const handlers = opts.handlers ?? jobHandlers;
+  const deadHandlers = opts.deadHandlers ?? jobDeadHandlers;
   const jobs = await claimJobs(opts.limit ?? 10, opts.workerId, new Date());
   const result: RunResult = { claimed: jobs.length, done: 0, failed: 0, dead: 0 };
   for (const job of jobs) {
@@ -71,11 +73,12 @@ export async function runJobs(opts: { limit?: number; workerId: string; handlers
     } catch (err) {
       const dead = err instanceof UnknownJobTypeError || job.attempts >= job.maxAttempts;
       const runAt = new Date(Date.now() + backoffMs(job.attempts));
-      await db.job.updateMany({
+      const { count: recorded } = await db.job.updateMany({
         where: mine,
         data: { status: dead ? "DEAD" : "FAILED", ...(dead ? {} : { runAt }), lockedAt: null, lockedBy: null, lastError: errorText(err) },
       });
       logger.error(dead ? "job.dead" : "job.failed", { err, jobId: job.id, type: job.type, attempt: job.attempts, maxAttempts: job.maxAttempts, ...(dead ? {} : { retryAt: runAt.toISOString() }) });
+      if (dead && recorded > 0) await runDeadHandler(deadHandlers, job);
       if (dead) result.dead++;
       else result.failed++;
     }
@@ -84,10 +87,10 @@ export async function runJobs(opts: { limit?: number; workerId: string; handlers
 }
 
 /** Runs batches until no job is due (or `maxBatches` is reached). Jobs scheduled for later are left alone. */
-export async function drainJobs(opts: { workerId: string; batchSize?: number; maxBatches?: number; handlers?: JobHandlers }) {
+export async function drainJobs(opts: { workerId: string; batchSize?: number; maxBatches?: number; handlers?: JobHandlers; deadHandlers?: JobDeadHandlers }) {
   const total: RunResult = { claimed: 0, done: 0, failed: 0, dead: 0 };
   for (let i = 0; i < (opts.maxBatches ?? 100); i++) {
-    const r = await runJobs({ limit: opts.batchSize ?? 25, workerId: opts.workerId, handlers: opts.handlers });
+    const r = await runJobs({ limit: opts.batchSize ?? 25, workerId: opts.workerId, handlers: opts.handlers, deadHandlers: opts.deadHandlers });
     total.claimed += r.claimed;
     total.done += r.done;
     total.failed += r.failed;
@@ -98,17 +101,30 @@ export async function drainJobs(opts: { workerId: string; batchSize?: number; ma
 }
 
 /** Releases jobs stuck RUNNING past the lock timeout (crashed or killed worker): retried, or DEAD when out of attempts. */
-export async function reclaimStuckJobs(lockTimeoutMs = LOCK_TIMEOUT_MS) {
+export async function reclaimStuckJobs(lockTimeoutMs = LOCK_TIMEOUT_MS, deadHandlers: JobDeadHandlers = jobDeadHandlers) {
   const now = new Date();
   const cutoff = new Date(now.getTime() - lockTimeoutMs);
-  const count = await db.$executeRaw`
+  const rows = await db.$queryRaw<{ id: string; type: string; payload: unknown; status: JobStatus }[]>`
     UPDATE "Job" SET
       status = CASE WHEN attempts >= "maxAttempts" THEN 'DEAD'::"JobStatus" ELSE 'FAILED'::"JobStatus" END,
       "runAt" = ${now}, "lockedAt" = NULL, "lockedBy" = NULL,
       "lastError" = 'Lock expired: the worker stopped or took longer than the lock timeout', "updatedAt" = ${now}
-    WHERE status = 'RUNNING' AND "lockedAt" < ${cutoff}`;
-  if (count > 0) logger.warn("jobs.reclaimed", { count });
-  return { reclaimed: count };
+    WHERE status = 'RUNNING' AND "lockedAt" < ${cutoff}
+    RETURNING id, type, payload, status`;
+  if (rows.length > 0) logger.warn("jobs.reclaimed", { count: rows.length });
+  for (const job of rows) if (job.status === "DEAD") await runDeadHandler(deadHandlers, job);
+  return { reclaimed: rows.length };
+}
+
+/** Runs the job type's dead hook, if any. Never throws: the job is already recorded as DEAD. */
+async function runDeadHandler(deadHandlers: JobDeadHandlers, job: { id: string; type: string; payload: unknown }) {
+  const hook = deadHandlers[job.type as keyof JobDeadHandlers] as ((payload: unknown) => Promise<void>) | undefined;
+  if (!hook) return;
+  try {
+    await hook(job.payload);
+  } catch (err) {
+    logger.error("job.dead_hook_failed", { err, jobId: job.id, type: job.type });
+  }
 }
 
 /** Deletes DONE jobs older than `days` (their dedupe keys become reusable). */
@@ -142,7 +158,8 @@ class UnknownJobTypeError extends Error {
   }
 }
 
+/** Staff can read lastError (moderation jobs panel): no URLs, addresses or tokens. */
 function errorText(err: unknown) {
   const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-  return text.slice(0, 2000);
+  return redactSecrets(text.slice(0, REDACT_MAX_INPUT)).slice(0, 2000);
 }

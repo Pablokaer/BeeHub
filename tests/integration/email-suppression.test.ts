@@ -10,12 +10,10 @@ vi.mock("@/server/env", async (orig) => {
 });
 
 import { db } from "@/server/db";
-import { sendEmail } from "@/server/mail/mailer";
+import { requestPasswordReset } from "@/server/auth/service";
 import { suppressAddress } from "@/server/mail/suppression";
 import { POST } from "@/app/api/webhooks/email-events/route";
-import { resetDb } from "../helpers";
-
-const mail = (to: string) => ({ to, subject: "Hi", text: "body", kind: "verify-email" });
+import { createUser, drainJobs, resetDb } from "../helpers";
 const call = (body: unknown, auth?: string) =>
   POST(new NextRequest("http://localhost/api/webhooks/email-events", {
     method: "POST",
@@ -28,18 +26,23 @@ beforeEach(async () => { await resetDb(); sendMail.mockClear(); });
 
 describe("mailer suppression", () => {
   it("delivers to addresses that are not suppressed", async () => {
-    await sendEmail(mail("ok@x.test"));
+    const u = await createUser({ username: "okuser", verified: false });
+    await drainJobs();
     expect(sendMail).toHaveBeenCalledTimes(1);
-    expect((await db.emailOutbox.findFirstOrThrow()).status).toBe("SENT");
+    expect(await db.emailOutbox.findFirstOrThrow({ where: { to: u.email } })).toMatchObject({ kind: "verify-email", status: "SENT" });
   });
   it("skips suppressed recipients (case-insensitive) and records SUPPRESSED, even for security mail", async () => {
-    await suppressAddress("Gone@X.test", "BOUNCE", "test");
-    await sendEmail(mail("gone@x.TEST"));
+    const u = await createUser({ username: "goneuser" });
+    await suppressAddress(u.email.toUpperCase(), "BOUNCE", "test");
+    await requestPasswordReset(u.email, { ip: "1.2.3.4" });
+    await drainJobs();
     expect(sendMail).not.toHaveBeenCalled();
-    const row = await db.emailOutbox.findFirstOrThrow();
+    const row = await db.emailOutbox.findFirstOrThrow({ where: { to: u.email } });
     expect(row.status).toBe("SUPPRESSED");
-    expect(row.kind).toBe("verify-email");
-    expect((await db.emailSuppression.findMany()).map((s) => s.address)).toEqual(["gone@x.test"]);
+    expect(row.kind).toBe("password-reset");
+    // No reset token was issued for mail that was never sent.
+    expect(await db.authToken.count({ where: { userId: u.id } })).toBe(0);
+    expect((await db.emailSuppression.findMany()).map((s) => s.address)).toEqual([u.email]);
   });
 });
 

@@ -27,6 +27,13 @@ export async function createUser(opts: { name?: string; username?: string; verif
     where: { id: u.id },
     data: { emailVerifiedAt: opts.verified === false ? null : new Date(), role: opts.role ?? "USER" },
   });
+  if (opts.verified !== false) {
+    // The fixture marks the address verified directly, so the verification email signup queued is moot:
+    // drop it, so tests only see the jobs and emails they cause.
+    const outbox = await db.emailOutbox.findMany({ where: { userId: u.id, kind: "verify-email" }, select: { id: true } });
+    await db.job.deleteMany({ where: { dedupeKey: { in: outbox.map((o) => `send-email:${o.id}`) } } });
+    await db.emailOutbox.deleteMany({ where: { id: { in: outbox.map((o) => o.id) } } });
+  }
   return { id: updated.id, username: updated.username, role: updated.role, status: updated.status, emailVerified: !!updated.emailVerifiedAt, email: updated.email };
 }
 

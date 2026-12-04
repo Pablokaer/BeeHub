@@ -7,16 +7,13 @@ import { audit } from "../audit";
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError, isUniqueViolation } from "../errors";
 import { getDummyHash, hashPassword, randomToken, sha256, verifyPassword } from "../security/crypto";
 import { RATE_RULES, backoffLimit, rateLimit, resetRateLimit } from "../security/rate-limit";
-import { sendEmail } from "../mail/mailer";
+import { cancelQueuedEmails, queueEmail } from "../mail/outbox";
+import { flushInlineJobs } from "../jobs/queue";
 import { logger } from "../logger";
-import { failedLoginsTemplate, passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "../mail/templates";
 import { assertHandleAvailable } from "../handles";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { randomInt } from "node:crypto";
 import type { Actor, RequestContext, Viewer } from "./types";
-
-const VERIFY_TTL_MS = 48 * 3600 * 1000;
-const RESET_TTL_MS = 3600 * 1000;
 
 // Serialize credential transitions and token issuance for the same account.
 async function lockCredentials(tx: Tx, userId: string) {
@@ -60,10 +57,12 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
           data: { email, username, passwordHash, profile: { create: { displayName: raw.displayName, links: raw.links ?? [] } } },
         });
         await tx.handle.create({ data: { handle: username, userId: u.id } });
+        // The verification email commits with the account; its token is issued when the job sends it.
+        await queueEmail(tx, { kind: "verify-email", to: email, userId: u.id });
         return u;
       });
       await audit({ actorId: user.id, action: "auth.signup", entityType: "User", entityId: user.id, ip: ctx.ip });
-      await issueEmailVerification(user.id);
+      await flushInlineJobs();
       return user;
     } catch (e) {
       if (!isUniqueViolation(e)) throw e;
@@ -100,11 +99,13 @@ export async function authenticate(email: string, password: string, ctx: Request
   const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) {
     await audit({ actorId: user.id, action: "auth.login_failed", entityType: "User", entityId: user.id, ip: ctx.ip });
-    // Once per streak (the counter only passes zero once), and off the response path so
-    // known and unknown emails keep the same timing.
+    // Once per streak (the counter only passes zero once). Queued off the response path so known
+    // and unknown emails keep the same timing; the worker sends it. The transaction keeps the outbox
+    // row and its job together.
     if (remaining === 0) {
-      const tpl = failedLoginsTemplate(user.profile?.displayName ?? user.username);
-      void sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "failed-logins" })
+      void db
+        .$transaction((tx) => queueEmail(tx, { kind: "failed-logins", to: user.email, userId: user.id }))
+        .then(() => flushInlineJobs())
         .catch((err) => logger.error("mail.failed_logins", { err }));
     }
     throw new ValidationError("Incorrect email or password.");
@@ -198,21 +199,21 @@ export async function revokeOtherSessions(actor: Actor, currentToken: string | n
 
 // ───────────── Email verification ─────────────
 
+/**
+ * Queues a new verification email. Earlier links stop working and earlier unsent verification emails
+ * are cancelled; the new token is issued when the job sends the email.
+ */
 export async function issueEmailVerification(userId: string) {
-  const user = await db.user.findUnique({ where: { id: userId }, include: { profile: true } });
-  if (!user || user.emailVerifiedAt) return;
-  const token = randomToken(32);
-  const issued = await db.$transaction(async (tx) => {
+  const queued = await db.$transaction(async (tx) => {
     await lockCredentials(tx, userId);
-    const current = await tx.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
-    if (!current || current.email !== user.email || current.emailVerifiedAt) return false;
+    const current = await tx.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true, status: true } });
+    if (!current || current.emailVerifiedAt || current.status === "DELETED") return false;
     await tx.authToken.deleteMany({ where: { userId, type: "EMAIL_VERIFY", usedAt: null } });
-    await tx.authToken.create({ data: { userId, type: "EMAIL_VERIFY", tokenHash: sha256(token), expiresAt: new Date(Date.now() + VERIFY_TTL_MS) } });
+    await cancelQueuedEmails(tx, userId, ["verify-email"]);
+    await queueEmail(tx, { kind: "verify-email", to: current.email, userId });
     return true;
   });
-  if (!issued) return;
-  const tpl = verifyEmailTemplate(user.profile?.displayName ?? user.username, token);
-  await sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "verify-email" });
+  if (queued) await flushInlineJobs();
 }
 
 export async function resendVerification(actor: Actor) {
@@ -245,21 +246,21 @@ export async function requestPasswordReset(rawEmail: string, ctx: RequestContext
   const email = rawEmail.trim().toLowerCase();
   if (ctx.ip) await rateLimit("passwordReset", `${email}|${ctx.ip}`);
   else await rateLimit("passwordReset", `${email}|*`, RATE_RULES.passwordResetAddress);
-  const user = await db.user.findUnique({ where: { email }, include: { profile: true } });
+  const user = await db.user.findUnique({ where: { email }, select: { id: true, status: true } });
   if (!user || user.status === "DELETED" || user.status === "SUSPENDED") return;
-  const token = randomToken(32);
-  const issued = await db.$transaction(async (tx) => {
+  const queued = await db.$transaction(async (tx) => {
     await lockCredentials(tx, user.id);
     const current = await tx.user.findUnique({ where: { id: user.id }, select: { email: true, status: true } });
     if (!current || current.email !== email || current.status === "DELETED" || current.status === "SUSPENDED") return false;
+    // A new request supersedes earlier links (sent or not); the token is issued when the job sends the email.
     await tx.authToken.deleteMany({ where: { userId: user.id, type: "PASSWORD_RESET", usedAt: null } });
-    await tx.authToken.create({ data: { userId: user.id, type: "PASSWORD_RESET", tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_TTL_MS) } });
+    await cancelQueuedEmails(tx, user.id, ["password-reset"]);
+    await queueEmail(tx, { kind: "password-reset", to: email, userId: user.id });
     return true;
   });
-  if (!issued) return;
-  const tpl = resetPasswordTemplate(user.profile?.displayName ?? user.username, token);
-  await sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "password-reset" });
+  if (!queued) return;
   await audit({ actorId: user.id, action: "auth.password_reset_requested", entityType: "User", entityId: user.id, ip: ctx.ip });
+  await flushInlineJobs();
 }
 
 export async function resetPassword(token: string, password: string, ctx: RequestContext = {}) {
@@ -277,17 +278,20 @@ export async function resetPassword(token: string, password: string, ctx: Reques
     });
     if (consumed.count !== 1) throw new ValidationError("This reset link is invalid or has expired. Request a new one.");
     await tx.session.deleteMany({ where: { userId: record.userId } });
-    return tx.user.update({
+    const updated = await tx.user.update({
       where: { id: record.userId },
       data: { passwordHash, emailVerifiedAt: new Date() },
       include: { profile: true },
     });
+    // The address is now verified and the reset done: links still waiting to be sent are moot.
+    await cancelQueuedEmails(tx, record.userId, ["password-reset", "verify-email"]);
+    await queueEmail(tx, { kind: "password-changed", to: updated.email, userId: updated.id });
+    return updated;
   });
   // The owner proved control of the address: lift any sign-in backoff built up by others.
   await resetRateLimit("loginAccount", user.email);
   await audit({ actorId: user.id, action: "auth.password_reset", entityType: "User", entityId: user.id, ip: ctx.ip });
-  const tpl = passwordChangedTemplate(user.profile?.displayName ?? user.username);
-  await sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "password-changed" });
+  await flushInlineJobs();
   return user;
 }
 
@@ -307,13 +311,15 @@ export async function changePassword(actor: Actor, currentPassword: string, pass
   const user = await db.$transaction(async (tx) => {
     await lockCredentials(tx, actor.id);
     await tx.authToken.deleteMany({ where: { userId: actor.id, type: "PASSWORD_RESET" } });
-    return tx.user.update({ where: { id: actor.id }, data: { passwordHash }, include: { profile: true } });
+    await cancelQueuedEmails(tx, actor.id, ["password-reset"]);
+    const updated = await tx.user.update({ where: { id: actor.id }, data: { passwordHash }, select: { email: true } });
+    await queueEmail(tx, { kind: "password-changed", to: updated.email, userId: actor.id });
+    return updated;
   });
   await revokeOtherSessions(actor, currentToken);
   await resetRateLimit("loginAccount", user.email);
   await audit({ actorId: actor.id, action: "auth.password_changed", entityType: "User", entityId: actor.id });
-  const tpl = passwordChangedTemplate(user.profile?.displayName ?? user.username);
-  await sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "password-changed" });
+  await flushInlineJobs();
 }
 
 export async function changeEmail(actor: Actor, email: string, currentPassword: string) {
@@ -323,16 +329,18 @@ export async function changeEmail(actor: Actor, email: string, currentPassword: 
   try {
     await db.$transaction(async (tx) => {
       await lockCredentials(tx, actor.id);
-      // Tokens delivered to the previous address must no longer authorize this account.
+      // Tokens delivered (or about to be) to the previous address must no longer authorize this account.
       await tx.authToken.deleteMany({ where: { userId: actor.id } });
+      await cancelQueuedEmails(tx, actor.id, ["verify-email", "password-reset"]);
       await tx.user.update({ where: { id: actor.id }, data: { email, emailVerifiedAt: null } });
+      await queueEmail(tx, { kind: "verify-email", to: email, userId: actor.id });
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ConflictError("This email is already in use");
     throw e;
   }
   await audit({ actorId: actor.id, action: "auth.email_changed", entityType: "User", entityId: actor.id });
-  await issueEmailVerification(actor.id);
+  await flushInlineJobs();
 }
 
 // ───────────── Deactivation & deletion (GDPR) ─────────────

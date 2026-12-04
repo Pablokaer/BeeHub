@@ -1,11 +1,30 @@
 import "server-only";
 import nodemailer, { type Transporter } from "nodemailer";
-import { db } from "../db";
 import { env } from "../env";
 import { logger } from "../logger";
+import { REDACT_MAX_INPUT, redactSecrets } from "../security/redact";
 import { isSuppressed } from "./suppression";
 
 export type OutgoingEmail = { to: string; subject: string; text: string; kind: string };
+
+/**
+ * What happened to an email that did not throw:
+ * - SENT: the SMTP server accepted it;
+ * - LOGGED: no transport (development, or MAIL_TRANSPORT=log), nothing was sent;
+ * - SUPPRESSED: the recipient is on the suppression list, nothing was sent.
+ */
+export type SendResult = { status: "SENT" | "LOGGED" | "SUPPRESSED" };
+
+/**
+ * The transport failed (connection, authentication, rejected recipient...). Its message is already
+ * sanitized (no addresses, URLs or tokens), so it can be stored in Job.lastError and EmailOutbox.error.
+ */
+export class EmailDeliveryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EmailDeliveryError";
+  }
+}
 
 let transporter: Transporter | null | undefined;
 
@@ -16,41 +35,33 @@ function getTransport(): Transporter | null {
   return transporter;
 }
 
+/** A short, storable description of a transport error: nodemailer's code and SMTP reply code, plus the redacted message. */
+export function describeDeliveryError(err: unknown): string {
+  const e = (err ?? {}) as { code?: unknown; responseCode?: unknown; message?: unknown };
+  const parts = [typeof e.code === "string" ? `code ${e.code}` : null, typeof e.responseCode === "number" ? `reply ${e.responseCode}` : null].filter(Boolean);
+  const message = typeof e.message === "string" ? redactSecrets(e.message.slice(0, REDACT_MAX_INPUT)).slice(0, 200) : "";
+  return `SMTP delivery failed${parts.length ? ` (${parts.join(", ")})` : ""}${message ? `: ${message}` : ""}`;
+}
+
 /**
- * Every email is recorded in the outbox first. With SMTP configured it is delivered
- * immediately; without it (local development, or MAIL_TRANSPORT=log) it stays in the outbox
- * with status LOGGED and can be read at /dev/mailbox.
+ * Delivers one email and reports what happened. Throws EmailDeliveryError when the transport fails,
+ * so the caller (the `send-email` job) is retried with the queue's backoff. Does not touch the
+ * outbox: the job records the outcome (src/server/mail/outbox.ts).
  *
- * Recipients on the suppression list (permanent bounces, complaints, manual) are never sent
- * to, whatever the kind of email: that includes verification and password-reset mail, because
+ * Recipients on the suppression list (permanent bounces, complaints, manual) are never sent to,
+ * whatever the kind of email: that includes verification and password-reset mail, because
  * repeatedly mailing a dead or complaining address damages the sending domain's reputation.
- * Such emails are recorded with status SUPPRESSED.
  */
-export async function sendEmail(email: OutgoingEmail) {
-  // Production outbox metadata must not retain reset links or private message bodies.
-  const production = env().NODE_ENV === "production";
-  const suppressed = await isSuppressed(email.to);
-  const row = await db.emailOutbox.create({ data: {
-    ...email, text: production ? "[Email body omitted in production]" : email.text, status: suppressed ? "SUPPRESSED" : "QUEUED",
-  } });
-  if (suppressed) {
-    logger.warn("mail.suppressed", { kind: email.kind, outboxId: row.id });
-    return;
-  }
+export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
+  if (await isSuppressed(email.to)) return { status: "SUPPRESSED" };
   const transport = getTransport();
-  if (!transport) {
-    await db.emailOutbox.update({ where: { id: row.id }, data: { status: "LOGGED" } });
-    logger.info("mail.logged", { kind: email.kind, outboxId: row.id });
-    return;
-  }
+  if (!transport) return { status: "LOGGED" };
   try {
     await transport.sendMail({ from: env().MAIL_FROM, to: email.to, subject: email.subject, text: email.text });
-    await db.emailOutbox.update({ where: { id: row.id }, data: { status: "SENT", sentAt: new Date() } });
   } catch (err) {
-    logger.error("mail.failed", { err, outboxId: row.id });
-    await db.emailOutbox.update({
-      where: { id: row.id },
-      data: { status: "FAILED", error: production ? "Delivery failed" : err instanceof Error ? err.message.slice(0, 500) : "unknown" },
-    });
+    const description = describeDeliveryError(err);
+    logger.warn("mail.transport_failed", { kind: email.kind, error: description });
+    throw new EmailDeliveryError(description);
   }
+  return { status: "SENT" };
 }
