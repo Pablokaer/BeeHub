@@ -24,6 +24,19 @@ export const FEED_CONFIG = {
   },
   trendingHours: 72,
   pageSize: 15,
+  /**
+   * How the network's posts are read (Latest and the For you network pool), always in SQL. A network of
+   * up to this many people, projects and organizations is read source by source from the
+   * (authorId | projectId | organizationId, createdAt) indexes. A larger one walks the newest posts and
+   * keeps the network's, which stays quick because in a large network they are common.
+   */
+  networkPerSourceMax: 500,
+  /**
+   * The walk over the newest posts (large networks only) looks back at most this many days from the top
+   * of the page, so a deep page never scans the whole Post table. Latest therefore ends at the first gap
+   * of this length in a large network's posts.
+   */
+  networkScanDays: 90,
   weights: {
     // Social signal: only the strongest one counts.
     ownPost: 2,
