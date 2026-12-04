@@ -334,7 +334,7 @@ async function Posts({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
   const r = await searchPosts(viewer, { q: str(sp, "q"), tag: str(sp, "tag"), page: page(sp) });
   return (
     <div className="mx-auto max-w-2xl">
-      <p className="mb-3 text-[13px] text-muted">{r.total} posts</p>
+      <p className="mb-3 text-[13px] text-muted">{r.capped ? `${r.total.toLocaleString("en-US")}+` : r.total} posts</p>
       {r.items.length === 0 ? <EmptyState title="No posts found" /> : <PostList posts={r.items} signedIn={!!viewer} />}
       <Pagination page={r.page} pageCount={r.pageCount} baseHref="/discover" params={sp} />
     </div>
