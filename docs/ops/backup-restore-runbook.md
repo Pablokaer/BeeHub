@@ -74,7 +74,7 @@ Never restore over the production database. Every procedure below restores into 
    scripts/db/verify-restore.sh "postgresql://app@new-host:5432/collab_hub?sslmode=require"
    ```
 4. Spot-check the data that triggered the restore: the rows that were lost exist, and the bad change is gone.
-5. Scale the app to zero (or turn on maintenance mode), point `DATABASE_URL` at the new instance, and deploy. If the restored data is older than the current code, `prisma migrate deploy` (the migration job) brings the schema forward; `verify-restore.sh` warns when that's needed.
+5. Disable auto-deploy (see [Rollback](../deploy.md#rollback) in the deploy runbook), scale the app and the background `worker` to zero (or turn on maintenance mode), then point `DATABASE_URL` at the new instance on the host (app and worker share it) and in the GitHub `production` environment secret if the Deploy workflow runs migrations. Run the **Deploy** workflow manually, or your host's release command when `MIGRATIONS=host`: if the restored data is older than the current code, its `prisma migrate deploy` step brings the schema forward; `verify-restore.sh` warns when that's needed. Bring the worker back with the app, and re-enable auto-deploy afterwards.
 6. Check `/api/health`, sign in, open the feed and a conversation. Note the time: that's the RTO you achieved.
 7. Writes made after the target time are lost. If they matter, export them from the old instance and replay them by hand.
 

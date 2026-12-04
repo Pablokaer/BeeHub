@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { MessageSquare } from "lucide-react";
 import type { Viewer } from "@/server/auth/types";
-import { listConversations } from "@/server/messaging";
+import { listConversations, otherMemberName } from "@/server/messaging";
 import { timeAgo } from "@/lib/format";
 import { truncate } from "@/lib/text";
 import { Avatar } from "@/components/ui/avatar";
@@ -20,7 +20,7 @@ export async function ConversationList({ viewer, activeId }: { viewer: Viewer; a
   return (
     <ul className="divide-y divide-line" aria-label="Conversations">
       {items.map((c) => {
-        const name = c.other?.status === "ACTIVE" ? c.other.profile?.displayName ?? c.other.username : "Unavailable member";
+        const name = otherMemberName(c.other);
         return (
           <li key={c.id}>
             <Link

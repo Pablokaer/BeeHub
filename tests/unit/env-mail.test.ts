@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { mailFromAddress, parseEnv } from "@/server/env";
+
+const base = { DATABASE_URL: "postgresql://x", NODE_ENV: "production", TRUSTED_PROXY_HOPS: "0" } as unknown as NodeJS.ProcessEnv;
+const real = { SMTP_URL: "smtps://u:p@smtp.provider.net:465", MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>" };
+const make = (extra: Record<string, string>) => ({ ...base, ...extra }) as NodeJS.ProcessEnv;
+
+describe("production mail configuration", () => {
+  it("accepts a real SMTP_URL and MAIL_FROM", () => {
+    expect(parseEnv(make(real)).SMTP_URL).toBe(real.SMTP_URL);
+  });
+  it("requires SMTP_URL", () => {
+    expect(() => parseEnv(make({ ...real, SMTP_URL: "" }))).toThrow(/SMTP_URL must be set/);
+    expect(() => parseEnv(make({ MAIL_FROM: real.MAIL_FROM }))).toThrow(/SMTP_URL must be set/);
+  });
+  it.each(["BeeHub <no-reply@collabhub.local>", "Collab Hub <no-reply@example.com>", "a@mail.example.org", "not an address", "a@host.test"])(
+    "rejects the placeholder or invalid MAIL_FROM %s",
+    (from) => expect(() => parseEnv(make({ ...real, MAIL_FROM: from }))).toThrow(/MAIL_FROM/),
+  );
+  it("rejects the default MAIL_FROM when unset", () => {
+    expect(() => parseEnv(make({ SMTP_URL: real.SMTP_URL }))).toThrow(/MAIL_FROM/);
+  });
+  it("allows the explicit MAIL_TRANSPORT=log opt-out without SMTP", () => {
+    expect(parseEnv(make({ MAIL_TRANSPORT: "log" })).MAIL_TRANSPORT).toBe("log");
+  });
+  it("is exempt during next build", () => {
+    expect(() => parseEnv(make({ NEXT_PHASE: "phase-production-build" }))).not.toThrow();
+  });
+  it("does not apply outside production", () => {
+    expect(() => parseEnv({ DATABASE_URL: "postgresql://x", NODE_ENV: "development" } as unknown as NodeJS.ProcessEnv)).not.toThrow();
+  });
+  it("extracts the sender address", () => {
+    expect(mailFromAddress("A B <a@b.co>")).toBe("a@b.co");
+    expect(mailFromAddress("a@b.co")).toBe("a@b.co");
+    expect(mailFromAddress("nonsense")).toBeNull();
+  });
+});

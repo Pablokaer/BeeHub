@@ -31,7 +31,7 @@ Browser ──► Next.js (App Router)
 - Forms submit through a transition (`ActionForm`) so React does not clear what the user typed when validation fails; they still work without JavaScript through the native `action` attribute.
 - Toasts are raised when an action settles, so feedback survives even when the button that triggered it disappears from the refreshed page.
 - `proxy.ts` (formerly middleware) does an optimistic redirect to `/login` for member-only paths when no session cookie is present; the real session check happens in every page/action.
-- Streaming starts with a `200`, so "not found" for private resources renders the 404 UI with `noindex` rather than a 404 status (documented framework behavior). No private data is sent.
+- Streaming starts with a `200` (with Cache Components the prerendered shell is sent before any request-time `notFound()`), so `proxy.ts` also gates entity pages (`/u`, `/p`, `/o`, `/posts`, `/opportunities`, `/tags`): `src/server/entity-gate.ts` runs a lean existence and visibility check with the pages' own rules (`profileAccess`, `canViewProject`, …) and rewrites misses to an unmatched path, which answers a real `404`. Private entities get the same 404 as missing ones. Pages keep their own `notFound()` (UI with `noindex`) as the fallback if the gate fails open.
 
 ## 3. Data model
 
@@ -94,8 +94,8 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 
 `src/server/feed.ts` with weights in `src/config/feed.ts`.
 
-- **For you**: candidates from the last 21 days, scored by `RuleBasedRanker`: relationship relevance (own, connections, follows, team projects/orgs, followed projects/orgs, opportunity posts matching your skills, shared tags) plus engagement, multiplied by recency decay (36h half-life). Each item carries the reason shown above it (“From your network”).
-- **Latest**: reverse-chronological posts from your network and follows.
+- **For you**: candidates from the last 21 days, drawn as a union of capped, indexed pools (`FEED_CONFIG.candidates`): the newest posts from your network and follows, the newest posts tagged with your profile tags (skills, interests, your projects' tags), the posts of the newest open opportunities tagged with them, a small trending pool (most engaged in 72h) and the newest posts site-wide. A busy site therefore cannot push your network or profile matches out of the set. Candidates are scored by `RuleBasedRanker`: relationship relevance (own, connections, follows, team projects/orgs, followed projects/orgs, opportunity posts matching your skills, shared tags) plus engagement, multiplied by recency decay (36h half-life). Each item carries the reason shown above it (“From your network”). Pages continue from an opaque cursor that pins the first page's clock and the last post's rank, so paging is stable: later pages repeat or skip posts only if engagement or the viewer's follow graph changes between pages. Posts made meanwhile appear on the next visit. A malformed cursor, or one whose clock is outside the 21-day window, starts again from the first page.
+- **Latest**: reverse-chronological posts from your network and follows. The network is read in SQL (joins on `Connection`, `Follow` and the membership tables), never loaded into the app or sent as an `IN` list, so its size cannot hit the bind-parameter limit. A network of up to `FEED_CONFIG.networkPerSourceMax` people, projects and orgs is read source by source from the `(authorId | projectId | organizationId, createdAt)` indexes; a larger one walks the newest posts and keeps the network's, looking back at most `FEED_CONFIG.networkScanDays` (90) from the top of the page, so a deep page never scans the whole `Post` table (a large network's Latest ends at the first 90-day gap in its posts). Pages continue from an opaque `(createdAt, id)` cursor, so a deep page costs the same as the first and new posts never shift or repeat later pages. A malformed cursor starts again from the first page. The For you network pool uses the same query, and the ranker looks up connections and follows only for the authors it ranks.
 - `FeedRanker` is an interface: a learned ranker can be dropped in later without touching pages.
 
 ## 8. Messaging and notifications
@@ -136,4 +136,4 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 - Posts are public to signed-in members and visitors (no per-post audience yet); private project updates are visible to the team only through the admin pages.
 - Group conversations, comment reactions, post editing and link previews (which need SSRF-safe fetching) are not implemented.
 - OAuth sign-in is prepared in the data model but not wired to providers.
-- 404s for streamed pages return status 200 with `noindex`; a proxy-level existence check could return real 404s if analytics require it.
+- Entity pages pay one extra lean lookup per request (and per prefetch) for the proxy's 404 gate. Other streamed pages that call `notFound()` (e.g. `/messages/[id]`, manage pages) still answer 200 with `noindex`.
