@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { account, expectToast, newUserPage, signUpAndVerify, L, T } from "./helpers";
 
 test("Scenarios D & F: connect, then post, mention, like, comment and share", async ({ page, browser }) => {
@@ -28,6 +29,10 @@ test("Scenarios D & F: connect, then post, mention, like, comment and share", as
 
   await bPage.goto("/notifications");
   await expect(T(bPage, /mentioned you/)).toBeVisible();
+  // Each item is announced by its own text, with the unread state first (not a generic "Open").
+  await expect(bPage.getByRole("button", { name: /^Unread: .*mentioned you/ })).toBeVisible();
+  const axe = await new AxeBuilder({ page: bPage }).include("main ul").withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
   await bPage.goto("/feed?mode=latest");
   const post = bPage.getByRole("article", { name: `Post by ${a.name}` }).first();
   await expect(post.getByRole("link", { name: `@${b.username}` })).toBeVisible();

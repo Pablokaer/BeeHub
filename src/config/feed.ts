@@ -11,8 +11,18 @@
 export const FEED_CONFIG = {
   /** How far back the "For you" feed looks for candidates. */
   windowDays: 21,
-  /** Max candidates scored per request. */
-  maxCandidates: 400,
+  /**
+   * "For you" ranks the union of these pools, each one an indexed query capped at its size, so the
+   * viewer's network and profile matches reach the ranker however busy the rest of the site is.
+   */
+  candidates: {
+    network: 250, // newest posts from connections, follows and the viewer's projects/orgs
+    profileTags: 150, // newest posts tagged with one of the viewer's profile tags
+    opportunities: 100, // posts of the newest open opportunities tagged with one of them
+    trending: 40, // most engaged posts site-wide in the last `trendingHours`
+    fresh: 60, // newest posts site-wide (discovery)
+  },
+  trendingHours: 72,
   pageSize: 15,
   weights: {
     // Social signal: only the strongest one counts.
