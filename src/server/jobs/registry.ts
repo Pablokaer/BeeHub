@@ -51,7 +51,7 @@ export const jobDeadHandlers: JobDeadHandlers = {
   "send-email": async (p) => {
     await failOutboxEmail(p.outboxId);
   },
-  // Every retry of this slot failed. The next slot enqueues a fresh run; alerting on this line is OPS-01.
+  // Every retry of this slot failed (the runner already reported `job.dead`). The next slot enqueues a fresh run.
   "scheduled-task": async (p) => {
     logger.error("scheduled_task.dead", { task: p.task, slot: p.slot });
   },
