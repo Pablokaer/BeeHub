@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
-import { canMessage, getConversation, listConversations, messagesSince, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { canMessage, getConversation, listConversations, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { deactivateAccount, deleteAccount } from "@/server/auth/service";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
 import { listNotifications, markAllNotificationsRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
 import { deliverQueuedNotificationEmails } from "@/server/notification-email";
@@ -43,6 +44,53 @@ describe("messaging", () => {
     await expect(sendMessage(a, conv, "still there?")).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect((await getConversation(a, conv)).canSend).toBe(false);
     expect((await listConversations(a))[0].id).toBe(conv);
+  });
+
+  it("keeps a conversation readable but closed after the other member deletes their account", async () => {
+    const a = await createUser({ username: "gone-a" });
+    const b = await createUser({ username: "gone-b" });
+    const conv = await startConversation(a, b.id);
+    await sendMessage(a, conv, "Are you still around?");
+    await sendMessage(b, conv, "Leaving soon");
+    await deleteAccount(b, "correct horse battery");
+
+    const view = await getConversation(a, conv);
+    expect(view.other).toBeNull();
+    expect(view.canSend).toBe(false);
+    expect(view.messages.map((m) => m.body)).toEqual(["Are you still around?"]);
+    expect(otherMemberName(view.other)).toBe("Deleted member");
+    const [item] = await listConversations(a);
+    expect(item.id).toBe(conv);
+    expect(otherMemberName(item.other)).toBe("Deleted member");
+    expect(await messagesSince(a, conv, new Date(0))).toHaveLength(1);
+    await expect(sendMessage(a, conv, "hello?")).rejects.toMatchObject({ code: "VALIDATION", message: "This account has been deleted." });
+  });
+
+  it("labels a tombstoned or deactivated member and disables sending", async () => {
+    const a = await createUser({ username: "tomb-a" });
+    const b = await createUser({ username: "tomb-b" });
+    const c = await createUser({ username: "tomb-c" });
+    const withB = await startConversation(a, b.id);
+    const withC = await startConversation(a, c.id);
+    // A deleted user whose participant row survives (the user row is a tombstone without a profile).
+    await db.profile.delete({ where: { userId: b.id } });
+    await db.user.update({ where: { id: b.id }, data: { status: "DELETED", username: `deleted-${b.id}` } });
+    await db.profile.update({ where: { userId: c.id }, data: { avatarKey: "avatars/tomb-c.webp" } });
+    await deactivateAccount(c, "correct horse battery");
+
+    const viewB = await getConversation(a, withB);
+    expect(viewB.canSend).toBe(false);
+    expect(otherMemberName(viewB.other)).toBe("Deleted member");
+    await expect(sendMessage(a, withB, "hi")).rejects.toMatchObject({ code: "VALIDATION" });
+
+    const viewC = await getConversation(a, withC);
+    expect(viewC.canSend).toBe(false);
+    expect(otherMemberName(viewC.other)).toBe("Unavailable member");
+    // Profile data of an inactive member never leaves the server.
+    const listedC = (await listConversations(a)).find((i) => i.id === withC);
+    expect(listedC?.other).toMatchObject({ status: "DEACTIVATED", username: null, profile: null });
+    expect(JSON.stringify(listedC)).not.toContain("avatars/tomb-c.webp");
+    await expect(sendMessage(a, withC, "hi")).rejects.toMatchObject({ code: "VALIDATION" });
   });
 });
 
