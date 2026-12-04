@@ -6,11 +6,11 @@ import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
 import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema, twoFactorCodeSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { authenticate, requestPasswordReset, resendVerification, resetPassword, signup, verifyEmail } from "@/server/auth/service";
+import { authenticate, confirmEmailChange, requestPasswordReset, resendVerification, resetPassword, revertEmailChange, signup, verifyEmail } from "@/server/auth/service";
 import { completeLoginChallenge, issueLoginChallenge } from "@/server/auth/two-factor";
 import { ValidationError } from "@/server/errors";
 import {
-  clearLoginChallengeCookie, endSession, getLoginChallengeToken, getRequestContext, getViewer, requireViewer, setLoginChallengeCookie, startSession,
+  clearLoginChallengeCookie, endSession, getLoginChallengeToken, getRequestContext, getSessionToken, getViewer, requireViewer, setLoginChallengeCookie, startSession,
 } from "@/server/auth/viewer";
 
 export async function signupAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -96,5 +96,25 @@ export async function resendVerificationAction(_prev: ActionState): Promise<Acti
     await resendVerification(viewer);
     refresh();
     return { ok: true, message: `We sent a new confirmation link to ${viewer.email}.` };
+  });
+}
+
+export async function confirmEmailChangeAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const token = String(formData.get("token") ?? "");
+    await confirmEmailChange(token, await getSessionToken(), await getRequestContext());
+    await setFlash("Email changed. Other sessions were signed out.");
+    redirect((await getViewer()) ? "/settings" : "/login");
+  });
+}
+
+export async function revertEmailChangeAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const token = String(formData.get("token") ?? "");
+    const email = await revertEmailChange(token, await getRequestContext());
+    // Every session was revoked: drop this browser's stale cookie too.
+    await endSession();
+    await setFlash(`Your account is secured. We sent a link to ${email} to set a new password.`);
+    redirect("/login");
   });
 }

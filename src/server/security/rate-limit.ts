@@ -20,6 +20,8 @@ export const RATE_RULES = {
   // Per address when the client address is unknown: high enough that others can't easily lock the owner out.
   passwordResetAddress: { limit: 20, windowSec: 60 * 60 },
   verifyEmail: { limit: 5, windowSec: 60 * 60 },
+  // Each request mails both the new and the current address.
+  emailChange: { limit: 5, windowSec: 60 * 60 },
   post: { limit: 30, windowSec: 60 * 60 },
   comment: { limit: 60, windowSec: 60 * 60 },
   message: { limit: 120, windowSec: 60 * 60 },

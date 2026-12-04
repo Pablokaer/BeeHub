@@ -4,7 +4,7 @@ import type { signupSchema } from "@/lib/validation";
 import { db, type Tx } from "../db";
 import { env } from "../env";
 import { audit } from "../audit";
-import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, ValidationError, isUniqueViolation } from "../errors";
+import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError, isUniqueViolation } from "../errors";
 import { getDummyHash, hashPassword, randomToken, sha256, verifyPassword } from "../security/crypto";
 import { RATE_RULES, backoffLimit, rateLimit, resetRateLimit } from "../security/rate-limit";
 import { cancelQueuedEmails, queueEmail } from "../mail/outbox";
@@ -20,6 +20,36 @@ import type { Actor, RequestContext, Viewer } from "./types";
 // Serialize credential transitions and token issuance for the same account.
 async function lockCredentials(tx: Tx, userId: string) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+}
+
+/**
+ * Whether `email` is held for another account's revert link: an address an account moved away from
+ * stays reserved while its "this wasn't me" link can still restore it (an unused, unexpired
+ * EMAIL_REVERT token, or a notice still waiting to be sent), so a hijacker can't squat it to block
+ * the revert. Pass `exceptUserId` to ignore the account's own reservations.
+ */
+async function isEmailReserved(client: Tx, email: string, exceptUserId?: string) {
+  const other = exceptUserId ? { userId: { not: exceptUserId } } : {};
+  const token = await client.authToken.findFirst({
+    where: { type: "EMAIL_REVERT", email, usedAt: null, expiresAt: { gt: new Date() }, ...other },
+    select: { id: true },
+  });
+  if (token) return true;
+  const notice = await client.emailOutbox.findFirst({
+    where: { kind: "email-change-notice", status: "QUEUED", to: { equals: email, mode: "insensitive" }, ...other },
+    select: { id: true },
+  });
+  return !!notice;
+}
+
+/**
+ * Drops a pending email change: its confirmation link stops working and unsent confirmation mail is
+ * cancelled. Revert links to the previous address are kept. Call under lockCredentials.
+ */
+async function dropPendingEmailChange(tx: Tx, userId: string) {
+  await tx.authToken.deleteMany({ where: { userId, type: "EMAIL_CHANGE", usedAt: null } });
+  await cancelQueuedEmails(tx, userId, ["email-change-confirm", "email-in-use"]);
+  await tx.user.update({ where: { id: userId }, data: { pendingEmail: null } });
 }
 
 
@@ -45,7 +75,8 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
   const email = raw.email.trim().toLowerCase();
   const chosen = raw.username?.trim().toLowerCase();
   const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
-  if (existing) throw new ValidationError("Please check the highlighted fields.", { email: "An account with this email already exists" });
+  // A reserved address gets the same answer as a registered one.
+  if (existing || (await isEmailReserved(db, email))) throw new ValidationError("Please check the highlighted fields.", { email: "An account with this email already exists" });
   if (chosen) await assertHandleAvailable(chosen, "username");
 
   const passwordHash = await hashPassword(raw.password);
@@ -294,6 +325,7 @@ export async function resetPassword(token: string, password: string, ctx: Reques
     if (consumed.count !== 1) throw new ValidationError("This reset link is invalid or has expired. Request a new one.");
     await tx.session.deleteMany({ where: { userId: record.userId } });
     await tx.authToken.deleteMany({ where: { userId: record.userId, type: "TWO_FACTOR_LOGIN" } });
+    await dropPendingEmailChange(tx, record.userId);
     const updated = await tx.user.update({
       where: { id: record.userId },
       data: { passwordHash, emailVerifiedAt: new Date() },
@@ -320,6 +352,8 @@ export async function changePassword(actor: Actor, currentPassword: string, pass
     await lockCredentials(tx, actor.id);
     await tx.authToken.deleteMany({ where: { userId: actor.id, type: { in: ["PASSWORD_RESET", "TWO_FACTOR_LOGIN"] } } });
     await cancelQueuedEmails(tx, actor.id, ["password-reset"]);
+    // A pending email change was authorized with the old password: it must be requested again.
+    await dropPendingEmailChange(tx, actor.id);
     const updated = await tx.user.update({ where: { id: actor.id }, data: { passwordHash }, select: { email: true } });
     await queueEmail(tx, { kind: "password-changed", to: updated.email, userId: actor.id });
     return updated;
@@ -331,25 +365,162 @@ export async function changePassword(actor: Actor, currentPassword: string, pass
   await flushInlineJobs();
 }
 
-export async function changeEmail(actor: Actor, email: string, currentPassword: string) {
+// ───────────── Email change ─────────────
+
+/**
+ * Requests an email change. Nothing changes yet: the new address is stored as pending and gets a
+ * confirmation link (EMAIL_CHANGE), and the current address gets a notice with a link to undo it
+ * (EMAIL_REVERT). Both tokens are issued when the job sends the email. A new request replaces the
+ * pending one. Whether the new address already has an account is not revealed: the requester sees the
+ * same outcome, and that address gets a heads-up instead of a link.
+ */
+export async function changeEmail(actor: Actor, rawEmail: string, currentPassword: string, ctx: RequestContext = {}) {
+  await rateLimit("emailChange", actor.id);
   await requirePassword(actor, currentPassword);
-  const taken = await db.user.findUnique({ where: { email }, select: { id: true } });
-  if (taken && taken.id !== actor.id) throw new ValidationError("Please check the highlighted fields.", { email: "This email is already in use" });
+  const email = rawEmail.trim().toLowerCase();
+  await db.$transaction(async (tx) => {
+    await lockCredentials(tx, actor.id);
+    const current = await tx.user.findUnique({ where: { id: actor.id }, select: { email: true, status: true } });
+    if (!current || current.status !== "ACTIVE") throw new UnauthenticatedError();
+    if (current.email.toLowerCase() === email) {
+      throw new ValidationError("Please check the highlighted fields.", { email: "This is already your email" });
+    }
+    const taken = (await tx.user.findUnique({ where: { email }, select: { id: true } })) || (await isEmailReserved(tx, email, actor.id));
+    await dropPendingEmailChange(tx, actor.id);
+    await tx.user.update({ where: { id: actor.id }, data: { pendingEmail: email } });
+    await queueEmail(tx, { kind: taken ? "email-in-use" : "email-change-confirm", to: email, userId: actor.id });
+    await queueEmail(tx, { kind: "email-change-notice", to: current.email, userId: actor.id });
+  });
+  await audit({
+    actorId: actor.id, action: "auth.email_change_requested", entityType: "User", entityId: actor.id,
+    metadata: { emailHash: sha256(email) }, ip: ctx.ip,
+  });
+  await flushInlineJobs();
+}
+
+/** The address waiting for confirmation, if any. */
+export async function getPendingEmail(actor: Actor) {
+  const user = await db.user.findUnique({ where: { id: actor.id }, select: { pendingEmail: true } });
+  return user?.pendingEmail ?? null;
+}
+
+export async function cancelEmailChange(actor: Actor) {
+  await db.$transaction(async (tx) => {
+    await lockCredentials(tx, actor.id);
+    await dropPendingEmailChange(tx, actor.id);
+  });
+  await audit({ actorId: actor.id, action: "auth.email_change_cancelled", entityType: "User", entityId: actor.id });
+}
+
+const EMAIL_TAKEN = "This email is already used by another account.";
+
+/**
+ * Applies a pending email change from the link sent to the new address. Links for the previous
+ * address stop working and every other session is signed out (`currentSessionToken`, the browser
+ * confirming, stays signed in if it is this account's). Revert links stay valid.
+ */
+export async function confirmEmailChange(token: string, currentSessionToken: string | null = null, ctx: RequestContext = {}) {
+  const invalid = () => new NotFoundError("This confirmation link is invalid or has expired.");
+  const record = await db.authToken.findUnique({ where: { tokenHash: sha256(token) } });
+  if (!record || record.type !== "EMAIL_CHANGE" || !record.email || record.usedAt || record.expiresAt < new Date()) throw invalid();
+  const { userId } = record;
+  const email = record.email.toLowerCase();
+  let outcome: { previous: string } | "taken";
   try {
-    await db.$transaction(async (tx) => {
-      await lockCredentials(tx, actor.id);
-      // Tokens delivered (or about to be) to the previous address must no longer authorize this account.
-      await tx.authToken.deleteMany({ where: { userId: actor.id } });
-      await cancelQueuedEmails(tx, actor.id, ["verify-email", "password-reset"]);
-      await tx.user.update({ where: { id: actor.id }, data: { email, emailVerifiedAt: null } });
-      await queueEmail(tx, { kind: "verify-email", to: email, userId: actor.id });
+    outcome = await db.$transaction(async (tx) => {
+      await lockCredentials(tx, userId);
+      const consumed = await tx.authToken.updateMany({
+        where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+        data: { usedAt: new Date() },
+      });
+      if (consumed.count !== 1) throw invalid();
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true, pendingEmail: true, status: true } });
+      // Only the latest request counts (a newer one, a cancel or a password change drops it).
+      if (!user || user.status === "DELETED" || user.status === "SUSPENDED" || user.pendingEmail?.toLowerCase() !== email) throw invalid();
+      // The address may have been registered since the request. The confirmer controls it, so saying so reveals nothing.
+      if ((await tx.user.findFirst({ where: { email, id: { not: userId } }, select: { id: true } })) || (await isEmailReserved(tx, email, userId))) {
+        await dropPendingEmailChange(tx, userId);
+        return "taken" as const;
+      }
+      await tx.authToken.deleteMany({ where: { userId, usedAt: null, type: { not: "EMAIL_REVERT" } } });
+      await cancelQueuedEmails(tx, userId, ["verify-email", "password-reset", "email-change-confirm", "email-in-use"]);
+      await tx.user.update({ where: { id: userId }, data: { email, pendingEmail: null, emailVerifiedAt: new Date() } });
+      await tx.session.deleteMany({
+        where: { userId, ...(currentSessionToken ? { tokenHash: { not: sha256(currentSessionToken) } } : {}) },
+      });
+      return { previous: user.email };
     });
   } catch (e) {
-    if (isUniqueViolation(e)) throw new ConflictError("This email is already in use");
+    if (isUniqueViolation(e)) throw new ConflictError(EMAIL_TAKEN);
     throw e;
   }
-  await audit({ actorId: actor.id, action: "auth.email_changed", entityType: "User", entityId: actor.id });
+  if (outcome === "taken") throw new ConflictError(EMAIL_TAKEN);
+  await audit({
+    actorId: userId, action: "auth.email_changed", entityType: "User", entityId: userId,
+    metadata: { previousEmailHash: sha256(outcome.previous), emailHash: sha256(email) }, ip: ctx.ip,
+  });
+  return userId;
+}
+
+const RESTORE_TAKEN = "This address now belongs to another account, so it can't be restored. Please contact support.";
+
+/**
+ * "This wasn't me", from the notice sent to the previous address: cancels the pending change or, if
+ * it was already confirmed, restores the previous address. Whoever made the request knew the password,
+ * so every session is signed out, every link is revoked, the password is cleared and a reset link goes
+ * to the restored address. Returns that address.
+ */
+export async function revertEmailChange(token: string, ctx: RequestContext = {}) {
+  const invalid = () => new NotFoundError("This link is invalid or has expired.");
+  const record = await db.authToken.findUnique({ where: { tokenHash: sha256(token) } });
+  if (!record || record.type !== "EMAIL_REVERT" || !record.email || record.usedAt || record.expiresAt < new Date()) throw invalid();
+  const { userId } = record;
+  const restore = record.email.toLowerCase();
+  let outcome: { from: string } | "taken";
+  try {
+    outcome = await db.$transaction(async (tx) => {
+      await lockCredentials(tx, userId);
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true, status: true } });
+      if (!user || user.status === "DELETED") throw invalid();
+      await tx.session.deleteMany({ where: { userId } });
+      const moved = user.email.toLowerCase() !== restore;
+      if (moved && (await tx.user.findFirst({ where: { email: restore, id: { not: userId } }, select: { id: true } }))) {
+        // The address is reserved while this link works, so this only happens if it was registered
+        // before the reservation existed. Still stop any change in progress and sign everyone out, but
+        // keep the link usable so the owner can retry once support has freed the address.
+        await dropPendingEmailChange(tx, userId);
+        // Signing everyone out includes sign-ins waiting for their second factor.
+        await tx.authToken.deleteMany({ where: { userId, type: "TWO_FACTOR_LOGIN" } });
+        return "taken" as const;
+      }
+      const consumed = await tx.authToken.updateMany({
+        where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+        data: { usedAt: new Date() },
+      });
+      if (consumed.count !== 1) throw invalid();
+      await tx.authToken.deleteMany({ where: { userId } });
+      await cancelQueuedEmails(tx, userId, ["verify-email", "password-reset", "email-change-confirm", "email-in-use", "email-change-notice"]);
+      await tx.user.update({
+        where: { id: userId },
+        data: { email: restore, pendingEmail: null, emailVerifiedAt: new Date(), passwordHash: null },
+      });
+      await queueEmail(tx, { kind: "password-reset", to: restore, userId });
+      // Tell the address the account was taken back from that it no longer has access.
+      if (moved) await queueEmail(tx, { kind: "email-change-reverted", to: user.email, userId });
+      return { from: user.email };
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new ConflictError(RESTORE_TAKEN);
+    throw e;
+  }
+  if (outcome === "taken") throw new ConflictError(RESTORE_TAKEN);
+  await resetRateLimit("loginAccount", restore);
+  await audit({
+    actorId: userId, action: "auth.email_change_reverted", entityType: "User", entityId: userId,
+    metadata: { fromEmailHash: sha256(outcome.from), emailHash: sha256(restore) }, ip: ctx.ip,
+  });
   await flushInlineJobs();
+  return restore;
 }
 
 // ───────────── Deactivation & deletion (GDPR) ─────────────
@@ -422,6 +593,7 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
       data: {
         status: "DELETED",
         email: `deleted+${userId}@invalid.local`,
+        pendingEmail: null,
         username: `deleted-${userId}`,
         passwordHash: null,
         emailVerifiedAt: null,
@@ -436,7 +608,7 @@ export async function exportAccountData(actor: Actor) {
   const user = await db.user.findUnique({
     where: { id: actor.id },
     select: {
-      id: true, email: true, username: true, createdAt: true, emailVerifiedAt: true,
+      id: true, email: true, pendingEmail: true, username: true, createdAt: true, emailVerifiedAt: true,
       profile: true,
       skills: { select: { kind: true, tag: { select: { name: true } } } },
       experiences: true,
