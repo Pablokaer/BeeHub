@@ -47,10 +47,13 @@ function createSharedClient() {
   return client;
 }
 
-/** Shared Prisma client (one per process; reused across hot reloads in development). */
+/**
+ * Shared Prisma client: one per process. It lives on globalThis in every environment, so the
+ * Proxy bundle (src/proxy.ts) and the app bundles share one pool, and hot reloads reuse it.
+ */
 export const db = globalForPrisma.prisma ?? createSharedClient();
 
-if (env().NODE_ENV !== "production") globalForPrisma.prisma = db;
+globalForPrisma.prisma = db;
 
 export type Db = typeof db;
 /** Either the root client or an interactive transaction client. */

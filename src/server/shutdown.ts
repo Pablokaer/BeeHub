@@ -3,7 +3,7 @@
  *
  * On SIGTERM or SIGINT the Next server itself stops accepting connections and waits for in-flight
  * requests and pending `after()` callbacks, then calls `process.exit`. This module adds what Next
- * does not: `/api/health` answers 503 while the server drains (so load balancers stop routing to
+ * does not: the readiness probe (`/api/health/ready`, alias `/api/health`) answers 503 while the server drains (so load balancers stop routing to
  * it), and the hooks registered with `onShutdown` (the database pool's `$disconnect`) run after the
  * drain and before the process exits, bounded by a timeout. The worker (scripts/worker.ts) drains
  * its own batch and disconnects itself.

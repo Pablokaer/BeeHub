@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Loader2, X } from "lucide-react";
 import { PixelIcon } from "./colmeia/pixel-icon";
 import { cn } from "./ui/cn";
@@ -16,6 +16,7 @@ type Identity = { value: string; label: string };
 const tool = "inline-flex min-h-10 cursor-pointer items-center gap-1.5 px-2 text-[13px] font-semibold text-muted hover:bg-sunken hover:text-ink aria-pressed:bg-sunken aria-pressed:text-ink focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus";
 const field = "h-10 border border-line-strong bg-input px-2 text-[13px] text-ink";
 type Suggestion = { handle: string; kind: string; name: string };
+const kindLabel = (kind: string) => (kind === "user" ? "Person" : kind === "org" ? "Organization" : "Project");
 
 /**
  * Post composer: publish as yourself or as a project/organization you manage,
@@ -42,8 +43,24 @@ export function Composer({
   const [showLink, setShowLink] = useState(false);
   const [body, setBody] = useState("");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  // The @word being completed, the highlighted option, and the word the list was dismissed for (Escape or blur).
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<number | null>(null);
+  const listId = `${useId()}-mentions`;
   const toast = useToast();
+  const open = suggestions.length > 0 && mentionQuery !== null && mentionQuery !== dismissed;
+
+  // After a mention is inserted, put the caret right after it rather than at the end of the text.
+  // Declared before the detection effect so it runs first and detection sees the restored caret.
+  useEffect(() => {
+    const pos = caret.current;
+    if (pos === null) return;
+    caret.current = null;
+    textarea.current?.setSelectionRange(pos, pos);
+  }, [body]);
 
   // @mention autocomplete for the word under the cursor.
   useEffect(() => {
@@ -51,6 +68,7 @@ export function Composer({
     if (!el) return;
     const upto = body.slice(0, el.selectionStart ?? body.length);
     const m = upto.match(/(?:^|\s)@([a-z0-9-]{1,40})$/i);
+    setMentionQuery(m ? m[1]! : null);
     if (!m) {
       setSuggestions([]);
       return;
@@ -59,7 +77,10 @@ export function Composer({
     const t = setTimeout(() => {
       fetch(`/api/mentions?q=${encodeURIComponent(m[1])}`, { signal: ctrl.signal })
         .then((r) => (r.ok ? r.json() : { results: [] }))
-        .then((d) => setSuggestions(d.results ?? []))
+        .then((d) => {
+          setSuggestions(d.results ?? []);
+          setActive(0);
+        })
         .catch(() => undefined);
     }, 150);
     return () => {
@@ -72,9 +93,29 @@ export function Composer({
     const el = textarea.current;
     const pos = el?.selectionStart ?? body.length;
     const before = body.slice(0, pos).replace(/@([a-z0-9-]*)$/i, `@${handle} `);
+    caret.current = before.length;
     setBody(before + body.slice(pos));
     setSuggestions([]);
     el?.focus();
+  }
+
+  // Combobox keys (A11Y-08): arrows move, Enter or Tab picks, Escape dismisses. Closed, keys behave as usual.
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    // keyCode 229: an IME is composing (some browsers report it without isComposing).
+    if (!open || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => (a + 1) % suggestions.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => (a - 1 + suggestions.length) % suggestions.length);
+    } else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && suggestions[active]) {
+      e.preventDefault();
+      insertMention(suggestions[active].handle);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setDismissed(mentionQuery);
+    }
   }
 
   async function upload(files: FileList) {
@@ -124,24 +165,44 @@ export function Composer({
               rows={expanded ? 4 : 2}
               maxLength={3000}
               value={body}
-              onChange={(e) => setBody(e.target.value)}
+              onChange={(e) => {
+                setBody(e.target.value);
+                setDismissed(null);
+              }}
               onFocus={() => setExpanded(true)}
+              onBlur={() => setDismissed(mentionQuery)}
+              onKeyDown={onKeyDown}
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={open ? `${listId}-${active}` : undefined}
               placeholder={placeholder}
               className="resize-y"
             />
-            {suggestions.length > 0 && (
-              <ul role="listbox" aria-label="Mention suggestions" className="absolute left-0 right-0 top-full z-20 mt-1 border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]">
-                {suggestions.map((s) => (
-                  <li key={s.handle}>
-                    <button type="button" role="option" aria-selected={false} onMouseDown={(e) => { e.preventDefault(); insertMention(s.handle); }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-sunken">
-                      <span className="font-medium">{s.name}</span>
-                      <span className="font-mono text-xs text-muted">@{s.handle}</span>
-                      <span className="ml-auto text-[11px] text-muted">{s.kind === "user" ? "Person" : s.kind === "org" ? "Organization" : "Project"}</span>
-                    </button>
+            {open && (
+              <ul id={listId} role="listbox" aria-label="Mention suggestions" className="absolute left-0 right-0 top-full z-20 mt-1 border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]">
+                {suggestions.map((s, i) => (
+                  <li
+                    key={s.handle}
+                    id={`${listId}-${i}`}
+                    role="option"
+                    aria-selected={i === active}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActive(i)}
+                    onClick={() => insertMention(s.handle)}
+                    className={cn("flex min-h-10 cursor-pointer items-center gap-2 px-3 py-1.5 text-sm", i === active && "bg-sunken")}
+                  >
+                    <span className="font-medium">{s.name}</span>
+                    <span className="font-mono text-xs text-muted">@{s.handle}</span>
+                    <span className="ml-auto text-[11px] text-muted">{kindLabel(s.kind)}</span>
                   </li>
                 ))}
               </ul>
             )}
+            <p role="status" aria-live="polite" className="sr-only">
+              {open ? `${suggestions.length} ${suggestions.length === 1 ? "suggestion" : "suggestions"} to mention. Use the up and down arrows to choose, Enter to insert.` : ""}
+            </p>
           </div>
         </div>
 
