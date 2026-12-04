@@ -4,6 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { env } from "../env";
+import { clientIpFrom } from "../security/client-ip";
 import { EmailNotVerifiedError, UnauthenticatedError } from "../errors";
 import { createSession, deleteSessionByToken, viewerFromSessionToken } from "./service";
 import type { RequestContext, Viewer } from "./types";
@@ -46,9 +47,8 @@ export function assertVerified(viewer: Pick<Viewer, "emailVerified">) {
 
 export async function getRequestContext(): Promise<RequestContext> {
   const h = await headers();
-  const fwd = h.get("x-forwarded-for");
   return {
-    ip: (fwd ? fwd.split(",")[0].trim() : h.get("x-real-ip")) ?? "local",
+    ip: clientIpFrom(h.get("x-forwarded-for"), env().TRUSTED_PROXY_HOPS),
     userAgent: h.get("user-agent"),
   };
 }
