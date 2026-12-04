@@ -15,7 +15,10 @@ ENV DATABASE_URL=postgresql://build:build@localhost:5432/build \
     NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npx prisma generate && npx next build
+# Optional build secret: a stable Server Actions key (needed when several instances serve the app). Next.js
+# embeds it in the build; a secret mount keeps it out of the image metadata. See docs/PRODUCTION.md.
+RUN --mount=type=secret,id=server_actions_key,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY \
+    npx prisma generate && npx next build
 
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app

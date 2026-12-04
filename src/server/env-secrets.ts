@@ -1,0 +1,58 @@
+/**
+ * Production checks for secrets and the public URL (pure; `parseEnv` applies them at start-up).
+ * Kept apart from the schema so new secrets can reuse `secretProblem`.
+ */
+
+/** Shortest bearer secret accepted in production (`openssl rand -base64 32` gives 44 characters). */
+export const MIN_SECRET_LENGTH = 32;
+
+/** Words that mark a value copied from an example or a placeholder rather than generated. */
+const PLACEHOLDER = /change[-_. ]?me|replace[-_. ]?me|placeholder|example|your[-_. ]|insert[-_. ]|fixme|dummy|sample|default|minioadmin|^(secret|password|passw0rd|token|key|test|dev|admin|x+|0+|1234\d*)$/i;
+
+/** True for values that look like a placeholder: known words, or too few distinct characters. */
+export function isPlaceholderSecret(value: string): boolean {
+  const v = value.trim();
+  return PLACEHOLDER.test(v) || new Set(v).size < 8;
+}
+
+/**
+ * Why `value` is not acceptable for the secret `name` in production, or null when it is.
+ * An empty value is accepted unless `required`: these secrets disable their endpoint when empty.
+ */
+export function secretProblem(name: string, value: string | undefined, { required = false } = {}): string | null {
+  const v = (value ?? "").trim();
+  if (!v) return required ? `${name} must be set in production` : null;
+  if (isPlaceholderSecret(v)) return `${name} is a placeholder; generate one with: openssl rand -base64 32`;
+  if (v.length < MIN_SECRET_LENGTH) return `${name} must be at least ${MIN_SECRET_LENGTH} characters; generate one with: openssl rand -base64 32`;
+  return null;
+}
+
+/** Why the Server Actions key is unusable, or null. Next.js needs base64 for a 16, 24 or 32-byte AES key. */
+export function serverActionsKeyProblem(value: string | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (!v) return null; // Next.js then uses the key generated at build time, which suits a single image.
+  const name = "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY";
+  if (isPlaceholderSecret(v)) return `${name} is a placeholder; generate one with: openssl rand -base64 32`;
+  const bytes = /^[A-Za-z0-9+/]+={0,2}$/.test(v) && v.length % 4 === 0 ? Buffer.from(v, "base64").length : 0;
+  if (![16, 24, 32].includes(bytes)) return `${name} must be base64 for a 16, 24 or 32-byte key; generate one with: openssl rand -base64 32`;
+  return null;
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Why APP_URL is unsafe in production, or null. Plain http is accepted only on this machine (local stack, e2e). */
+export function appUrlProblem(appUrl: string): string | null {
+  const url = new URL(appUrl);
+  if (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))) return null;
+  return `APP_URL must use https in production (got ${url.origin}); session cookies are Secure and links in emails must not be sent in clear`;
+}
+
+/** The first production problem with the public URL and the secrets in `source`, or null. */
+export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: string): string | null {
+  return (
+    appUrlProblem(appUrl) ??
+    secretProblem("CRON_SECRET", source.CRON_SECRET) ??
+    secretProblem("EMAIL_WEBHOOK_SECRET", source.EMAIL_WEBHOOK_SECRET) ??
+    serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY)
+  );
+}

@@ -102,7 +102,7 @@ Trust boundaries:
 | --- | --- | --- | --- |
 | XSS | User content is never rendered as HTML (good), but CSP allows `'unsafe-inline'` scripts, so any future HTML injection is directly exploitable | M | SEC-05 |
 | Header trust | `X-Forwarded-For` / `X-Forwarded-Host` trusted without a trusted-proxy list | **H** | SEC-01 |
-| Secrets at rest | Reset/verification links in `EmailOutbox`; `docker-compose.yml` ships `CRON_SECRET: change-me` and a placeholder action key | M | SEC-02, OPS-06 |
+| Secrets at rest | Reset/verification links in `EmailOutbox`; ~~`docker-compose.yml` ships `CRON_SECRET: change-me` and a placeholder action key~~ (resolved by GH-49: secrets come from the environment, production refuses placeholders at start-up) | M | SEC-02, OPS-06 |
 | Database blast radius | App uses one role with DDL rights; no `statement_timeout`; no pool sizing | M | REL-03 |
 | Supply chain | No dependency/secret scanning or SBOM in CI; npm 11 install-script approvals not configured (Prisma engines/esbuild postinstall skipped locally) | M | OPS-05 |
 
