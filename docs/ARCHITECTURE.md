@@ -118,7 +118,7 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 | Authorization | Service-level checks (section 4); not-found for resources the viewer may not know exist. |
 | Moderation | Reports on users, posts, comments, projects, organizations, opportunities and messages; staff console to remove/restore content, suspend accounts and dismiss reports. Removed content is filtered from every public query. |
 | Audit | Sign-ins, failed logins, password/email changes, deactivation/deletion, data exports, role changes, invitations, ownership transfers, archiving, partnerships, blocks and every moderation decision are written to `AuditLog` and emitted as JSON log lines. |
-| Privacy / GDPR | Profile visibility (public/members), hidden location, connection-list audience, message permission, follow approval, opt-out of search; data export (JSON); deactivation; erasure. |
+| Privacy / GDPR | Profile visibility (public/members), hidden location, connection-list audience, message permission, follow approval, opt-out of search; data export (JSON, `src/server/account-export.ts`: every model and User field has an export-or-exclude decision in `account-export-policy.ts`, enforced against `schema.prisma` by a unit test; uploads are listed with metadata and an owner-only `/api/media` URL rather than zipped); deactivation; erasure. |
 
 ## 10. Operations
 

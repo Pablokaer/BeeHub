@@ -96,7 +96,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 
 ### Settings, data and safety
 - Account settings, privacy, notification preferences, blocked members.
-- **Data export** (JSON) and **account deletion**.
+- **Data export** (JSON with every dataset held about the member and download links to their uploads; contents listed on the privacy page) and **account deletion**.
 - Reports on people, posts and other content, a **moderation console** for staff, and an audit log of sensitive actions.
 - Personal **analytics**: followers, connections, posts and interactions over the last 30 days, visible only to you.
 
