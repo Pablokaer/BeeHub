@@ -1106,6 +1106,8 @@ model Notification {
   @@index([userId, readAt])
   @@index([userId, createdAt])
   @@index([emailOutboxId])
+  /// Retention purge of read notifications (src/server/retention.ts).
+  @@index([readAt])
 }
 
 model NotificationPreference {
@@ -1147,12 +1149,18 @@ model AuditLog {
   entityId   String?
   metadata   Json     @default("{}")
   ip         String?
+  /// Correlation id of the request that wrote the entry (`x-request-id`), when there was one.
+  requestId  String?
+  userAgent  String?
   createdAt  DateTime @default(now())
   actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
+  // Append-only: a trigger (migration 20261204120000) rejects edits other than redaction and
+  // deletes of entries younger than 180 days. See src/server/audit.ts.
   @@index([entityType, entityId])
   @@index([actorId])
   @@index([createdAt])
+  @@index([requestId])
 }
 
 model MediaAsset {
