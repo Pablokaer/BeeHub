@@ -23,6 +23,15 @@ describe("production mail configuration", () => {
   it("allows the explicit MAIL_TRANSPORT=log opt-out without SMTP", () => {
     expect(parseEnv(make({ MAIL_TRANSPORT: "log" })).MAIL_TRANSPORT).toBe("log");
   });
+  it("refuses MAIL_STORE_BODIES (live links at rest) in production", () => {
+    expect(() => parseEnv(make({ ...real, MAIL_STORE_BODIES: "true" }))).toThrow(/MAIL_STORE_BODIES/);
+    expect(parseEnv(make(real)).MAIL_STORE_BODIES).toBe(false);
+  });
+  it("leaves MAIL_STORE_BODIES off by default and allows it in development", () => {
+    const dev = { DATABASE_URL: "postgresql://x", NODE_ENV: "development" } as unknown as NodeJS.ProcessEnv;
+    expect(parseEnv(dev).MAIL_STORE_BODIES).toBe(false);
+    expect(parseEnv({ ...dev, MAIL_STORE_BODIES: "true" }).MAIL_STORE_BODIES).toBe(true);
+  });
   it("is exempt during next build", () => {
     expect(() => parseEnv(make({ NEXT_PHASE: "phase-production-build" }))).not.toThrow();
   });

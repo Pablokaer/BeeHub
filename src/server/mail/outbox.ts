@@ -22,8 +22,10 @@ import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTempla
  * So the token is not issued when the email is requested but when the job sends it: the job creates
  * the AuthToken, renders the link in memory and hands it to SMTP. The job payload holds only the
  * outbox id, the outbox row holds only the recipient and the template name until the email is sent,
- * and error text is sanitized. In production the rendered body is never written to the database (not
- * even after sending); elsewhere it is stored once the email is finished, for /dev/mailbox and tests.
+ * and error text is sanitized. The rendered body is never written to the database (not even after
+ * sending) unless MAIL_STORE_BODIES is on, which is for local development only (/dev/mailbox and the
+ * integration tests) and refused in production. Rows stored before this rule were redacted by the
+ * 20261204000000_redact_outbox_token_links migration; purging old outbox rows is the retention job (#16).
  */
 
 export type EmailKind = "verify-email" | "password-reset" | "password-changed" | "failed-logins" | "notification-digest";
@@ -35,7 +37,10 @@ export const RESET_TTL_MS = 3600 * 1000;
 
 const PENDING_SUBJECT = "(rendered when sent)";
 const PENDING_BODY = "[Rendered when the email is sent]";
-export const OMITTED_BODY = "[Email body omitted in production]";
+export const OMITTED_BODY = "[Email body not stored (MAIL_STORE_BODIES is off)]";
+
+/** Whether finished emails keep their rendered body in the outbox (MAIL_STORE_BODIES, local development only). */
+const storeBodies = () => env().MAIL_STORE_BODIES;
 
 /**
  * Queues an email for `userId` at address `to`. Pass the transaction of the change that causes it.
@@ -58,7 +63,7 @@ export async function queueEmail(tx: Tx, email: { kind: EmailKind; to: string; u
 export async function cancelQueuedEmails(tx: Tx, userId: string, kinds: EmailKind[]) {
   await tx.emailOutbox.updateMany({
     where: { userId, kind: { in: kinds }, status: "QUEUED" },
-    data: { status: "CANCELLED", ...(env().NODE_ENV === "production" ? { text: OMITTED_BODY } : {}) },
+    data: { status: "CANCELLED", ...(storeBodies() ? {} : { text: OMITTED_BODY }) },
   });
 }
 
@@ -95,7 +100,7 @@ export async function failOutboxEmail(outboxId: string) {
   const failed = await db.$transaction(async (tx) => {
     const { count } = await tx.emailOutbox.updateMany({
       where: { id: outboxId, status: "QUEUED" },
-      data: { status: "FAILED", ...(env().NODE_ENV === "production" ? { text: OMITTED_BODY } : {}) },
+      data: { status: "FAILED", ...(storeBodies() ? {} : { text: OMITTED_BODY }) },
     });
     if (count) await tx.notification.updateMany({ where: { emailOutboxId: outboxId, emailStatus: "QUEUED" }, data: { emailStatus: "FAILED" } });
     return count > 0;
@@ -104,12 +109,14 @@ export async function failOutboxEmail(outboxId: string) {
 }
 
 /**
- * Records the final status (and, outside production, the rendered email). Digest notifications follow
+ * Records the final status, the rendered subject and (with MAIL_STORE_BODIES only) the rendered body. Digest notifications follow
  * the email, or with `release` go back to the unclaimed QUEUED pool for the next digest run.
  */
 async function finish(row: OutboxRow, status: EmailStatus, rendered?: Rendered, opts: { release?: boolean } = {}) {
-  const production = env().NODE_ENV === "production";
-  const content = production ? { text: OMITTED_BODY, ...(rendered ? { subject: rendered.subject } : {}) } : rendered ? { subject: rendered.subject, text: rendered.text } : {};
+  const content = {
+    ...(rendered ? { subject: rendered.subject } : {}),
+    ...(!storeBodies() ? { text: OMITTED_BODY } : rendered ? { text: rendered.text } : {}),
+  };
   await db.$transaction(async (tx) => {
     const { count } = await tx.emailOutbox.updateMany({
       where: { id: row.id, status: "QUEUED" },
