@@ -311,12 +311,15 @@ const sections: LegalSection[] = [
         <p>You can exercise most of them yourself, at any time:</p>
         <List>
           <li>
-            <strong>Access and portability:</strong> download a machine-readable (JSON) copy of your account, profile, skills, experience, education, memberships, posts, comments,
-            applications, sent messages, follows, connections and sessions in{" "}
+            <strong>Access and portability:</strong> download a machine-readable (JSON) copy of everything we hold about you in{" "}
             <Link href="/settings/data" className="link">
               Settings → Your data
-            </Link>
-            .
+            </Link>{" "}
+            (see{" "}
+            <a href="#data-export" className="link">
+              Your data export
+            </a>{" "}
+            below).
           </li>
           <li>
             <strong>Correction:</strong> edit your profile at any time, and change your email or password in{" "}
@@ -349,6 +352,35 @@ const sections: LegalSection[] = [
             .
           </li>
         </List>
+        <h3 id="data-export" className="mt-5 scroll-mt-24 font-semibold text-ink">
+          Your data export
+        </h3>
+        <p>Settings → Your data downloads one JSON file with everything we hold about you:</p>
+        <List>
+          <li>
+            Your account (email and any new address waiting for confirmation, username, role, status, sign-up and last sign-in dates), profile, skills and interests, experience, education, linked sign-in providers and
+            notification preferences.
+          </li>
+          <li>
+            Projects, organizations and opportunities you created, your memberships, invitations you sent and received, partnerships you requested or answered, applications you
+            made with their status history, and the status changes and notes you recorded on applications you reviewed.
+          </li>
+          <li>Your posts (with images and tags), comments, reactions, saved posts and the posts that mention you.</li>
+          <li>
+            Who you follow and who follows you, your connections and connection requests, members you blocked, and the conversations you are in with every message in them, sent
+            and received.
+          </li>
+          <li>Notifications you received, reports you filed, and the emails we sent you (type, address, subject and status).</li>
+          <li>
+            Security history: your sessions, sign-ins and failed sign-in attempts with their IP address and device (browser); moderation actions on your account are listed
+            with the date only.
+          </li>
+          <li>Every image you uploaded, with its size and type and a download link. The link works while you are signed in to your account.</li>
+        </List>
+        <p>
+          It leaves out your password hash and the secret parts of sign-in and reset links, and other members’ private data: who blocked you, reports others filed, and
+          reviewers’ private notes on your applications.
+        </p>
         <p>
           For anything else — including a copy of data not in the export, or a question about this policy — email our data protection officer at <Email value={E.dpoEmail} />. We
           may need to confirm your identity first, and we will answer within the time limits set by law. You also have the right to complain to the Brazilian data protection

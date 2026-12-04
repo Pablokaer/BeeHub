@@ -76,13 +76,13 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | ID | Action | ANON | UNV | MBR (on self) | Other user's resource | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- |
 | AUTH-10 | Change password (needs current password) | 401 | A | A | — (always `actor.id`) | `src/app/actions/settings.ts:86`; `service.ts:233-242 (changePassword)` |
-| AUTH-11 | Change email (needs current password; clears verification) | 401 | A | A | — | `settings.ts:95`; `service.ts:244-256 (changeEmail)` |
+| AUTH-11 | Request an email change (needs current password; applied only when confirmed from the new address, which revokes other sessions; the old address can revert it) | 401 | A | A | — | `settings.ts (changeEmailAction)`; `service.ts (changeEmail, confirmEmailChange, revertEmailChange)` |
 | AUTH-12 | List sessions | 401 | A | A (own only) | N | `service.ts:131-137 (listSessions)` scoped by `userId` |
 | AUTH-13 | Revoke a session by id | 401 | A | A | N (no-op: `deleteMany` scoped to `userId`) | `settings.ts:105`; `service.ts:139-142 (revokeSession)` |
 | AUTH-14 | Revoke all other sessions | 401 | A | A | — | `settings.ts:114`; `service.ts:144-148` |
 | AUTH-15 | Deactivate account (password) | 401 | A | A | — | `settings.ts:132`; `service.ts:260-267` |
 | AUTH-16 | Delete account (password + "DELETE") | 401 | A | A | — | `settings.ts:143-146`; `service.ts:274-333 (deleteAccount)`; see F-12, F-13 |
-| AUTH-17 | Export account data (`GET /api/me/export`) | 401 | A | A (own only) | — | `src/app/api/me/export/route.ts:10`; `service.ts:336-361` |
+| AUTH-17 | Export account data (`GET /api/me/export`) | 401 | A | A (own only) | — | `src/app/api/me/export/route.ts:10`; `account-export.ts:42-148` |
 | AUTH-18 | Resend verification email | 401 | A | A (no-op) | — | `src/app/actions/auth.ts:70-72`; `service.ts:166` |
 | AUTH-19 | Verify email (token bearer) | A | A | A | — | `service.ts:171-182` (token only, no session needed) |
 | AUTH-20 | Edit own profile / privacy / experience / education | 401 | A | A | N (`updateMany`/`deleteMany` scoped to `userId`) | `settings.ts:18-67`; `src/server/profiles.ts:122,151,169,179,192,202` |

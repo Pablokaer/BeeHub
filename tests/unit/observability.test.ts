@@ -16,6 +16,13 @@ vi.mock("next/headers", async (importOriginal) => ({
 const registerOTel = vi.hoisted(() => vi.fn());
 vi.mock("@vercel/otel", () => ({ registerOTel }));
 
+// register() also installs graceful shutdown (signal handlers, process.exit wrapper): keep it off the test process.
+const installServerShutdown = vi.hoisted(() => vi.fn());
+vi.mock("@/server/shutdown", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/shutdown")>()),
+  installServerShutdown,
+}));
+
 const { logger } = await import("@/server/logger");
 const { runWithContext } = await import("@/server/observability/context");
 const { renderPrometheus, resetMetrics, counter, histogram } = await import("@/server/observability/metrics");
@@ -205,6 +212,7 @@ describe("OpenTelemetry registration", () => {
     saved = Object.fromEntries(OTEL_KEYS.map((k) => [k, process.env[k]]));
     for (const k of OTEL_KEYS) delete process.env[k];
     registerOTel.mockClear();
+    installServerShutdown.mockClear();
   });
   afterEach(() => {
     for (const k of OTEL_KEYS) {
@@ -223,6 +231,8 @@ describe("OpenTelemetry registration", () => {
     process.env.OTEL_SDK_DISABLED = "true";
     await register();
     expect(registerOTel).not.toHaveBeenCalled();
+    // Shutdown is installed in the Node.js runtime whether or not tracing is on.
+    expect(installServerShutdown).toHaveBeenCalledTimes(2);
     expect(otelEnabled({ OTEL_EXPORTER_OTLP_ENDPOINT: "  " })).toBe(false);
     expect(otelEnabled({ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://c:4318/v1/traces" })).toBe(true);
   });

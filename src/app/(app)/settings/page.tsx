@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { requireViewerPage, getSessionToken } from "@/server/auth/viewer";
-import { listSessions } from "@/server/auth/service";
+import { getPendingEmail, listSessions } from "@/server/auth/service";
 import { sha256 } from "@/server/security/crypto";
 import { timeAgo } from "@/lib/format";
-import { changeEmailAction, changePasswordAction, revokeOtherSessionsAction, revokeSessionAction } from "@/app/actions/settings";
+import { cancelEmailChangeAction, changeEmailAction, changePasswordAction, revokeOtherSessionsAction, revokeSessionAction } from "@/app/actions/settings";
 import { resendVerificationAction } from "@/app/actions/auth";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, Panel, SectionTitle } from "@/components/ui/misc";
@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Account settings" };
 
 export default async function AccountSettingsPage() {
   const viewer = await requireViewerPage("/settings");
-  const [sessions, token] = await Promise.all([listSessions(viewer), getSessionToken()]);
+  const [sessions, token, pendingEmail] = await Promise.all([listSessions(viewer), getSessionToken(), getPendingEmail(viewer)]);
   const currentHash = token ? sha256(token) : null;
   return (
     <div className="flex flex-col gap-4">
@@ -27,6 +27,14 @@ export default async function AccountSettingsPage() {
             </ActionButton>
           )}
         </p>
+        {pendingEmail && (
+          <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted">
+            Changing to {pendingEmail}: confirm it using the link we sent there.
+            <ActionButton action={cancelEmailChangeAction} variant="ghost">
+              Cancel change
+            </ActionButton>
+          </p>
+        )}
         <ActionForm action={changeEmailAction} resetOnSuccess className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
           <Field label="New email" name="email">
             <Input name="email" type="email" autoComplete="email" required />
