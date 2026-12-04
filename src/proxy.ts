@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { buildCsp, createNonce, cspHeaderName } from "@/lib/csp";
 
 /**
+ * Per-request Content Security Policy: a fresh nonce goes into the CSP header on both the
+ * request (Next.js reads it from there and stamps it on its inline scripts while rendering)
+ * and the response (the browser enforces it). See `src/lib/csp.ts`.
+ *
  * Optimistic auth gate: signed-out visitors hitting member-only pages are redirected
  * to /login before rendering. The real check (session lookup) still happens on the
  * server in every page, action and route handler.
@@ -34,7 +39,14 @@ export function proxy(req: NextRequest) {
     url.search = `?next=${encodeURIComponent(pathname + search)}`;
     return NextResponse.redirect(url);
   }
-  return NextResponse.next();
+
+  const header = cspHeaderName();
+  const csp = buildCsp(createNonce(), { isDev: process.env.NODE_ENV === "development" });
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set(header, csp);
+  const res = NextResponse.next({ request: { headers: requestHeaders } });
+  res.headers.set(header, csp);
+  return res;
 }
 
 export const config = {

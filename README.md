@@ -151,7 +151,7 @@ Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined wi
 Services create notifications as side effects of actions. Emails are written to a database **outbox** first; with `SMTP_URL` they are delivered, otherwise they stay readable at `/dev/mailbox` in development. Digests are sent by `npm run notifications:email` or `POST /api/cron/notification-emails` (protected by `CRON_SECRET`).
 
 ### Protection
-Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
+A nonce-based Content Security Policy (no inline scripts without the per-request nonce) and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
 
 ---
 
@@ -194,6 +194,9 @@ npm run dev                     # http://localhost:3000
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `LOG_LEVEL` | Structured log level |
 | `CRON_SECRET` | Protects the notification email endpoint |
+| `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default |
+
+**Rolling out the Content Security Policy** (a manual step for the first production deploy): deploy with `CSP_REPORT_ONLY=true`, browse the main routes and watch the browser console (and any error monitoring) for `[Report Only] Refused to ...` messages, fix what shows up, then remove the variable (or set it to `false`) to enforce the policy. See `docs/ARCHITECTURE.md`, *Content Security Policy*.
 
 ### Demo data
 

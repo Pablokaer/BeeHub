@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { account, newUserPage, signUpAndVerify, uid, L, T } from "./helpers";
 
@@ -41,6 +41,56 @@ test("public pages work signed out and private projects stay private", async ({ 
 test("cross-site uploads are rejected", async ({ request }) => {
   const res = await request.post("/api/uploads", { headers: { origin: "https://evil.example" }, multipart: { purpose: "avatar" } });
   expect(res.status()).toBe(403);
+});
+
+/**
+ * Records CSP violations two ways: the securitypolicyviolation event (init scripts run outside
+ * the page's CSP) and Chrome's console report ("Refused to ..." / "[Report Only] Refused to ...").
+ * Console reports are tagged with the URL they arrived on, including ones logged between visits
+ * (during sign-up, for example), and reported with the next visit.
+ */
+async function watchCsp(page: Page) {
+  const logged: string[] = [];
+  page.on("console", (msg) => {
+    if (/Content Security Policy/i.test(msg.text())) logged.push(`${new URL(page.url()).pathname} (console) ${msg.text()}`);
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __cspViolations: string[] };
+    w.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) => w.__cspViolations.push(`${e.violatedDirective}: ${e.blockedURI || "inline"} ${e.sample}`));
+  });
+  /** Loads a page and returns every violation seen on it (and any console report not yet returned). */
+  return async (path: string) => {
+    const res = await page.goto(path);
+    expect(res?.headers()["content-security-policy"], `CSP header on ${path}`).toMatch(/script-src 'self' 'nonce-[^']+'/);
+    await page.waitForLoadState("load");
+    // Streamed parts, hydration and lazy chunks can trip the policy after "load"; give them a moment.
+    await page.waitForTimeout(750);
+    const events = await page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations);
+    return [...events.map((v) => `${path} ${v}`), ...logged.splice(0)];
+  };
+}
+
+test("pages run under the nonce CSP without violations, and the theme script still applies", async ({ page }) => {
+  const visit = await watchCsp(page);
+  for (const path of ["/", "/login", "/signup", "/privacy", "/terms", "/discover", "/opportunities", "/this-page-does-not-exist"]) {
+    expect(await visit(path)).toEqual([]);
+  }
+
+  // Hydration works (the toggle is a client component) and the saved choice is applied by the
+  // inline theme script, which the CSP allows by hash, before React loads.
+  await visit("/discover");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByTestId("theme-toggle").filter({ visible: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(await visit("/privacy")).toEqual([]);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+  const me = account("csp", "Cora Policy");
+  await signUpAndVerify(page, me);
+  for (const path of ["/feed", "/network", "/messages", "/notifications", "/settings", "/profile/edit", `/u/${me.username}`, "/projects/new"]) {
+    expect(await visit(path)).toEqual([]);
+  }
 });
 
 for (const path of ["/", "/login", "/signup", "/opportunities", "/discover"]) {
