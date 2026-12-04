@@ -4,7 +4,7 @@ import { ActionButton } from "./ui/action-button";
 export function FollowButton({ kind, id, status, name }: { kind: "user" | "org" | "project"; id: string; status: "ACTIVE" | "PENDING" | null; name: string }) {
   const swap = `follow:${kind}:${id}`;
   return status ? (
-    <ActionButton action={unfollowAction} fields={{ kind, id }} swapFocus={swap} ariaLabel={`Unfollow ${name}`}>
+    <ActionButton action={unfollowAction} fields={{ kind, id }} swapFocus={swap} ariaLabel={`Following ${name}, unfollow`}>
       Following
     </ActionButton>
   ) : (

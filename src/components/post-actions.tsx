@@ -201,7 +201,7 @@ function QuoteDialog({ postId, shareTargetId, preview, onClose }: { postId: stri
         </label>
         <Textarea id={`quote-${postId}`} name="body" rows={4} maxLength={3000} placeholder="What do you think about this? Use @ to mention and # for topics." required />
         {preview && (
-          <div className="cm-quote-preview" aria-label="Original post">
+          <div className="cm-quote-preview" role="group" aria-label="Original post">
             {preview}
           </div>
         )}
