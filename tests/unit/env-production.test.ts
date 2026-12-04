@@ -65,6 +65,25 @@ describe("production configuration", () => {
     expect(() => parseEnv(make({ ...bad, NODE_ENV: "development" }))).not.toThrow();
   });
 
+  it("refuses a placeholder S3 secret key, but not a real one or the default credential chain", () => {
+    const s3 = { STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1", S3_ACCESS_KEY_ID: "AKIA2EXAMPLEID" };
+    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "minioadmin" }))).toThrow(/S3_SECRET_ACCESS_KEY is a placeholder/);
+    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }))).toThrow(/S3_SECRET_ACCESS_KEY is a placeholder/);
+    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: STRONG }))).not.toThrow();
+    expect(() => parseEnv(make({ STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1" }))).not.toThrow();
+  });
+
+  it("refuses an ambiguous CSP_REPORT_ONLY", () => {
+    expect(() => parseEnv(make({ CSP_REPORT_ONLY: "yes" }))).toThrow(/CSP_REPORT_ONLY must be true, false or empty/);
+    for (const v of ["true", "false", ""]) expect(() => parseEnv(make({ CSP_REPORT_ONLY: v }))).not.toThrow();
+  });
+
+  it("still refuses main's other production settings", () => {
+    expect(() => parseEnv(make({ MAIL_STORE_BODIES: "true" }))).toThrow(/MAIL_STORE_BODIES/);
+    expect(() => parseEnv(make({ STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1", S3_SECRET_ACCESS_KEY: STRONG }))).toThrow(/both S3_ACCESS_KEY_ID/);
+    expect(() => parseEnv(make({ DATABASE_POOL_MAX: "0" }))).toThrow(/DATABASE_POOL_MAX/);
+  });
+
   it("reports a required secret that is missing", () => {
     expect(secretProblem("SOME_KEY", "", { required: true })).toMatch(/SOME_KEY must be set/);
     expect(secretProblem("SOME_KEY", undefined)).toBeNull();

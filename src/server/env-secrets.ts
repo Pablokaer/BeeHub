@@ -38,6 +38,23 @@ export function serverActionsKeyProblem(value: string | undefined): string | nul
   return null;
 }
 
+/**
+ * Why the S3 secret key is unusable, or null. Empty is fine (the AWS SDK default credential chain applies).
+ * No length rule: providers issue keys of different lengths, but a default or documentation key is refused.
+ */
+export function s3SecretProblem(value: string | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (!v) return null;
+  return isPlaceholderSecret(v) ? "S3_SECRET_ACCESS_KEY is a placeholder (a default or example key); use the key issued for the bucket" : null;
+}
+
+/** Why CSP_REPORT_ONLY is ambiguous, or null. Anything but "true" enforces the policy, so a typo must not pass silently. */
+export function cspReportOnlyProblem(value: string | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (v === "" || v === "true" || v === "false") return null;
+  return `CSP_REPORT_ONLY must be true, false or empty (got "${v}")`;
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Why APP_URL is unsafe in production, or null. Plain http is accepted only on this machine (local stack, e2e). */
@@ -47,12 +64,14 @@ export function appUrlProblem(appUrl: string): string | null {
   return `APP_URL must use https in production (got ${url.origin}); session cookies are Secure and links in emails must not be sent in clear`;
 }
 
-/** The first production problem with the public URL and the secrets in `source`, or null. */
+/** The first production problem with the public URL, the secrets and the security switches in `source`, or null. */
 export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: string): string | null {
   return (
     appUrlProblem(appUrl) ??
     secretProblem("CRON_SECRET", source.CRON_SECRET) ??
     secretProblem("EMAIL_WEBHOOK_SECRET", source.EMAIL_WEBHOOK_SECRET) ??
-    serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY)
+    serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) ??
+    s3SecretProblem(source.S3_SECRET_ACCESS_KEY) ??
+    cspReportOnlyProblem(source.CSP_REPORT_ONLY)
   );
 }

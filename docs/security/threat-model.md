@@ -46,7 +46,7 @@ Trust boundaries:
 | S | Password reset token theft | Token hashed in `AuthToken`, 1 h TTL, single use | Full reset link stored in plaintext in `EmailOutbox.text` forever; anyone with DB/backup/log read gets live tokens. `/dev/mailbox` shows them to **unauthenticated** visitors on any non-production deployment (`src/app/(app)/dev/mailbox/page.tsx`) | **H** | SEC-02, SEC-14 |
 | S | Staff account takeover | scrypt, password only | No 2FA (required for staff by the target); staff sessions live 30 days | **H** | SEC-09 |
 | S | Session fixation | New random token on every login | Previous session cookie not invalidated on login; sessions not rotated on privilege change (role change, ownership transfer) | L | SEC-10 |
-| S | Email change takeover | Current password required | Email changes immediately (no confirmation link to the *new* address, no notice to the *old* one, other sessions kept); an attacker with a stolen session + password can silently move the account | M | SEC-11 |
+| S | Email change takeover | Current password required; the change waits for confirmation from the new address and then revokes other sessions; the old address is notified with a 7-day revert link that restores it, signs out every session and forces a new password | Revert depends on the owner reading the old inbox within 7 days | L | SEC-11 |
 | **T**ampering | CSRF on actions | Server Actions Origin check; `assertSameOrigin` for `/api/uploads`; SameSite=Lax | `assertSameOrigin` compares to `X-Forwarded-Host` when present (trusts header); state-changing GET in `/api/messages/[id]` (marks read) — low impact | L | SEC-15 |
 | T | Open redirect after login | `safeNext` requires leading `/`, rejects `//` and `/\` | Control characters (`/\t/evil.example`) not rejected; browsers strip tab/newline when parsing — unverified whether Next encodes them | L | SEC-16 |
 | **R**epudiation | Denying a login/password change | `AuditLog` for login, failure (known users only), password/email change, deletion | No request id, user agent not recorded in audit; failed logins for unknown emails not recorded; audit log rows deletable by the app role | M | OPS-03 |
@@ -100,7 +100,7 @@ Trust boundaries:
 
 | Threat | Gap | Rating | Ref |
 | --- | --- | --- | --- |
-| XSS | User content is never rendered as HTML (good), but CSP allows `'unsafe-inline'` scripts, so any future HTML injection is directly exploitable | M | SEC-05 |
+| XSS | User content is never rendered as HTML (good). CSP scripts are nonce/hash-only (SEC-05 fixed); `style-src-attr 'unsafe-inline'` remains for dynamic style props (no script execution) | L | SEC-05 |
 | Header trust | `X-Forwarded-For` / `X-Forwarded-Host` trusted without a trusted-proxy list | **H** | SEC-01 |
 | Secrets at rest | Reset/verification links in `EmailOutbox`; ~~`docker-compose.yml` ships `CRON_SECRET: change-me` and a placeholder action key~~ (resolved by GH-49: secrets come from the environment, production refuses placeholders at start-up) | M | SEC-02, OPS-06 |
 | Database blast radius | App uses one role with DDL rights; no `statement_timeout`; no pool sizing | M | REL-03 |

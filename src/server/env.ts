@@ -7,10 +7,20 @@ const bool = z
   .optional()
   .transform((v) => (v === undefined ? undefined : ["1", "true", "yes"].includes(v.toLowerCase())));
 
+/** Legal floor for the audit log: 6 months of access logs (Marco Civil da Internet, Lei 12.965/2014, art. 15), rounded up. */
+export const AUDIT_LOG_MIN_RETENTION_DAYS = 183;
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  // Connection pool per process (src/server/db.ts). Size it so (app instances + workers) x max stays
+  // below the database's max_connections, with room for migrations and admin sessions.
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(0).default(5_000),
+  // Per-session server limits in milliseconds; 0 = don't set it (the server/role default applies).
+  DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).default(15_000),
+  DATABASE_IDLE_TX_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   SMTP_URL: z.string().optional().default(""),
@@ -18,6 +28,9 @@ const schema = z.object({
   // "log" records emails in the outbox without sending (development and test environments).
   // Production only accepts it when set explicitly; otherwise it requires SMTP_URL and a real MAIL_FROM.
   MAIL_TRANSPORT: z.enum(["smtp", "log"]).optional(),
+  // Local development only: keep the rendered body of sent emails in the outbox, for /dev/mailbox.
+  // Verification and reset bodies hold live bearer links, so it is off by default and refused in production.
+  MAIL_STORE_BODIES: bool.default(false),
   // Bearer token for POST /api/webhooks/email-events (bounces and complaints). Empty disables the endpoint.
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
@@ -30,6 +43,21 @@ const schema = z.object({
   S3_FORCE_PATH_STYLE: bool.default(false),
   S3_ACCESS_KEY_ID: z.string().optional().default(""),
   S3_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  // Audit log entries older than this many days are deleted daily (the purge-audit-log task); 0 keeps them forever.
+  // The audit log holds the access logs (sign-ins with IP), which Marco Civil (Lei 12.965/2014, art. 15)
+  // requires keeping for at least 6 months, so any other value must be at least AUDIT_LOG_MIN_RETENTION_DAYS.
+  // An empty value (AUDIT_LOG_RETENTION_DAYS=) counts as unset.
+  AUDIT_LOG_RETENTION_DAYS: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce
+      .number()
+      .int()
+      .max(3650)
+      .default(365)
+      .refine((d) => d === 0 || d >= AUDIT_LOG_MIN_RETENTION_DAYS, {
+        message: `must be 0 (keep forever) or at least ${AUDIT_LOG_MIN_RETENTION_DAYS} days: access logs must be kept for 6 months (Marco Civil da Internet, art. 15)`,
+      }),
+  ),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCRYPT_FAST: bool.default(false),
   CRON_SECRET: z.string().optional().default(""),
@@ -72,6 +100,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     }
     if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
       throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
+    }
+    if (data.MAIL_STORE_BODIES) {
+      throw new Error("Invalid environment configuration: MAIL_STORE_BODIES is for local development only; it stores live verification and reset links in the database");
     }
     // The safe proxy setting depends on the deployment, so production must state it.
     const hops = source.TRUSTED_PROXY_HOPS;
