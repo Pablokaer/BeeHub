@@ -51,7 +51,7 @@ Prisma schema: `prisma/schema.prisma`. Constraints Prisma can't express live in 
 | Notifications | `Notification`, `NotificationPreference` | Snapshot text + link, so notifications stay readable after edits. `emailStatus` queues email delivery. |
 | Ops | `Report`, `AuditLog`, `MediaAsset`, `EmailOutbox`, `RateLimit` | |
 
-**Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived.
+**Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion deactivates the account at once and, after a grace period (`ACCOUNT_DELETION_GRACE_DAYS`) in which signing in or the emailed link cancels it, erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived. Retention periods: `docs/privacy/retention.md`.
 
 **Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed.
 

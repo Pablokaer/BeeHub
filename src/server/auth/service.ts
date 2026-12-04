@@ -12,11 +12,12 @@ import { flushInlineJobs } from "../jobs/queue";
 import { logger } from "../logger";
 import { assertHandleAvailable } from "../handles";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
+import { PRIVACY_VERSION, TERMS_VERSION, hasAcceptedCurrentTerms } from "@/lib/legal";
 import { randomInt } from "node:crypto";
 import type { Actor, RequestContext, Viewer } from "./types";
 
-// Serialize credential transitions and token issuance for the same account.
-async function lockCredentials(tx: Tx, userId: string) {
+// Serialize credential transitions, token issuance and status changes for the same account.
+export async function lockCredentials(tx: Tx, userId: string) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
 }
 
@@ -53,8 +54,19 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
     if (!chosen && (await db.handle.findUnique({ where: { handle: username }, select: { handle: true } }))) continue;
     try {
       const user = await db.$transaction(async (tx) => {
+        // Signing up is accepting the current Terms and Privacy Policy (stated on the form).
+        const now = new Date();
         const u = await tx.user.create({
-          data: { email, username, passwordHash, profile: { create: { displayName: raw.displayName, links: raw.links ?? [] } } },
+          data: {
+            email,
+            username,
+            passwordHash,
+            termsVersion: TERMS_VERSION,
+            termsAcceptedAt: now,
+            privacyVersion: PRIVACY_VERSION,
+            privacyAcceptedAt: now,
+            profile: { create: { displayName: raw.displayName, links: raw.links ?? [] } },
+          },
         });
         await tx.handle.create({ data: { handle: username, userId: u.id } });
         // The verification email commits with the account; its token is issued when the job sends it.
@@ -111,14 +123,30 @@ export async function authenticate(email: string, password: string, ctx: Request
     throw new ValidationError("Incorrect email or password.");
   }
   if (user.status === "SUSPENDED") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
-  if (user.status === "DEACTIVATED") {
-    await db.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
-    await audit({ actorId: user.id, action: "auth.reactivated", entityType: "User", entityId: user.id, ip: ctx.ip });
+  // Re-read under the account's lock: the erasure task (or a moderator) may have changed it since the
+  // read above. Signing in during the deletion grace period keeps the account, and a deactivated
+  // account becomes active again, in the same transaction.
+  const outcome = await db.$transaction(async (tx) => {
+    await lockCredentials(tx, user.id);
+    const current = await tx.user.findUnique({ where: { id: user.id }, select: { status: true, email: true, deletionScheduledFor: true } });
+    if (!current || current.status === "DELETED") return "gone" as const;
+    if (current.status === "SUSPENDED") return "suspended" as const;
+    const deletionCancelled = await clearPendingDeletion(tx, user.id);
+    if (deletionCancelled) await queueEmail(tx, { kind: "deletion-cancelled", to: current.email, userId: user.id });
+    const { count } = await tx.user.updateMany({ where: { id: user.id, status: "DEACTIVATED" }, data: { status: "ACTIVE" } });
+    await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    return { deletionCancelled, reactivated: count > 0 };
+  });
+  if (outcome === "gone") throw new ValidationError("Incorrect email or password.");
+  if (outcome === "suspended") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
+  if (outcome.deletionCancelled) {
+    await audit({ actorId: user.id, action: "auth.deletion_cancelled", entityType: "User", entityId: user.id, metadata: { via: "login" }, ip: ctx.ip });
   }
+  if (outcome.reactivated) await audit({ actorId: user.id, action: "auth.reactivated", entityType: "User", entityId: user.id, ip: ctx.ip });
   await resetRateLimit("login", subject);
   await resetRateLimit("loginAccount", account);
-  await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await audit({ actorId: user.id, action: "auth.login", entityType: "User", entityId: user.id, ip: ctx.ip });
+  if (outcome.deletionCancelled) await flushInlineJobs();
   return user;
 }
 
@@ -355,14 +383,94 @@ export async function deactivateAccount(actor: Actor, currentPassword: string) {
 }
 
 /**
- * Right to erasure: removes personal data and authored content, releases handle and
- * email, and hands over (or archives) entities the user solely owned. The user row is
- * kept as an anonymous tombstone so foreign keys in other people's history stay valid.
+ * Deleting an account takes two steps. The member's request (requestAccountDeletion) deactivates it
+ * and schedules the erasure ACCOUNT_DELETION_GRACE_DAYS later; until then, signing in or the emailed
+ * link (cancelAccountDeletion) restores it. Then the `erase-deleted-accounts` task erases it.
  */
-export async function deleteAccount(actor: Actor, currentPassword: string) {
+export async function requestAccountDeletion(actor: Actor, currentPassword: string, now = new Date()) {
   await requirePassword(actor, currentPassword);
-  const userId = actor.id;
+  const scheduledFor = new Date(now.getTime() + env().ACCOUNT_DELETION_GRACE_DAYS * 86400 * 1000);
   await db.$transaction(async (tx) => {
+    await lockCredentials(tx, actor.id);
+    const { email } = await tx.user.update({
+      where: { id: actor.id },
+      data: { status: "DEACTIVATED", deletionScheduledFor: scheduledFor },
+      select: { email: true },
+    });
+    await tx.session.deleteMany({ where: { userId: actor.id } });
+    await tx.authToken.deleteMany({ where: { userId: actor.id, type: "ACCOUNT_RESTORE" } });
+    await cancelQueuedEmails(tx, actor.id, ["account-deletion"]);
+    // The restore link is issued when the job sends the email, and expires with the grace period.
+    await queueEmail(tx, { kind: "account-deletion", to: email, userId: actor.id });
+  });
+  await audit({ actorId: actor.id, action: "auth.deletion_requested", entityType: "User", entityId: actor.id, metadata: { scheduledFor: scheduledFor.toISOString() } });
+  await flushInlineJobs();
+  return { scheduledFor };
+}
+
+/** Restores an account pending deletion with the emailed link. The member then signs in as usual. */
+export async function cancelAccountDeletion(token: string, ctx: RequestContext = {}) {
+  const invalid = () => new NotFoundError("This link is invalid or has expired.");
+  const record = await db.authToken.findUnique({ where: { tokenHash: sha256(token) } });
+  if (!record || record.type !== "ACCOUNT_RESTORE" || record.usedAt || record.expiresAt < new Date()) throw invalid();
+  // One transaction under the account's lock (the lock eraseAccount takes): the token is consumed and
+  // the deletion cancelled together, or neither happens if the account was erased meanwhile.
+  const restored = await db.$transaction(async (tx) => {
+    await lockCredentials(tx, record.userId);
+    const now = new Date();
+    const { count } = await tx.authToken.updateMany({
+      where: { id: record.id, usedAt: null, expiresAt: { gt: now }, user: { deletionScheduledFor: { gt: now }, status: { not: "DELETED" } } },
+      data: { usedAt: now },
+    });
+    if (count !== 1 || !(await clearPendingDeletion(tx, record.userId))) return false;
+    await tx.user.updateMany({ where: { id: record.userId, status: "DEACTIVATED" }, data: { status: "ACTIVE" } });
+    return true;
+  });
+  if (!restored) throw invalid();
+  await audit({ actorId: record.userId, action: "auth.deletion_cancelled", entityType: "User", entityId: record.userId, metadata: { via: "link" }, ip: ctx.ip });
+  return record.userId;
+}
+
+/**
+ * Clears a pending deletion, voiding its restore links and unsent deletion email. Call it under the
+ * account's lock; the caller reactivates the account. False when no deletion was pending (or the
+ * account is already erased).
+ */
+async function clearPendingDeletion(tx: Tx, userId: string) {
+  const { count } = await tx.user.updateMany({ where: { id: userId, deletionScheduledFor: { not: null }, status: { not: "DELETED" } }, data: { deletionScheduledFor: null } });
+  if (count === 0) return false;
+  await tx.authToken.deleteMany({ where: { userId, type: "ACCOUNT_RESTORE", usedAt: null } });
+  await cancelQueuedEmails(tx, userId, ["account-deletion"]);
+  return true;
+}
+
+/** Accounts erased per `erase-deleted-accounts` run; the next run takes the rest. */
+const ERASE_BATCH = 50;
+
+/** The `erase-deleted-accounts` task: erases accounts whose grace period has ended, oldest first. */
+export async function eraseDueAccounts(now = new Date(), limit = ERASE_BATCH) {
+  const due = await db.user.findMany({
+    where: { deletionScheduledFor: { lte: now }, status: { not: "DELETED" } },
+    select: { id: true },
+    orderBy: { deletionScheduledFor: "asc" },
+    take: limit,
+  });
+  let erased = 0;
+  for (const { id } of due) if (await eraseAccount(id, now)) erased++;
+  return { erased };
+}
+
+/**
+ * Right to erasure, once the grace period has ended: removes personal data and authored content,
+ * releases handle and email, and hands over (or archives) entities the user solely owned. The user
+ * row is kept as an anonymous tombstone so foreign keys in other people's history stay valid.
+ * Re-checked under the account's lock, so a deletion cancelled meanwhile is left alone (returns false).
+ */
+export async function eraseAccount(userId: string, now = new Date()) {
+  const erased = await db.$transaction(async (tx) => {
+    await lockCredentials(tx, userId);
+    const due = await tx.user.count({ where: { id: userId, deletionScheduledFor: { lte: now }, status: { not: "DELETED" } } });
+    if (due === 0) return false;
     // Projects/orgs: transfer ownership to another admin when possible, otherwise archive privately.
     const ownedProjects = await tx.projectMember.findMany({ where: { userId, role: "OWNER" }, select: { projectId: true } });
     for (const { projectId } of ownedProjects) {
@@ -414,10 +522,35 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
         username: `deleted-${userId}`,
         passwordHash: null,
         emailVerifiedAt: null,
+        deletionScheduledFor: null,
+        termsVersion: null,
+        termsAcceptedAt: null,
+        privacyVersion: null,
+        privacyAcceptedAt: null,
       },
     });
+    return true;
   });
-  await audit({ actorId: null, action: "auth.account_deleted", entityType: "User", entityId: userId });
+  if (erased) await audit({ actorId: null, action: "auth.account_deleted", entityType: "User", entityId: userId });
+  return erased;
+}
+
+// ───────────── Terms acceptance ─────────────
+
+/** Records that the member accepted the current Terms and Privacy Policy (after a version bump, or for accounts created before these records). */
+export async function acceptCurrentTerms(actor: Actor) {
+  const now = new Date();
+  await db.user.update({
+    where: { id: actor.id },
+    data: { termsVersion: TERMS_VERSION, termsAcceptedAt: now, privacyVersion: PRIVACY_VERSION, privacyAcceptedAt: now },
+  });
+  await audit({ actorId: actor.id, action: "auth.terms_accepted", entityType: "User", entityId: actor.id, metadata: { termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION } });
+}
+
+/** True when the member has not accepted the current Terms and Privacy Policy yet. */
+export async function needsTermsAcceptance(userId: string) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { termsVersion: true, privacyVersion: true } });
+  return !!u && !hasAcceptedCurrentTerms(u);
 }
 
 /** Data portability: everything we hold about the user, as JSON. */

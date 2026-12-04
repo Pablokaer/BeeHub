@@ -5,11 +5,13 @@ import { deactivateAccountAction, deleteAccountAction } from "@/app/actions/sett
 import { Panel, SectionTitle } from "@/components/ui/misc";
 import { ActionForm, Field, Input, SubmitButton } from "@/components/ui/form";
 import { buttonClass } from "@/components/ui/button";
+import { env } from "@/server/env";
 
 export const metadata: Metadata = { title: "Your data" };
 
 export default async function DataSettingsPage() {
   await requireViewerPage("/settings/data");
+  const graceDays = env().ACCOUNT_DELETION_GRACE_DAYS;
   return (
     <div className="flex flex-col gap-4">
       <Panel>
@@ -32,7 +34,7 @@ export default async function DataSettingsPage() {
       <Panel className="border-danger/40">
         <SectionTitle>Delete account permanently</SectionTitle>
         <p className="text-sm text-muted">
-          This erases your profile, posts, comments, messages you sent, applications, connections and follows. Projects and organizations you own are handed to another admin, or archived if there is none. This can&apos;t be undone.
+          Your account is deactivated right away and erased {graceDays} days later: your profile, posts, comments, messages you sent, applications, connections and follows. Projects and organizations you own are handed to another admin, or archived if there is none. Until then you can keep your account by signing in again or with the link we email you; after that it can&apos;t be undone.
         </p>
         <ActionForm action={deleteAccountAction} className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
           <Field label="Type DELETE" name="confirm">

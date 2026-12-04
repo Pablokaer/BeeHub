@@ -6,7 +6,7 @@ import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
 import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { authenticate, requestPasswordReset, resendVerification, resetPassword, signup, verifyEmail } from "@/server/auth/service";
+import { authenticate, cancelAccountDeletion, requestPasswordReset, resendVerification, resetPassword, signup, verifyEmail } from "@/server/auth/service";
 import { endSession, getRequestContext, getViewer, requireViewer, startSession } from "@/server/auth/viewer";
 
 export async function signupAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -57,6 +57,15 @@ export async function verifyEmailAction(_prev: ActionState, formData: FormData):
     await verifyEmail(token);
     await setFlash("Email confirmed. You can now publish, apply and message.");
     redirect((await getViewer()) ? "/feed" : "/login");
+  });
+}
+
+export async function restoreAccountAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const token = String(formData.get("token") ?? "");
+    await cancelAccountDeletion(token, await getRequestContext());
+    await setFlash("Your account is restored and won't be deleted. Sign in to carry on.");
+    redirect("/login");
   });
 }
 

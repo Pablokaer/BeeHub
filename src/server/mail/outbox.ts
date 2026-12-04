@@ -7,7 +7,7 @@ import { logger } from "../logger";
 import { randomToken, sha256 } from "../security/crypto";
 import { EmailDeliveryError, describeDeliveryError, sendEmail } from "./mailer";
 import { isSuppressed } from "./suppression";
-import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "./templates";
+import { accountDeletionTemplate, deletionCancelledTemplate, failedLoginsTemplate, notificationDigestTemplate, passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "./templates";
 
 /**
  * Asynchronous email (outbox + `send-email` job).
@@ -26,7 +26,7 @@ import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTempla
  * even after sending); elsewhere it is stored once the email is finished, for /dev/mailbox and tests.
  */
 
-export type EmailKind = "verify-email" | "password-reset" | "password-changed" | "failed-logins" | "notification-digest";
+export type EmailKind = "verify-email" | "password-reset" | "password-changed" | "failed-logins" | "notification-digest" | "account-deletion" | "deletion-cancelled";
 
 /** With the backoff of src/server/jobs/runner.ts, 10 attempts span up to about 1.5 hours of provider outage. */
 export const SEND_EMAIL_MAX_ATTEMPTS = 10;
@@ -141,12 +141,16 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       return issueTokenAndRender(row, row.userId, "EMAIL_VERIFY");
     case "password-reset":
       return issueTokenAndRender(row, row.userId, "PASSWORD_RESET");
+    case "account-deletion":
+      return issueTokenAndRender(row, row.userId, "ACCOUNT_RESTORE");
     case "password-changed":
-    case "failed-logins": {
+    case "failed-logins":
+    case "deletion-cancelled": {
       // Security alerts go to the address the account had when the event happened, even if it changed since.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED") return null;
-      return row.kind === "password-changed" ? passwordChangedTemplate(nameOf(user)) : failedLoginsTemplate(nameOf(user));
+      const name = nameOf(user);
+      return row.kind === "password-changed" ? passwordChangedTemplate(name) : row.kind === "failed-logins" ? failedLoginsTemplate(name) : deletionCancelledTemplate(name);
     }
     case "notification-digest": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
@@ -167,26 +171,31 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
 }
 
 /**
- * Issues the verification or reset token for this email, under the user's row lock (the same lock the
- * credential changes take). Returns null when the email no longer applies: cancelled meanwhile, the
- * address changed, already verified, or the account can no longer use the link.
+ * Issues the verification, reset or restore token for this email, under the user's row lock (the same
+ * lock the credential changes take). Returns null when the email no longer applies: cancelled
+ * meanwhile, the address changed, already verified, the deletion no longer pending, or the account can
+ * no longer use the link. A restore link expires when the deletion grace period ends.
  */
 async function issueTokenAndRender(row: OutboxRow, userId: string, type: AuthTokenType): Promise<Rendered | null> {
   const token = randomToken(32);
   const tokenHash = sha256(token);
-  const name = await db.$transaction(async (tx) => {
+  const issued = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const current = await tx.emailOutbox.findUnique({ where: { id: row.id }, select: { status: true } });
     if (current?.status !== "QUEUED") return null;
-    const user = await tx.user.findUnique({ where: { id: userId }, select: userSelect });
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { ...userSelect, deletionScheduledFor: true } });
     if (!user || user.email !== row.to) return null;
     if (type === "EMAIL_VERIFY" && (user.emailVerifiedAt || user.status === "DELETED")) return null;
     if (type === "PASSWORD_RESET" && (user.status === "DELETED" || user.status === "SUSPENDED")) return null;
-    const ttl = type === "EMAIL_VERIFY" ? VERIFY_TTL_MS : RESET_TTL_MS;
-    await tx.authToken.create({ data: { userId, type, tokenHash, expiresAt: new Date(Date.now() + ttl) } });
-    return nameOf(user);
+    if (type === "ACCOUNT_RESTORE" && (user.status === "DELETED" || !user.deletionScheduledFor || user.deletionScheduledFor <= new Date())) return null;
+    const expiresAt =
+      type === "ACCOUNT_RESTORE" ? user.deletionScheduledFor! : new Date(Date.now() + (type === "EMAIL_VERIFY" ? VERIFY_TTL_MS : RESET_TTL_MS));
+    await tx.authToken.create({ data: { userId, type, tokenHash, expiresAt } });
+    return { name: nameOf(user), expiresAt };
   });
-  if (name === null) return null;
-  const tpl = type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token) : resetPasswordTemplate(name, token);
+  if (issued === null) return null;
+  const { name, expiresAt } = issued;
+  const tpl =
+    type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token) : type === "PASSWORD_RESET" ? resetPasswordTemplate(name, token) : accountDeletionTemplate(name, token, expiresAt);
   return { subject: tpl.subject, text: tpl.text, tokenHash };
 }

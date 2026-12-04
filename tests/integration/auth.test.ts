@@ -6,7 +6,8 @@ import {
   changeEmail,
   createSession,
   deactivateAccount,
-  deleteAccount,
+  eraseDueAccounts,
+  requestAccountDeletion,
   requestPasswordReset,
   resetPassword,
   signup,
@@ -193,10 +194,11 @@ describe("authentication", () => {
     await expect(authenticate(u.email, "correct horse battery", { ip: "3.3.3.4" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("erases personal data on account deletion", async () => {
+  it("erases personal data once the deletion grace period ends", async () => {
     const u = await createUser({ username: "dora" });
     await db.post.create({ data: { authorId: u.id, body: "hello" } });
-    await deleteAccount(u, "correct horse battery");
+    const { scheduledFor } = await requestAccountDeletion(u, "correct horse battery");
+    expect(await eraseDueAccounts(new Date(scheduledFor.getTime() + 1))).toEqual({ erased: 1 });
     const row = await db.user.findUnique({ where: { id: u.id }, include: { profile: true } });
     expect(row?.status).toBe("DELETED");
     expect(row?.email).not.toContain("dora");
