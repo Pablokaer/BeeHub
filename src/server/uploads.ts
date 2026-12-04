@@ -1,12 +1,11 @@
 import "server-only";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import sharp, { type Metadata } from "sharp";
 import { db } from "./db";
 import { env } from "./env";
 import { ForbiddenError, ValidationError } from "./errors";
 import { randomToken } from "./security/crypto";
 import { rateLimit } from "./security/rate-limit";
+import { getStorage, readAll, type StoredObject } from "./storage";
 import type { Actor } from "./auth/types";
 
 export type UploadPurpose = "avatar" | "cover" | "logo" | "gallery" | "post";
@@ -21,10 +20,6 @@ const SIZES: Record<UploadPurpose, { width: number; height?: number; fit: "cover
 
 const ALLOWED_FORMATS = new Set(["jpeg", "png", "webp", "gif"]);
 const KEY_RE = /^\d{4}\/[A-Za-z0-9_-]{20,}(?:\.px)?\.webp$/;
-
-function root() {
-  return path.resolve(env().UPLOAD_DIR);
-}
 
 /**
  * Validates and re-encodes an uploaded image. The original bytes are never stored:
@@ -54,7 +49,7 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
     .toBuffer({ resolveWithObject: true });
 
   const key = newKey();
-  await writeMedia(key, output.data);
+  await getStorage().put(key, output.data, { contentType: "image/webp" });
   await db.mediaAsset.create({
     data: { ownerId: actor.id, key, mimeType: "image/webp", sizeBytes: output.info.size, width: output.info.width, height: output.info.height },
   });
@@ -63,12 +58,6 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
 
 function newKey() {
   return `${new Date().getUTCFullYear()}/${randomToken(18)}.webp`;
-}
-
-async function writeMedia(key: string, data: Buffer) {
-  const full = path.join(root(), key);
-  await mkdir(path.dirname(full), { recursive: true });
-  await writeFile(full, data);
 }
 
 /** Ensures media keys referenced by a form were uploaded by the same user. */
@@ -83,14 +72,24 @@ export async function assertOwnedMedia(actor: Actor, keys: (string | null | unde
   }
 }
 
-/** Reads a stored file; returns null for unknown or malformed keys (no path traversal). */
-export async function readMedia(key: string): Promise<Buffer | null> {
+/**
+ * Opens a stored file for streaming; returns null for unknown or malformed keys. Only keys this
+ * module generates are accepted, and the storage rejects path traversal on top of that.
+ * Callers must authorize the read first (`canReadMedia`).
+ */
+export async function openMedia(key: string): Promise<StoredObject | null> {
   if (!KEY_RE.test(key)) return null;
-  const full = path.join(root(), key);
-  if (!full.startsWith(root() + path.sep)) return null;
-  try {
-    return await readFile(full);
-  } catch {
-    return null;
-  }
+  return getStorage().get(key);
+}
+
+/** Size of a stored file without opening it (for HEAD); null for unknown or malformed keys. */
+export async function statMedia(key: string): Promise<{ size: number } | null> {
+  if (!KEY_RE.test(key)) return null;
+  return getStorage().stat(key);
+}
+
+/** Reads a whole stored file (see `openMedia`). */
+export async function readMedia(key: string): Promise<Buffer | null> {
+  const object = await openMedia(key);
+  return object ? readAll(object) : null;
 }

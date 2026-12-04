@@ -122,7 +122,7 @@ dropdb -h localhost -p 5434 -U hub collab_hub_drill
 
 ## Uploads are not in the database
 
-Profile pictures, covers and post images are files under `UPLOAD_DIR` (the `uploads` volume in `docker-compose.yml`); the database only holds their metadata. A database restore without the files leaves broken images. Until uploads move to object storage, back up that volume on the same schedule as the off-site dumps. Once they're in S3-compatible storage, turn on bucket versioning and cross-region replication instead. Restore the files from the same point in time as the database.
+Profile pictures, covers and post images are stored by the media storage driver (see [Media storage](../../README.md#media-storage)): files under `UPLOAD_DIR` (the `uploads` volume in `docker-compose.yml`) with `STORAGE_DRIVER=local`, or objects in a bucket with `STORAGE_DRIVER=s3`. The database only holds their metadata. A database restore without the files leaves broken images. With the local driver, back up that volume on the same schedule as the off-site dumps. With S3-compatible storage, turn on bucket versioning and cross-region replication instead. Restore the files from the same point in time as the database.
 
 ## What a human still has to do
 

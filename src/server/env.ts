@@ -21,6 +21,14 @@ const schema = z.object({
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
   UPLOAD_MAX_MB: z.coerce.number().positive().max(20).default(5),
+  // Where uploaded media is stored: "local" (UPLOAD_DIR) or "s3" (any S3-compatible bucket; see README).
+  STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  S3_BUCKET: z.string().optional().default(""),
+  S3_REGION: z.string().optional().default(""),
+  S3_ENDPOINT: z.string().optional().default(""),
+  S3_FORCE_PATH_STYLE: bool.default(false),
+  S3_ACCESS_KEY_ID: z.string().optional().default(""),
+  S3_SECRET_ACCESS_KEY: z.string().optional().default(""),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCRYPT_FAST: bool.default(false),
   CRON_SECRET: z.string().optional().default(""),
@@ -55,6 +63,12 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const data = parsed.data;
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
+    if (data.STORAGE_DRIVER === "s3" && (!data.S3_BUCKET.trim() || !data.S3_REGION.trim())) {
+      throw new Error("Invalid environment configuration: S3_BUCKET and S3_REGION must be set when STORAGE_DRIVER=s3");
+    }
+    if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
+      throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
+    }
     // The safe proxy setting depends on the deployment, so production must state it.
     const hops = source.TRUSTED_PROXY_HOPS;
     if (hops === undefined || hops.trim() === "") {

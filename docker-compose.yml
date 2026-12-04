@@ -14,6 +14,9 @@ x-app-env: &app-env
   CRON_SECRET: change-me
   # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
   TRUSTED_PROXY_HOPS: "0"
+  # Uploads stay on the `uploads` volume (STORAGE_DRIVER=local), which suits this single app instance.
+  # To run several app instances, use a bucket instead: STORAGE_DRIVER: s3 plus S3_BUCKET, S3_REGION and,
+  # for R2/MinIO, S3_ENDPOINT (and S3_FORCE_PATH_STYLE: "true" for MinIO). See README "Media storage".
 
 services:
   db:
@@ -47,6 +50,7 @@ services:
     environment:
       <<: *app-env
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: change-me-to-a-32-byte-base64-key
+    # Local upload storage; not needed with STORAGE_DRIVER=s3.
     volumes:
       - uploads:/app/storage
     depends_on:
