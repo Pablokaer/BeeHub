@@ -30,6 +30,11 @@ export type JobPayloads = {
   "send-email": { outboxId: string };
   /** One run of a recurring task from src/server/jobs/schedule.ts, for the slot starting at `slot` (ISO time). */
   "scheduled-task": { task: string; slot: string };
+  /**
+   * Deletes uploaded files of a deleted account from the storage (src/server/auth/erasure.ts). Their
+   * MediaAsset rows are already gone; the random storage keys are the only record of what is left.
+   */
+  "erase-media": { keys: string[] };
 };
 
 export type JobType = keyof JobPayloads;

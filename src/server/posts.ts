@@ -16,6 +16,7 @@ import { setPostTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { assertNotDeletedUnderLock } from "./auth/erasure";
 
 /** Followers notified per background job; the job enqueues the next page until all are reached. */
 export const FOLLOWER_FANOUT_PAGE_SIZE = 500;
@@ -57,11 +58,20 @@ export type PostRow = Prisma.PostGetPayload<{ select: typeof postSelect }>;
 export type PostCore = Prisma.PostGetPayload<{ select: typeof postCore }>;
 
 /** Posts visible to the public / a viewer: published, active author, visible entity, not blocked. */
+/**
+ * Posts made as an organization or project stay with it when their author deletes their account
+ * (PRIV-02): they keep the anonymous tombstone as author and are shown without a byline.
+ */
+const ENTITY_POST_OF_DELETED_AUTHOR: Prisma.PostWhereInput = {
+  author: { status: "DELETED" },
+  OR: [{ organizationId: { not: null } }, { projectId: { not: null } }],
+};
+
 export function visiblePostWhere(blocked: string[] = []): Prisma.PostWhereInput {
   return {
     status: "PUBLISHED",
-    author: { status: "ACTIVE" },
     AND: [
+      { OR: [{ author: { status: "ACTIVE" } }, ENTITY_POST_OF_DELETED_AUTHOR] },
       { OR: [{ projectId: null }, { project: { status: "ACTIVE", visibility: "PUBLIC" } }] },
       { OR: [{ organizationId: null }, { organization: { status: "ACTIVE" } }] },
       ...(blocked.length ? [{ authorId: { notIn: blocked } }] : []),
@@ -71,7 +81,8 @@ export function visiblePostWhere(blocked: string[] = []): Prisma.PostWhereInput 
 
 function isCoreVisible(p: PostCore | null | undefined, blocked: Set<string>) {
   if (!p) return false;
-  if (p.status !== "PUBLISHED" || p.author.status !== "ACTIVE" || blocked.has(p.authorId)) return false;
+  if (p.status !== "PUBLISHED" || blocked.has(p.authorId)) return false;
+  if (p.author.status !== "ACTIVE" && !(p.author.status === "DELETED" && (p.project || p.organization))) return false;
   if (p.project && (p.project.status !== "ACTIVE" || p.project.visibility !== "PUBLIC")) return false;
   if (p.organization && p.organization.status !== "ACTIVE") return false;
   return true;
@@ -321,10 +332,12 @@ export async function toggleLike(actor: Actor, postId: string) {
     return { liked: false };
   }
   try {
-    await db.$transaction([
-      db.reaction.create({ data: { postId, userId: actor.id } }),
-      db.post.update({ where: { id: postId }, data: { likeCount: { increment: 1 } } }),
-    ]);
+    await db.$transaction(async (tx) => {
+      // A like racing the account's deletion would outlive it and inflate the counter.
+      await assertNotDeletedUnderLock(tx, actor.id);
+      await tx.reaction.create({ data: { postId, userId: actor.id } });
+      await tx.post.update({ where: { id: postId }, data: { likeCount: { increment: 1 } } });
+    });
   } catch (e) {
     if (isUniqueViolation(e)) return { liked: true }; // double click: already liked
     throw e;

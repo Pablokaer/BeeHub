@@ -160,7 +160,7 @@ See [Production email](#production-email) for deployment. Expired rate-limit cou
 
 ### Background jobs
 
-Work that need not finish before the response runs in the background: every email (verification, password reset, security alerts, notification digests), follower fan-out when an organization or project posts (every follower, in pages of 500), mention notifications and opportunity match notifications. Jobs live in the Postgres `Job` table (`src/server/jobs`), so there is no extra infrastructure:
+Work that need not finish before the response runs in the background: every email (verification, password reset, security alerts, notification digests), follower fan-out when an organization or project posts (every follower, in pages of 500), mention notifications, opportunity match notifications and erasing the files of deleted accounts. Jobs live in the Postgres `Job` table (`src/server/jobs`), so there is no extra infrastructure:
 
 - **Outbox.** Services call `enqueue(type, payload, { tx })` inside the transaction of the change that causes the job, so a job exists if and only if the change committed. An optional `dedupeKey` makes enqueueing idempotent.
 - **Workers** claim due jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so any number of workers can run without sharing a job. A failed job is retried with exponential backoff and jitter (10 s, 20 s, 40 s, ... up to 1 h) and becomes `DEAD` after `maxAttempts` (default 5). Jobs left `RUNNING` by a crashed worker are released after 5 minutes (checked on every scheduler tick); `DONE` jobs are deleted after 7 days (the `purge-jobs` scheduled task). Handlers are idempotent (a retried notification job skips members already notified).
@@ -266,6 +266,15 @@ Only permanent bounces (`permanent: true`) and complaints suppress; soft bounces
 ### Media storage
 
 Uploaded images (photos, covers, logos, gallery and post images) are written through a small storage interface (`src/server/storage/`: `put`, `get`, `delete`, `stat`). Whatever the driver, they are only ever served by `GET /api/media/…`, which checks `canReadMedia` **before** fetching the object and then streams it; the bucket stays private and no public or signed bucket URL is handed out.
+
+When a member deletes their account, their uploads are erased through the same interface: the `MediaAsset` rows go in the deletion transaction, which also writes `erase-media` [background jobs](#background-jobs) that delete the files, so a storage outage is retried with backoff (for about 10 hours) instead of failing the deletion. A dead `erase-media` job (logged as `media.erase_dead`) keeps the keys of the files still to delete. Once the storage is back, queue the dead jobs again (deleting a file that is already gone is not an error):
+
+```sql
+UPDATE "Job" SET status = 'PENDING', attempts = 0, "runAt" = now(), "lastError" = NULL, "updatedAt" = now()
+WHERE type = 'erase-media' AND status = 'DEAD';
+```
+
+Images an organization or project still shows (logos, covers, gallery images, images of its posts) stay, without an owner.
 
 | `STORAGE_DRIVER` | Where files go | Use it for |
 | --- | --- | --- |

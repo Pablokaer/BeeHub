@@ -11,6 +11,7 @@ import { cancelQueuedEmails, queueEmail } from "../mail/outbox";
 import { flushInlineJobs } from "../jobs/queue";
 import { logger } from "../logger";
 import { assertHandleAvailable } from "../handles";
+import { eraseMedia, eraseTraces, releaseEngagement } from "./erasure";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { randomInt } from "node:crypto";
 import type { Actor, RequestContext, Viewer } from "./types";
@@ -363,6 +364,8 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
   await requirePassword(actor, currentPassword);
   const userId = actor.id;
   await db.$transaction(async (tx) => {
+    // Uploads and likes in flight wait for this (see assertNotDeletedUnderLock) and then fail.
+    await lockCredentials(tx, userId);
     // Projects/orgs: transfer ownership to another admin when possible, otherwise archive privately.
     const ownedProjects = await tx.projectMember.findMany({ where: { userId, role: "OWNER" }, select: { projectId: true } });
     for (const { projectId } of ownedProjects) {
@@ -382,8 +385,10 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
       if (heir) await tx.organizationMember.update({ where: { organizationId_userId: { organizationId, userId: heir.userId } }, data: { role: "OWNER" } });
       else await tx.organization.update({ where: { id: organizationId }, data: { status: "ARCHIVED" } });
     }
+    // Counters of surviving posts stay right. Posts made as an org or project stay with it, on the tombstone.
+    await releaseEngagement(tx, userId);
     // Personal content and relationships.
-    await tx.post.deleteMany({ where: { authorId: userId } });
+    await tx.post.deleteMany({ where: { authorId: userId, organizationId: null, projectId: null } });
     await tx.comment.deleteMany({ where: { authorId: userId } });
     await tx.message.deleteMany({ where: { senderId: userId } });
     await tx.conversationParticipant.deleteMany({ where: { userId } });
@@ -406,6 +411,9 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
     await tx.notificationPreference.deleteMany({ where: { userId } });
     await tx.profile.deleteMany({ where: { userId } });
     await tx.handle.deleteMany({ where: { userId } });
+    const { email } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });
+    await eraseTraces(tx, { id: userId, email });
+    await eraseMedia(tx, userId);
     await tx.user.update({
       where: { id: userId },
       data: {
@@ -418,6 +426,7 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
     });
   });
   await audit({ actorId: null, action: "auth.account_deleted", entityType: "User", entityId: userId });
+  await flushInlineJobs();
 }
 
 /** Data portability: everything we hold about the user, as JSON. */
