@@ -8,7 +8,7 @@ Triggers: a successful **CI** run on a push to `main` (`workflow_run`), or a man
 
 1. **image**: builds the `Dockerfile` and pushes `ghcr.io/<owner>/beehub:sha-<short>` (uses `GITHUB_TOKEN`, `packages: write`; the image is labelled with its source repository). Manual runs only proceed from `main`.
 2. **migrate**: runs `npx prisma migrate deploy` against `secrets.DATABASE_URL`. It **fails** when `DEPLOY_HOOK_URL` is set but `DATABASE_URL` is not, so a deploy never goes out unmigrated. Set the repository variable `MIGRATIONS=host` to skip it on purpose (see below). With neither secret set it only prints a notice.
-3. **deploy**: only after migrate succeeded, moves `:latest` to the new `sha-` image (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the hook ran and the `PUBLIC_URL` variable is set, it polls `${PUBLIC_URL}/api/health` until HTTP 200 (30 attempts, about 10 minutes at most). The smoke check is skipped when the hook was skipped.
+3. **deploy**: only after migrate succeeded, moves `:latest` to the new `sha-` image (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the hook ran and the `PUBLIC_URL` variable is set, it polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until HTTP 200 (30 attempts, about 10 minutes at most). The smoke check is skipped when the hook was skipped.
 
 The host must be configured to **pull** `ghcr.io/<owner>/beehub` (point it at a `sha-` tag or at `latest`). Some deploy hooks rebuild from git instead, which would bypass this image, so check how your host's hook behaves.
 
@@ -55,7 +55,7 @@ From `src/server/env.ts` and `.env.example`:
 ## First-time setup
 
 1. Create the Postgres database (managed Postgres recommended) and note the connection URL.
-2. Create the app service from `ghcr.io/<owner>/beehub:latest` (or a `sha-` tag): port 3000, health check path `/api/health`, the env vars above and a volume at `/app/storage`.
+2. Create the app service from `ghcr.io/<owner>/beehub:latest` (or a `sha-` tag): port 3000, health check path `/api/health/ready` (readiness: routes traffic only once the database is reachable and migrations are applied; if the host also has a separate liveness or restart probe, point it at `/api/health/live`, which never touches the database, so a database outage does not restart the container), the env vars above and a volume at `/app/storage`.
 3. DNS: point your domain at the host (CNAME to the provider's hostname, or an A record to the server IP).
 4. TLS: terminate HTTPS at the host (managed certificates on most PaaS) or at a reverse proxy (Caddy, nginx, Traefik with Let's Encrypt). Set `APP_URL` to the final `https://` URL.
 5. Backups: follow the [backup and restore runbook](ops/backup-restore-runbook.md). Enable automated daily backups with point-in-time recovery on the managed Postgres (14-day window proposed, 7 days at least), schedule `scripts/db/backup.sh` to off-site storage, back up the uploads volume, and run the restore drill before launch.
@@ -66,7 +66,7 @@ From `src/server/env.ts` and `.env.example`:
 1. Disable auto-deploy: disable the Deploy workflow (Actions > Deploy > Disable workflow) or remove `DEPLOY_HOOK_URL`. Otherwise a new merge, a re-run of the workflow or a restart that pulls `latest` undoes the rollback.
 2. Find the previous good tag in the package list (`sha-<short>`; `latest` moves on every deploy).
 3. Pin the host to that tag (`ghcr.io/<owner>/beehub:sha-<short>`) and restart.
-4. Confirm `/api/health` returns 200. Re-enable auto-deploy only once a fix is merged.
+4. Confirm `/api/health/ready` returns 200. Re-enable auto-deploy only once a fix is merged.
 
 **Migrations are forward-only.** `prisma migrate deploy` never reverts anything, so rolling back the image does not roll back the schema. Write migrations to be backward compatible (add nullable columns or new tables first, remove old ones in a later release), so the previous image keeps working against the newer schema. If a migration itself is bad, fix forward with a new migration, or as a last resort restore the database from backup into a new instance ([procedure A of the backup runbook](ops/backup-restore-runbook.md#a-point-in-time-recovery-data-loss-or-corruption-in-production); this loses data written since the restore point).
 
