@@ -476,7 +476,7 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
   if (!record || record.type !== "EMAIL_REVERT" || !record.email || record.usedAt || record.expiresAt < new Date()) throw invalid();
   const { userId } = record;
   const restore = record.email.toLowerCase();
-  let outcome: { from: string } | "taken";
+  let outcome: { from: string; twoFactorRemoved: boolean } | "taken";
   try {
     outcome = await db.$transaction(async (tx) => {
       await lockCredentials(tx, userId);
@@ -499,6 +499,10 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
       });
       if (consumed.count !== 1) throw invalid();
       await tx.authToken.deleteMany({ where: { userId } });
+      // Whoever changed the email may also have bound their own authenticator, which would lock the owner
+      // out after the password reset below. A revert always turns two-factor off; the owner can enrol again.
+      const twoFactorRemoved = (await tx.twoFactor.deleteMany({ where: { userId } })).count > 0;
+      await tx.recoveryCode.deleteMany({ where: { userId } });
       await cancelQueuedEmails(tx, userId, ["verify-email", "password-reset", "email-change-confirm", "email-in-use", "email-change-notice"]);
       await tx.user.update({
         where: { id: userId },
@@ -507,7 +511,7 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
       await queueEmail(tx, { kind: "password-reset", to: restore, userId });
       // Tell the address the account was taken back from that it no longer has access.
       if (moved) await queueEmail(tx, { kind: "email-change-reverted", to: user.email, userId });
-      return { from: user.email };
+      return { from: user.email, twoFactorRemoved };
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ConflictError(RESTORE_TAKEN);
@@ -515,10 +519,14 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
   }
   if (outcome === "taken") throw new ConflictError(RESTORE_TAKEN);
   await resetRateLimit("loginAccount", restore);
+  await resetRateLimit("twoFactor", userId);
   await audit({
     actorId: userId, action: "auth.email_change_reverted", entityType: "User", entityId: userId,
-    metadata: { fromEmailHash: sha256(outcome.from), emailHash: sha256(restore) }, ip: ctx.ip,
+    metadata: { fromEmailHash: sha256(outcome.from), emailHash: sha256(restore), twoFactorRemoved: outcome.twoFactorRemoved }, ip: ctx.ip,
   });
+  if (outcome.twoFactorRemoved) {
+    await audit({ actorId: userId, action: "auth.two_factor_disabled", entityType: "User", entityId: userId, metadata: { reason: "email_change_reverted" }, ip: ctx.ip });
+  }
   await flushInlineJobs();
   return restore;
 }
@@ -601,32 +609,4 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
     });
   });
   await audit({ actorId: null, action: "auth.account_deleted", entityType: "User", entityId: userId });
-}
-
-/** Data portability: everything we hold about the user, as JSON. */
-export async function exportAccountData(actor: Actor) {
-  const user = await db.user.findUnique({
-    where: { id: actor.id },
-    select: {
-      id: true, email: true, pendingEmail: true, username: true, createdAt: true, emailVerifiedAt: true,
-      profile: true,
-      skills: { select: { kind: true, tag: { select: { name: true } } } },
-      experiences: true,
-      educations: true,
-      orgMemberships: { select: { role: true, title: true, organization: { select: { name: true, slug: true } } } },
-      projectMemberships: { select: { role: true, title: true, project: { select: { name: true, slug: true } } } },
-      posts: { select: { id: true, body: true, type: true, createdAt: true, status: true } },
-      comments: { select: { id: true, postId: true, body: true, createdAt: true } },
-      applications: { select: { id: true, opportunityId: true, message: true, status: true, createdAt: true } },
-      messages: { select: { id: true, conversationId: true, body: true, createdAt: true } },
-      following: { select: { userId: true, organizationId: true, projectId: true, createdAt: true } },
-      sessions: { select: { createdAt: true, lastSeenAt: true, ip: true, userAgent: true } },
-    },
-  });
-  if (!user) throw new NotFoundError();
-  const connections = await db.connection.findMany({
-    where: { status: "ACCEPTED", OR: [{ userAId: actor.id }, { userBId: actor.id }] },
-    select: { userAId: true, userBId: true, createdAt: true },
-  });
-  return { exportedAt: new Date().toISOString(), user, connections };
 }

@@ -82,7 +82,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | AUTH-14 | Revoke all other sessions | 401 | A | A | — | `settings.ts:114`; `service.ts:144-148` |
 | AUTH-15 | Deactivate account (password) | 401 | A | A | — | `settings.ts:132`; `service.ts:260-267` |
 | AUTH-16 | Delete account (password + "DELETE") | 401 | A | A | — | `settings.ts:143-146`; `service.ts:274-333 (deleteAccount)`; see F-12, F-13 |
-| AUTH-17 | Export account data (`GET /api/me/export`) | 401 | A | A (own only) | — | `src/app/api/me/export/route.ts:10`; `service.ts:336-361` |
+| AUTH-17 | Export account data (`GET /api/me/export`) | 401 | A | A (own only) | — | `src/app/api/me/export/route.ts:10`; `account-export.ts:42-148` |
 | AUTH-18 | Resend verification email | 401 | A | A (no-op) | — | `src/app/actions/auth.ts:70-72`; `service.ts:166` |
 | AUTH-19 | Verify email (token bearer) | A | A | A | — | `service.ts:171-182` (token only, no session needed) |
 | AUTH-20 | Edit own profile / privacy / experience / education | 401 | A | A | N (`updateMany`/`deleteMany` scoped to `userId`) | `settings.ts:18-67`; `src/server/profiles.ts:122,151,169,179,192,202` |
