@@ -3,9 +3,10 @@ import { expect } from "vitest";
 import { NextRequest } from "next/server";
 import { db } from "@/server/db";
 import {
-  authenticate, changeEmail, changePassword, createSession, deactivateAccount, deleteAccount, exportAccountData, listSessions, requestPasswordReset,
+  authenticate, changeEmail, changePassword, createSession, deactivateAccount, deleteAccount, listSessions, requestPasswordReset,
   resendVerification, resetPassword, revokeOtherSessions, revokeSession, signup, verifyEmail, viewerFromSessionToken,
 } from "@/server/auth/service";
+import { exportAccountData } from "@/server/account-export";
 import { sha256 } from "@/server/security/crypto";
 import { queueNotificationDigests } from "@/server/notification-email";
 import { updateNotificationPreferences } from "@/server/notifications";

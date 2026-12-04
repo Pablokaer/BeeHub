@@ -589,31 +589,3 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
   });
   await audit({ actorId: null, action: "auth.account_deleted", entityType: "User", entityId: userId });
 }
-
-/** Data portability: everything we hold about the user, as JSON. */
-export async function exportAccountData(actor: Actor) {
-  const user = await db.user.findUnique({
-    where: { id: actor.id },
-    select: {
-      id: true, email: true, pendingEmail: true, username: true, createdAt: true, emailVerifiedAt: true,
-      profile: true,
-      skills: { select: { kind: true, tag: { select: { name: true } } } },
-      experiences: true,
-      educations: true,
-      orgMemberships: { select: { role: true, title: true, organization: { select: { name: true, slug: true } } } },
-      projectMemberships: { select: { role: true, title: true, project: { select: { name: true, slug: true } } } },
-      posts: { select: { id: true, body: true, type: true, createdAt: true, status: true } },
-      comments: { select: { id: true, postId: true, body: true, createdAt: true } },
-      applications: { select: { id: true, opportunityId: true, message: true, status: true, createdAt: true } },
-      messages: { select: { id: true, conversationId: true, body: true, createdAt: true } },
-      following: { select: { userId: true, organizationId: true, projectId: true, createdAt: true } },
-      sessions: { select: { createdAt: true, lastSeenAt: true, ip: true, userAgent: true } },
-    },
-  });
-  if (!user) throw new NotFoundError();
-  const connections = await db.connection.findMany({
-    where: { status: "ACCEPTED", OR: [{ userAId: actor.id }, { userBId: actor.id }] },
-    select: { userAId: true, userBId: true, createdAt: true },
-  });
-  return { exportedAt: new Date().toISOString(), user, connections };
-}
