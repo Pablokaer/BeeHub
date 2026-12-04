@@ -69,7 +69,8 @@ const auth: ProbeTable = {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
       await requestPasswordReset(u.email, { ip: uniq("ip") });
-      await drainJobs(); // the token is issued when the send-email job runs
+      // The reset email is queued; its token is issued when the send-email job runs.
+      await drainJobs();
       return (await db.authToken.count({ where: { userId: u.id, type: "PASSWORD_RESET" } })) ? "A" : "N";
     },
   },
