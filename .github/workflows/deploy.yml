@@ -1,0 +1,143 @@
+name: Deploy
+
+# Provider-agnostic pipeline: build image -> push to GHCR -> migrate -> deploy hook -> smoke check.
+# Every provider-specific step is gated on a secret/variable, so the workflow is safe before setup.
+# See docs/deploy.md.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    # For workflow_run, only deploy when CI succeeded on a push to main.
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - id: meta
+        env:
+          FULL_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          echo "sha=${FULL_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/beehub" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          # Only the immutable sha tag here; :latest is moved by the deploy job after migrate succeeds.
+          tags: ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  migrate:
+    needs: image
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+      MIGRATIONS: ${{ vars.MIGRATIONS }}
+    steps:
+      - name: Check DATABASE_URL
+        id: gate
+        run: |
+          if [ "$MIGRATIONS" = "host" ]; then
+            echo "::notice::MIGRATIONS=host: skipping the runner migration on purpose; the host must run prisma migrate deploy."
+          elif [ -n "$DATABASE_URL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$DEPLOY_HOOK_URL" ]; then
+            echo "::error::DEPLOY_HOOK_URL is set but DATABASE_URL is not: refusing to deploy without migrating. Set DATABASE_URL, or set the repository variable MIGRATIONS=host if the host runs migrations itself."
+            exit 1
+          else
+            echo "::notice::DATABASE_URL secret is not set and no deploy hook is configured; skipping prisma migrate deploy."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm ci
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npx prisma migrate deploy
+
+  deploy:
+    needs: [image, migrate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_URL }}
+    env:
+      DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+      PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+      IMAGE_REF: ${{ needs.image.outputs.image }}:sha-${{ needs.image.outputs.sha }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move latest to this image (only after migrate succeeded)
+        run: docker buildx imagetools create --tag "${{ needs.image.outputs.image }}:latest" "$IMAGE_REF"
+      - name: Trigger deploy hook
+        id: hook
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "::notice::DEPLOY_HOOK_URL secret is not set; image $IMAGE_REF is pushed, deploy it on your host manually."
+            exit 0
+          fi
+          # --retry can re-POST the hook, so keep it small; hooks should be idempotent.
+          curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 5 -X POST "$DEPLOY_HOOK_URL" > /dev/null
+          echo "triggered=true" >> "$GITHUB_OUTPUT"
+          echo "Deploy hook triggered for $IMAGE_REF."
+      - name: Smoke check
+        if: steps.hook.outputs.triggered == 'true'
+        run: |
+          if [ -z "$PUBLIC_URL" ]; then
+            echo "::notice::PUBLIC_URL variable is not set; skipping smoke check."
+            exit 0
+          fi
+          url="${PUBLIC_URL%/}/api/health"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)
+            echo "attempt $i: $url -> $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::Smoke check failed: $url did not return 200 after 30 attempts (about 10 minutes at most)."
+          exit 1

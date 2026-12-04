@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { buildCsp, createNonce, cspHeaderName } from "@/lib/csp";
+import { gatedEntityFor, isEntityVisible } from "@/server/entity-gate";
+import { logger } from "@/server/logger";
 
 /**
  * Per-request Content Security Policy: a fresh nonce goes into the CSP header on both the
@@ -31,7 +33,13 @@ const PROTECTED = [
   /^\/opportunities\/[^/]+\/edit/,
 ];
 
-export function proxy(req: NextRequest) {
+/**
+ * A path no route matches: rewriting to it renders the app's not-found page with a 404
+ * status (see src/server/entity-gate.ts for why the pages can't set it themselves).
+ */
+const NOT_FOUND_PATH = "/_entity-not-found";
+
+export async function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   if (PROTECTED.some((re) => re.test(pathname)) && !req.cookies.get("ch_session")) {
     const url = req.nextUrl.clone();
@@ -40,11 +48,27 @@ export function proxy(req: NextRequest) {
     return NextResponse.redirect(url);
   }
 
+  // Both the normal response and the not-found rewrite render a page, so both carry the nonce.
   const header = cspHeaderName();
   const csp = buildCsp(createNonce(), { isDev: process.env.NODE_ENV === "development" });
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set(header, csp);
-  const res = NextResponse.next({ request: { headers: requestHeaders } });
+  const init = { request: { headers: requestHeaders } };
+
+  let res = NextResponse.next(init);
+  const entity = gatedEntityFor(pathname);
+  if (entity) {
+    try {
+      if (!(await isEntityVisible(entity, req.cookies.get("ch_session")?.value))) {
+        const url = req.nextUrl.clone();
+        url.pathname = NOT_FOUND_PATH;
+        res = NextResponse.rewrite(url, init);
+      }
+    } catch (err) {
+      // Fail open: the page runs the same checks and still renders not-found (under a 200).
+      logger.error("proxy.entity_gate_failed", { pathname, err });
+    }
+  }
   res.headers.set(header, csp);
   return res;
 }

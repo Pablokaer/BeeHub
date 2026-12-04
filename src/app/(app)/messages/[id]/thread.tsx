@@ -9,7 +9,7 @@ import { cn } from "@/components/ui/cn";
 type Msg = { id: string; body: string; senderId: string; createdAt: string };
 
 /** Conversation view: renders server messages, polls for new ones every few seconds. */
-export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null }) {
+export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt, closedNotice }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null; closedNotice?: string }) {
   const [polled, setPolled] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -92,7 +92,7 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
           <SubmitButton disabled={!draft.trim()}>Send</SubmitButton>
         </ActionForm>
       ) : (
-        <p className="border-t border-line p-3 text-center text-[13px] text-muted">You can&apos;t reply to this conversation.</p>
+        <p className="border-t border-line p-3 text-center text-[13px] text-muted">{closedNotice ?? "You can't reply to this conversation."}</p>
       )}
     </div>
   );

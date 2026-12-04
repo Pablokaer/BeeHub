@@ -2,13 +2,19 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 import nextConfig from "../../next.config";
 import { THEME_SCRIPT } from "@/components/shell/theme";
 import { buildCsp, createNonce, cspHeaderName, REACT_SHELL_TIME_SCRIPT } from "@/lib/csp";
 import { proxy } from "@/proxy";
+
+// The proxy's 404 gate looks entities up in the database; here every entity is missing.
+vi.mock("@/server/entity-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/entity-gate")>()),
+  isEntityVisible: vi.fn(async () => false),
+}));
 
 const directive = (csp: string, name: string) => csp.split("; ").find((d) => d.split(" ")[0] === name);
 
@@ -57,9 +63,9 @@ describe("content security policy", () => {
     expect(cspHeaderName(true)).toBe("Content-Security-Policy-Report-Only");
   });
 
-  it("the proxy sends a fresh nonce on the request (for Next.js) and the response (for the browser)", () => {
-    const first = proxy(new NextRequest("http://localhost/discover"));
-    const second = proxy(new NextRequest("http://localhost/discover"));
+  it("the proxy sends a fresh nonce on the request (for Next.js) and the response (for the browser)", async () => {
+    const first = await proxy(new NextRequest("http://localhost/discover"));
+    const second = await proxy(new NextRequest("http://localhost/discover"));
     const csp = first.headers.get("content-security-policy")!;
     expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/]+=*'/);
     expect(second.headers.get("content-security-policy")).not.toBe(csp);
@@ -67,10 +73,18 @@ describe("content security policy", () => {
     expect(first.headers.get("x-middleware-request-content-security-policy")).toBe(csp);
   });
 
-  it("still redirects signed-out visitors away from member pages", () => {
-    const res = proxy(new NextRequest("http://localhost/feed"));
+  it("still redirects signed-out visitors away from member pages", async () => {
+    const res = await proxy(new NextRequest("http://localhost/feed"));
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toBe("http://localhost/login?next=%2Ffeed");
+  });
+
+  it("keeps the nonce when the 404 gate rewrites to the not-found page", async () => {
+    const res = await proxy(new NextRequest("http://localhost/p/missing"));
+    expect(res.headers.get("x-middleware-rewrite")).toBe("http://localhost/_entity-not-found");
+    const csp = res.headers.get("content-security-policy")!;
+    expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/]+=*'/);
+    expect(res.headers.get("x-middleware-request-content-security-policy")).toBe(csp);
   });
 
   it("gives API routes a fixed policy, except the media routes that set their own", async () => {
