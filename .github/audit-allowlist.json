@@ -1,0 +1,29 @@
+{
+  "$comment": "High/critical npm advisories accepted for now by scripts/security/audit-gate.mjs. Every entry needs a reason and an expiry date (YYYY-MM-DD); after that day CI fails until the dependency is fixed or the entry is re-triaged. See docs/security/supply-chain.md.",
+  "advisories": [
+    {
+      "id": "GHSA-ghv9-86vm-4v8m",
+      "package": "cross-spawn",
+      "reason": "Windows-only command injection when spawning batch files. Pulled in by the Prisma CLI and ESLint tooling; the app and image run on Linux and never pass user input to spawn. A patched 7.x is available: refresh the lockfile.",
+      "expires": "2027-03-04"
+    },
+    {
+      "id": "GHSA-m6qr-m48x-3xhh",
+      "package": "cross-spawn",
+      "reason": "Windows-only argument injection; same exposure as GHSA-ghv9-86vm-4v8m. Fixed by the same lockfile refresh.",
+      "expires": "2027-03-04"
+    },
+    {
+      "id": "GHSA-7589-6fvf-x4pw",
+      "package": "effect",
+      "reason": "ReDoS in Schema.TemplateLiteral. Only used by @prisma/config to read prisma.config.ts at build and migrate time, never with request input. npm's only suggested fix is a Prisma downgrade to 6.x; wait for Prisma to ship a patched effect.",
+      "expires": "2027-03-04"
+    },
+    {
+      "id": "GHSA-cf2h-pxjq-68xw",
+      "package": "minimatch",
+      "reason": "Quadratic compile time for long wildcard patterns. Dev-only (typescript-eslint, pinned to 11.0.1 by the override in package.json); patterns come from our own lint config. Raise the override to a patched 11.x.",
+      "expires": "2027-03-04"
+    }
+  ]
+}
