@@ -178,6 +178,8 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `notification-digest` | hour | Queues notification email digests (`queueNotificationDigests`) |
 | `purge-rate-limits` | hour | Deletes expired rate-limit counters |
 | `purge-jobs` | hour | Deletes `DONE` jobs older than 7 days and dead `scheduled-task` jobs older than 30 days |
+| `reconcile-post-counters` | hour | Recounts the like, comment and share counters of posts touched (`updatedAt`) in the last 2 hours and fixes any that drifted (posts another transaction holds locked are skipped until the next run) |
+| `reconcile-all-post-counters` | day | The same for every post, in chunks of 500, for drift no service touched the post for (moderation, cascades) |
 | `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
 | `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
@@ -187,7 +189,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
 - **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Alerting on these log lines and on dead jobs is OPS-01.
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02, #44), and alerting on failures (OPS-01).
+- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04), orphan-upload reconciliation (#44), and alerting on failures (OPS-01).
 
 ### Data retention
 
