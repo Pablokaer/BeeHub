@@ -2,6 +2,7 @@ import "server-only";
 import { purgeExpiredAuth } from "../auth/purge";
 import { queueNotificationDigests } from "../notification-email";
 import { purgeStaleRateLimits } from "../security/rate-limit";
+import { purgeOrphanMedia } from "../storage/orphans";
 import { purgeDeadScheduledJobs, purgeDoneJobs } from "./runner";
 
 const MINUTE = 60_000;
@@ -32,4 +33,5 @@ export const SCHEDULE: readonly ScheduledTask[] = [
   { name: "purge-rate-limits", everyMs: HOUR, description: "Delete expired rate-limit counters", run: () => purgeStaleRateLimits() },
   { name: "purge-jobs", everyMs: HOUR, description: "Delete DONE jobs older than 7 days and dead scheduled-task jobs older than 30", run: async () => ({ done: (await purgeDoneJobs()).purged, deadScheduled: (await purgeDeadScheduledJobs()).purged }) },
   { name: "purge-expired-auth", everyMs: DAY, description: "Delete expired sessions and spent sign-in tokens", run: () => purgeExpiredAuth() },
+  { name: "purge-orphan-media", everyMs: HOUR, description: "Delete uploads nothing has referenced for 24 hours, and their files", run: () => purgeOrphanMedia() },
 ];

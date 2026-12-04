@@ -173,7 +173,6 @@ export async function deliverMentionNotifications({ source, actorId, targets, hr
 export async function createPost(actor: Actor, input: z.infer<typeof postSchema>) {
   await rateLimit("post", actor.id);
   const acting = await resolveActingAs(actor, input.actingAs);
-  await assertOwnedMedia(actor, input.imageKeys);
 
   let repostOf: { id: string; authorId: string } | null = null;
   if (input.repostOfId) {
@@ -194,6 +193,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
   let post;
   try {
     post = await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, input.imageKeys);
       const p = await tx.post.create({
         data: {
           authorId: actor.id,

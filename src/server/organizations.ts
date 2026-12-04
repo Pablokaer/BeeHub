@@ -16,9 +16,9 @@ import { opportunityCardSelect } from "./selects";
 
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
   await assertHandleAvailable(input.slug, "slug");
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey]);
   try {
     const org = await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey]);
       const o = await tx.organization.create({
         data: {
           slug: input.slug,
@@ -55,9 +55,9 @@ export async function updateOrganization(actor: Actor, organizationId: string, i
     await assertOrgPermission(actor, organizationId, "owner");
     await assertHandleAvailable(input.slug, "slug", db, { organizationId });
   }
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
   try {
     await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
       await tx.organization.update({
         where: { id: organizationId },
         data: {
