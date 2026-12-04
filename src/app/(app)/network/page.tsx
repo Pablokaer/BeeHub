@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: "My network" };
 export default async function NetworkPage() {
   const viewer = await requireViewerPage("/network");
   const [connections, suggestions, requests, followRequests, invitations] = await Promise.all([
-    listConnections(viewer.id, { take: 100 }),
+    listConnections(viewer, viewer.id, { take: 100 }),
     suggestPeople(viewer.id, 8),
     listConnectionRequests(viewer),
     listFollowRequests(viewer),

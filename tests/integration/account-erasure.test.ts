@@ -9,6 +9,7 @@ import { storeImage } from "@/server/uploads";
 import { syntheticPortrait } from "../fixtures/portrait";
 import { updateProfile } from "@/server/profiles";
 import { getStorage } from "@/server/storage";
+import { searchPosts } from "@/server/search";
 import { createUser, drainJobs, resetDb, type TestUser } from "../helpers";
 
 const PASSWORD = "correct horse battery";
@@ -119,6 +120,9 @@ describe("account deletion erases personal data (PRIV-02)", () => {
       expect(await db.post.findUnique({ where: { id }, select: { authorId: true, organizationId: true } })).toEqual({ authorId: dora.id, organizationId: org.id });
     }
     expect(await getPost(null, orgPost.id)).toMatchObject({ likeCount: 1, author: { status: "DELETED", profile: null } });
+    // Full-text search (raw SQL visibility) finds the org's post too; the personal one is gone.
+    expect((await searchPosts(null, { q: "news" })).items.map((p) => p.id)).toEqual([orgPost.id]);
+    expect((await searchPosts(null, { q: "thoughts" })).items).toEqual([]);
     expect(await db.post.findUnique({ where: { id: personal.id } })).toBeNull();
     expect(await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: org.id, userId: bruno.id } } })).toMatchObject({ role: "OWNER" });
 
