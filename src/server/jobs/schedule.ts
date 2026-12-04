@@ -4,6 +4,7 @@ import { COUNTER_RECENT_WINDOW_MS, reconcilePostCounters } from "../counters";
 import { queueNotificationDigests } from "../notification-email";
 import { purgeAuditLog, purgeEmailOutbox, purgeReadNotifications } from "../retention";
 import { purgeStaleRateLimits } from "../security/rate-limit";
+import { purgeOrphanMedia } from "../storage/orphans";
 import { purgeDeadScheduledJobs, purgeDoneJobs } from "./runner";
 
 const MINUTE = 60_000;
@@ -39,4 +40,5 @@ export const SCHEDULE: readonly ScheduledTask[] = [
   { name: "purge-email-outbox", everyMs: DAY, description: "Delete finished outbox emails queued more than 30 days ago", run: () => purgeEmailOutbox() },
   { name: "purge-read-notifications", everyMs: DAY, description: "Delete notifications read more than 180 days ago", run: () => purgeReadNotifications() },
   { name: "purge-audit-log", everyMs: DAY, description: "Delete audit log entries past AUDIT_LOG_RETENTION_DAYS", run: () => purgeAuditLog() },
+  { name: "purge-orphan-media", everyMs: HOUR, description: "Delete uploads nothing has referenced for 24 hours, and their files", run: () => purgeOrphanMedia() },
 ];
