@@ -150,9 +150,9 @@ Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined wi
 ### Notifications and email
 Services create notifications as side effects of actions. Emails are asynchronous (`src/server/mail/outbox.ts`): requesting one writes an `EmailOutbox` row (status `QUEUED`) and a `send-email` [background job](#background-jobs) in the transaction of the change that causes it, so no request waits on SMTP. The job renders and delivers the email and records the outcome:
 
-- `SENT` only once the SMTP server accepted the message; `LOGGED` without a transport (no `SMTP_URL` in development, or `MAIL_TRANSPORT=log`), readable at `/dev/mailbox` in development; `SUPPRESSED` for addresses on the suppression list; `CANCELLED` when the email no longer applied by the time it was sent (address changed, already verified, reset superseded by a password change).
+- `SENT` only once the SMTP server accepted the message; `LOGGED` without a transport (no `SMTP_URL` in development, or `MAIL_TRANSPORT=log`), listed at `/dev/mailbox` in development (bodies only with `MAIL_STORE_BODIES=true`); `SUPPRESSED` for addresses on the suppression list; `CANCELLED` when the email no longer applied by the time it was sent (address changed, already verified, reset superseded by a password change).
 - A transport failure throws, so the queue retries it with backoff (up to 10 attempts, spanning up to about 1.5 hours); the row stays `QUEUED` with the sanitized error, and becomes `FAILED` when the job is `DEAD`. Delivery is at least once: a worker that dies between the SMTP send and recording it sends the email again.
-- **Secrets.** Verification and reset tokens are issued by the job when it sends the email, not when it is requested, and only their SHA-256 is stored. The job payload is just the outbox id; the row holds the recipient and template until the email is sent; error text (`Job.lastError`, `EmailOutbox.error`), which staff can see, has addresses, URLs and token parameters stripped. In production the rendered body is never written to the database; elsewhere it is stored once the email is finished, for `/dev/mailbox` and tests. A token issued for an attempt that failed is deleted.
+- **Secrets.** Verification and reset tokens are issued by the job when it sends the email, not when it is requested, and only their SHA-256 is stored. The job payload is just the outbox id; the row holds the recipient and template until the email is sent; error text (`Job.lastError`, `EmailOutbox.error`), which staff can see, has addresses, URLs and token parameters stripped. The rendered body is never written to the database unless `MAIL_STORE_BODIES=true`, a local-development switch (off by default, refused in production) that keeps it once the email is finished, for `/dev/mailbox` and the integration tests. Bodies stored before this rule were redacted by the `20261204000000_redact_outbox_token_links` migration; deleting old outbox rows is the retention purge (#16). Rows written while `MAIL_STORE_BODIES` was on keep their links until that purge removes them. A token issued for an attempt that failed is deleted.
 
 **Digests.** The `notification-digest` [scheduled task](#scheduled-tasks) runs every hour and queues one `send-email` job per recipient (`npm run notifications:email` runs it by hand; `POST /api/cron/notification-emails` still works). Each digest claims its notifications (`Notification.emailOutboxId`) with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that writes the job, so concurrent runs never put a notification in two digests. The job moves the notifications to the email's status: `SENT` (or `LOGGED`) only after delivery, `FAILED` once the job is dead. If the address changed or the member is no longer verified when the digest is sent, its notifications are released (still `QUEUED`, unclaimed) for the next digest run to re-evaluate.
 
@@ -178,12 +178,30 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-rate-limits` | hour | Deletes expired rate-limit counters |
 | `purge-jobs` | hour | Deletes `DONE` jobs older than 7 days and dead `scheduled-task` jobs older than 30 days |
 | `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
+| `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
+| `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
+| `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 
 - **Ticks.** The worker is the scheduler: every 30 seconds it releases stuck jobs and, for each task, enqueues a `scheduled-task` job for the current slot (`slot start = floor(now / interval) * interval`, aligned to UTC, so hourly tasks are due at every full hour and daily ones at 00:00 UTC). Without a worker, `POST /api/cron/run-jobs` every minute does the same tick and then runs the jobs: **it is the only cron entry a host needs**. The older `notification-emails` and `purge-rate-limits` cron routes still work but are no longer needed.
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
 - **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Failures and dead jobs are also handed to the error reporter and exposed as metrics, with alert rules in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): `EmailOutbox` and other retention purges (DATA-01, DATA-03, DATA-04), and counter and orphan-upload reconciliation (DATA-02).
+- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02, #44).
+
+### Data retention
+
+Data that is no longer needed is deleted by the daily scheduled tasks above. Each purge is idempotent and deletes in batches of 1,000 rows (one short statement each), and logs `retention.purged` with the table, the retention and the number of rows deleted; the scheduler also logs each task's result (`scheduled_task.done`). The periods are named constants in `src/server/retention.ts` (and `src/server/auth/purge.ts`, `src/server/jobs/constants.ts`), except the audit log's, which is a deployment policy:
+
+| Data | Kept | Then |
+| --- | --- | --- |
+| Expired sessions, expired or used sign-in tokens | 24 hours after expiry or use | `purge-expired-auth` |
+| Rate-limit counters | until their longest window ends | `purge-rate-limits` |
+| `EmailOutbox` rows | 30 days after they were queued, once finished (`SENT`, `LOGGED`, `FAILED`, `SUPPRESSED`, `CANCELLED`). A `QUEUED` row is never deleted while its `send-email` job is pending, running or due for a retry; when an old one whose job is gone or dead is deleted, its still-queued notifications are released for the next digest | `purge-email-outbox` |
+| Notifications | unread: kept; read: 180 days after they were read (not while their digest email is still queued) | `purge-read-notifications` |
+| Audit log | `AUDIT_LOG_RETENTION_DAYS` days (default 365; `0` keeps it forever; otherwise 183 to 3650, see below) | `purge-audit-log` |
+| Background jobs | `DONE`: 7 days; dead `scheduled-task` jobs: 30 days | `purge-jobs` |
+
+**Audit log legal floor.** The audit log is the only lasting record of access to the application (sign-ins and sign-ups, with IP address). Brazil's Marco Civil da Internet (Lei 12.965/2014, art. 15) requires application providers to keep access logs for at least 6 months, so `AUDIT_LOG_RETENTION_DAYS` must be `0` or at least 183: the app refuses to start with a shorter period. Keeping entries longer for evidence or under a legal hold (for example after a report or a court order) is not handled yet: that is MOD-02. Until then, raise the period or set `0` while a hold applies.
 
 ### Observability
 - **Request ids.** The proxy gives every page and server action request an `x-request-id` (reusing a well-formed one from a load balancer) and echoes it on the response; route handlers get theirs in `handleApi`. Log lines written while handling the request carry it as `requestId` (AsyncLocalStorage, `src/server/observability/context.ts`); log lines of background jobs carry `jobId` and `jobType`.
@@ -195,6 +213,8 @@ See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) for the log fields, metrics, 
 
 ### Protection
 A nonce-based Content Security Policy (no inline scripts without the per-request nonce) and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
+
+Log lines are redacted before they are written (`src/server/security/log-redact.ts`): values under keys such as `email`, `ip`, `password`, `*token*`, `cookie`, `name`, `note`, `body` or `content` become `[redacted]` at any depth, and every other string has email addresses (also percent-encoded), URLs, `token`/`code`/`sig`/`key` parameters, bearer tokens, JWTs and public IP addresses stripped. Errors keep their name, code, message and stack (capped at 2 KB), scrubbed the same way. Add a key to the denylist there when a new log field can carry personal data.
 
 ---
 
@@ -238,12 +258,14 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
+| `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage) |
 | `LOG_LEVEL` | Structured log level |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Opt-in OpenTelemetry tracing: an OTLP collector URL turns it on; the standard `OTEL_*` variables set protocol, headers, service name and sampling. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md#tracing-opentelemetry) |
 | `METRICS_TOKEN` | Bearer token for `GET /api/metrics` (Prometheus text); empty disables the endpoint and DB query timing. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
+| `AUDIT_LOG_RETENTION_DAYS` | Days audit log entries are kept before the daily purge deletes them (default 365; `0` keeps them forever; otherwise 183 to 3650, the minimum being the 6-month legal floor for access logs under Marco Civil art. 15); see [Data retention](#data-retention) |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 | `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default |
