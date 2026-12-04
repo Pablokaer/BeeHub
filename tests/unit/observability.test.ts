@@ -66,16 +66,16 @@ describe("request ids", () => {
     }
   });
 
-  it("the proxy sets x-request-id on the forwarded request and the response, and on auth redirects", () => {
-    const res = proxy(new NextRequest("http://localhost/discover", { headers: { "x-request-id": ID } }));
+  it("the proxy sets x-request-id on the forwarded request and the response, and on auth redirects", async () => {
+    const res = await proxy(new NextRequest("http://localhost/discover", { headers: { "x-request-id": ID } }));
     expect(res.headers.get("x-request-id")).toBe(ID);
     // NextResponse.next({ request: { headers } }) passes overridden request headers this way.
     expect(res.headers.get("x-middleware-request-x-request-id")).toBe(ID);
 
-    const fresh = proxy(new NextRequest("http://localhost/discover"));
+    const fresh = await proxy(new NextRequest("http://localhost/discover"));
     expect(fresh.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
 
-    const redirect = proxy(new NextRequest("http://localhost/feed"));
+    const redirect = await proxy(new NextRequest("http://localhost/feed"));
     expect(redirect.status).toBe(307);
     expect(redirect.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
   });

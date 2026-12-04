@@ -26,7 +26,9 @@ export default defineConfig({
   ],
   webServer: {
     command: `npx next start -p ${PORT}`,
-    url: `http://localhost:${PORT}/api/health`,
+    // Liveness, not readiness: Playwright starts webServer before globalSetup, and globalSetup is what
+    // migrates the e2e database, so /api/health/ready would answer 503 until the timeout.
+    url: `http://localhost:${PORT}/api/health/live`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
