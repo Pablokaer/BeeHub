@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendMessageAction } from "@/app/actions/social";
 import { ActionForm, SubmitButton } from "@/components/ui/form";
 import { RichText } from "@/components/rich-text";
@@ -44,6 +44,12 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
     };
   }, [conversationId, last]);
 
+  // Clearing the draft disables Send; keep keyboard focus in the message box for the next one.
+  const onSent = useCallback(() => {
+    setDraft("");
+    document.getElementById("msg-body")?.focus();
+  }, []);
+
   const lastMine = [...messages].reverse().find((m) => m.senderId === viewerId);
   const seen = lastMine && otherLastReadAt && otherLastReadAt >= lastMine.createdAt;
 
@@ -68,7 +74,7 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
         <div ref={bottom} />
       </ol>
       {canSend ? (
-        <ActionForm action={sendMessageAction} resetOnSuccess successToast={false} onSuccess={() => setDraft("")} className="flex items-end gap-2 border-t border-line p-3">
+        <ActionForm action={sendMessageAction} resetOnSuccess successToast={false} onSuccess={onSent} className="flex items-end gap-2 border-t border-line p-3">
           <input type="hidden" name="conversationId" value={conversationId} />
           <label htmlFor="msg-body" className="sr-only">
             Message
