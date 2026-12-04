@@ -28,6 +28,8 @@ export type JobPayloads = {
    * addresses, bodies or tokens in a payload, which staff can see.
    */
   "send-email": { outboxId: string };
+  /** One run of a recurring task from src/server/jobs/schedule.ts, for the slot starting at `slot` (ISO time). */
+  "scheduled-task": { task: string; slot: string };
 };
 
 export type JobType = keyof JobPayloads;

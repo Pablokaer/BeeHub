@@ -6,9 +6,9 @@ import { logger } from "./logger";
 
 /**
  * Queues one summary email per user for the notifications they opted to receive by email (status
- * QUEUED). Run periodically: `npm run notifications:email` or POST /api/cron/notification-emails with
- * the CRON_SECRET bearer token; the `send-email` jobs then deliver the digests (worker or
- * /api/cron/run-jobs).
+ * QUEUED). Runs hourly as the `notification-digest` scheduled task (src/server/jobs/schedule.ts); also
+ * `npm run notifications:email` or POST /api/cron/notification-emails. The `send-email` jobs then
+ * deliver the digests (worker or /api/cron/run-jobs).
  *
  * Each digest claims its notifications by setting `emailOutboxId`, in the same transaction that
  * writes the email and its job. Rows are selected with FOR UPDATE SKIP LOCKED and only while

@@ -46,7 +46,7 @@ describe("background job queue", () => {
     expect(notified[0]!.text).toBe("Big Org posted an update.");
 
     // Running a page again (a retry) creates no duplicates.
-    await jobHandlers["notify-entity-followers"]({ postId: post.id, actorId: owner.id, entity: { kind: "org", organizationId: org.id } }, { jobId: "retry", attempt: 2 });
+    await jobHandlers["notify-entity-followers"]({ postId: post.id, actorId: owner.id, entity: { kind: "org", organizationId: org.id } }, { jobId: "retry", attempt: 2, workerId: "test" });
     expect(await db.notification.count({ where: { type: "ENTITY_UPDATE" } })).toBe(598);
   });
 

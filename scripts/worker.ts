@@ -1,7 +1,9 @@
 /**
  * Background job worker: npm run worker (docker compose runs it as the `worker` service).
- * Polls the Job table, runs due jobs, releases jobs abandoned by crashed workers and purges old DONE
- * jobs. On SIGTERM or SIGINT it finishes the current batch, then exits.
+ * Polls the Job table and runs due jobs. It is also the scheduler: every 30 s it releases jobs
+ * abandoned by crashed workers and enqueues the recurring tasks that are due (src/server/jobs/schedule.ts;
+ * one job per task and slot, however many workers run). On SIGTERM or SIGINT it finishes the current
+ * batch, then exits.
  *
  *   JOBS_POLL_MS     wait between polls when the queue is empty (default 1000)
  *   JOBS_BATCH_SIZE  jobs claimed per batch (default 10)
@@ -11,11 +13,12 @@ import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/server/db";
 import { logger } from "../src/server/logger";
-import { purgeDoneJobs, reclaimStuckJobs, runJobs } from "../src/server/jobs/runner";
+import { runJobs } from "../src/server/jobs/runner";
+import { schedulerTick } from "../src/server/jobs/scheduler";
 
 const POLL_MS = Math.max(100, Number(process.env.JOBS_POLL_MS) || 1000);
 const BATCH_SIZE = Math.max(1, Number(process.env.JOBS_BATCH_SIZE) || 10);
-const MAINTENANCE_MS = 60_000;
+const SCHEDULER_TICK_MS = 30_000;
 const workerId = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 
 let stopping = false;
@@ -47,13 +50,12 @@ function idle(ms: number) {
 
 async function main() {
   logger.info("worker.started", { workerId, pollMs: POLL_MS, batchSize: BATCH_SIZE });
-  let lastMaintenance = 0;
+  let lastTick = 0;
   while (!stopping) {
     try {
-      if (Date.now() - lastMaintenance >= MAINTENANCE_MS) {
-        lastMaintenance = Date.now();
-        await reclaimStuckJobs();
-        await purgeDoneJobs();
+      if (Date.now() - lastTick >= SCHEDULER_TICK_MS) {
+        lastTick = Date.now();
+        await schedulerTick();
       }
       const r = await runJobs({ limit: BATCH_SIZE, workerId });
       if (r.claimed > 0) logger.info("worker.batch", { workerId, ...r });
