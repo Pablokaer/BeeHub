@@ -82,14 +82,14 @@ export default async function ReceivedApplicationsPage({ searchParams }: PagePro
                 <div className="flex flex-wrap items-start gap-3">
                   <Avatar seed={a.applicant.username} imageKey={a.applicant.profile?.avatarKey} art={a.applicant.profile?.avatarArt} size="md" />
                   <div className="min-w-0 flex-1">
-                    <Link href={`/u/${a.applicant.username}`} className="font-semibold hover:underline">
+                    <Link href={`/u/${a.applicant.username}`} className="link-subtle font-semibold">
                       {name}
                     </Link>
                     {a.organization && (
                       <span className="text-sm text-muted">
                         {" "}
                         on behalf of{" "}
-                        <Link href={`/o/${a.organization.slug}`} className="font-medium text-ink-2 hover:underline">
+                        <Link href={`/o/${a.organization.slug}`} className="link-subtle font-medium text-ink-2">
                           {a.organization.name}
                         </Link>
                       </span>
@@ -97,7 +97,7 @@ export default async function ReceivedApplicationsPage({ searchParams }: PagePro
                     {a.applicant.profile?.headline && <p className="text-[13px] text-ink-2">{a.applicant.profile.headline}</p>}
                     <p className="text-xs text-muted">
                       for{" "}
-                      <Link href={`/opportunities/${a.opportunity.id}`} className="hover:underline">
+                      <Link href={`/opportunities/${a.opportunity.id}`} className="link-subtle">
                         {a.opportunity.title}
                       </Link>{" "}
                       · {timeAgo(a.createdAt)}

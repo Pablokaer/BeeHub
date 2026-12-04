@@ -132,7 +132,7 @@ jobs:
             echo "::notice::PUBLIC_URL variable is not set; skipping smoke check."
             exit 0
           fi
-          url="${PUBLIC_URL%/}/api/health"
+          url="${PUBLIC_URL%/}/api/health/ready"
           for i in $(seq 1 30); do
             code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)
             echo "attempt $i: $url -> $code"

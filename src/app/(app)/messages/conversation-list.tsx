@@ -38,7 +38,12 @@ export async function ConversationList({ viewer, activeId }: { viewer: Viewer; a
                   {c.last ? `${c.last.senderId === viewer.id ? "You: " : ""}${truncate(c.last.body, 80)}` : "No messages yet"}
                 </span>
               </span>
-              {c.unread && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-signal" aria-label="Unread" />}
+              {c.unread && (
+                <>
+                  <span className="mt-1.5 size-2 shrink-0 rounded-full bg-signal" aria-hidden="true" />
+                  <span className="sr-only">, unread</span>
+                </>
+              )}
             </Link>
           </li>
         );

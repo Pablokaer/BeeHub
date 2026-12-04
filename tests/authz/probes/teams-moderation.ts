@@ -26,6 +26,8 @@ import DevMailboxPage from "@/app/(app)/dev/mailbox/page";
 import { POST as uploadRoute } from "@/app/api/uploads/route";
 import { GET as tagsRoute } from "@/app/api/tags/route";
 import { GET as healthRoute } from "@/app/api/health/route";
+import { GET as healthLiveRoute } from "@/app/api/health/live/route";
+import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, mkOpportunity, mkOrg, mkPost, mkProject, mkUser, uniq, who, type OrgLadder, type U } from "../world";
@@ -355,7 +357,14 @@ async function checkCron(k: string) {
 
 const endpoints: ProbeTable = {
   "EP-01": { run: async (k) => ((await routeAs(k, () => tagsRoute(new NextRequest("http://localhost/api/tags?q=re")))).status === 200 ? "A" : "D") },
-  "EP-02": { run: async (k) => ((await routeAs(k, () => healthRoute())).status === 200 ? "A" : "D") },
+  "EP-02": {
+    run: async (k) => {
+      for (const route of [healthRoute, healthLiveRoute, healthReadyRoute]) {
+        if ((await routeAs(k, () => route())).status !== 200) return "D";
+      }
+      return "A";
+    },
+  },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
 };
