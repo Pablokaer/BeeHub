@@ -902,6 +902,7 @@ model Post {
   @@index([organizationId, createdAt])
   @@index([projectId, createdAt])
   @@index([repostOfId])
+  @@index([updatedAt]) // counter reconciliation rechecks recently touched posts
 }
 
 model PostImage {
