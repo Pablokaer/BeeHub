@@ -35,6 +35,12 @@ export default defineConfig({
       DATABASE_URL: E2E_DATABASE_URL,
       APP_URL: `http://localhost:${PORT}`,
       RATE_LIMIT_MULTIPLIER: "100",
+      TRUSTED_PROXY_HOPS: "0",
+      // Production mode refuses to start without SMTP; e2e reads mail from the outbox instead.
+      MAIL_TRANSPORT: "log",
+      // No worker process in e2e: background jobs (mention, follower and match notifications) run
+      // in the request right after they are committed, so the next page already shows them.
+      JOBS_INLINE: "1",
       UPLOAD_DIR: "./storage/e2e-uploads",
       LOG_LEVEL: "warn",
     },
