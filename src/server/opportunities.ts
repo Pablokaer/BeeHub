@@ -9,8 +9,8 @@ import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
 import { setOpportunityTags } from "./tags";
-import { explainMatch, notifyMatchingMembers } from "./matching";
-import { logger } from "./logger";
+import { explainMatch } from "./matching";
+import { enqueue, flushInlineJobs } from "./jobs/queue";
 import { opportunityCardSelect } from "./selects";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
@@ -98,6 +98,7 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
     });
     await setOpportunityTags(o.id, "SKILL", input.skills, tx);
     await setOpportunityTags(o.id, "TOPIC", input.topics, tx);
+    if (status === "OPEN") await enqueueMatching(tx, o.id, actor.id);
     return o;
   });
   await audit({ actorId: actor.id, action: "opportunity.created", entityType: "Opportunity", entityId: opp.id, metadata: { status } });
@@ -105,6 +106,12 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
   return opp;
 }
 
+/** Queues the match notifications in the transaction that publishes the opportunity (once per opportunity). */
+function enqueueMatching(tx: Tx, opportunityId: string, actorId: string) {
+  return enqueue("notify-matching-members", { opportunityId, actorId }, { tx, dedupeKey: `matching:${opportunityId}` });
+}
+
+/** After the first publish: the feed announcement, then the queued match notifications when jobs run inline. */
 async function afterPublish(actor: Actor, opportunityId: string, announce: boolean) {
   const o = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, select: { title: true, collaborationType: true, projectId: true, organizationId: true } });
   if (announce) {
@@ -119,12 +126,7 @@ async function afterPublish(actor: Actor, opportunityId: string, announce: boole
       },
     });
   }
-  try {
-    await notifyMatchingMembers(opportunityId, actor.id);
-  } catch (err) {
-    // Matching notifications are best-effort and must never block publishing.
-    logger.error("matching.notify_failed", { err, opportunityId });
-  }
+  await flushInlineJobs();
 }
 
 export async function updateOpportunity(actor: Actor, opportunityId: string, input: OpportunityInput) {
@@ -143,6 +145,7 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
     });
     await setOpportunityTags(opportunityId, "SKILL", input.skills, tx);
     await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx);
+    if (publishNow) await enqueueMatching(tx, opportunityId, actor.id);
   });
   await audit({ actorId: actor.id, action: "opportunity.updated", entityType: "Opportunity", entityId: opportunityId });
   if (publishNow) await afterPublish(actor, opportunityId, true);
@@ -166,13 +169,16 @@ export async function setOpportunityStatus(actor: Actor, opportunityId: string, 
     if (p.visibility === "PRIVATE" || p.status !== "ACTIVE") throw new ValidationError("The project must be public and active to reopen this opportunity.");
   }
   const firstPublish = o.status === "DRAFT" && status === "OPEN";
-  await db.opportunity.update({
-    where: { id: opportunityId },
-    data: {
-      status,
-      ...(status === "OPEN" ? { closedAt: null, ...(firstPublish ? { publishedAt: new Date() } : {}) } : {}),
-      ...(status === "CLOSED" || status === "FILLED" ? { closedAt: new Date() } : {}),
-    },
+  await db.$transaction(async (tx) => {
+    await tx.opportunity.update({
+      where: { id: opportunityId },
+      data: {
+        status,
+        ...(status === "OPEN" ? { closedAt: null, ...(firstPublish ? { publishedAt: new Date() } : {}) } : {}),
+        ...(status === "CLOSED" || status === "FILLED" ? { closedAt: new Date() } : {}),
+      },
+    });
+    if (firstPublish) await enqueueMatching(tx, opportunityId, actor.id);
   });
   await audit({ actorId: actor.id, action: "opportunity.status_changed", entityType: "Opportunity", entityId: opportunityId, metadata: { from: o.status, to: status } });
   if (firstPublish) await afterPublish(actor, opportunityId, true);

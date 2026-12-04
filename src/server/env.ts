@@ -14,11 +14,19 @@ const schema = z.object({
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   SMTP_URL: z.string().optional().default(""),
   MAIL_FROM: z.string().default("BeeHub <no-reply@collabhub.local>"),
+  // "log" records emails in the outbox without sending (development and test environments).
+  // Production only accepts it when set explicitly; otherwise it requires SMTP_URL and a real MAIL_FROM.
+  MAIL_TRANSPORT: z.enum(["smtp", "log"]).optional(),
+  // Bearer token for POST /api/webhooks/email-events (bounces and complaints). Empty disables the endpoint.
+  EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
   UPLOAD_MAX_MB: z.coerce.number().positive().max(20).default(5),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCRYPT_FAST: bool.default(false),
   CRON_SECRET: z.string().optional().default(""),
+  // Test environments only (e2e): run background jobs in the request right after they are enqueued,
+  // so no worker process is needed. Real deployments run `npm run worker` or POST /api/cron/run-jobs.
+  JOBS_INLINE: bool.default(false),
   // Reverse proxies in front of the app that append to X-Forwarded-For; 0 ignores the header.
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
 });
@@ -27,19 +35,49 @@ export type Env = z.infer<typeof schema>;
 
 let cached: Env | null = null;
 
-export function env(): Env {
-  if (cached) return cached;
-  const parsed = schema.safeParse(process.env);
+/** Domains that can never receive real mail (placeholders, reserved and local names). */
+const PLACEHOLDER_MAIL_DOMAINS = /(^|\.)(example\.(com|org|net)|localhost|local|invalid|test|example)$/i;
+
+/** The bare address of a `Name <addr>` or `addr` sender string, or null when it is not an address. */
+export function mailFromAddress(from: string): string | null {
+  const m = /<([^<>\s]+)>\s*$/.exec(from.trim()) ?? /^([^<>\s]+)$/.exec(from.trim());
+  const addr = m?.[1] ?? "";
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr) ? addr : null;
+}
+
+/** Parses and validates an environment (pure; `env()` applies it to `process.env`). */
+export function parseEnv(source: NodeJS.ProcessEnv): Env {
+  const parsed = schema.safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
     throw new Error(`Invalid environment configuration: ${issues}`);
   }
-  // The safe proxy setting depends on the deployment, so production must state it (not at build time).
-  const hops = process.env.TRUSTED_PROXY_HOPS;
-  if (parsed.data.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build" && (hops === undefined || hops.trim() === "")) {
-    throw new Error("Invalid environment configuration: TRUSTED_PROXY_HOPS must be set in production (0 when no reverse proxy appends X-Forwarded-For, otherwise the number of proxies)");
+  const data = parsed.data;
+  // Production checks depend on the deployment, so they run at start-up, not at build time.
+  if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
+    // The safe proxy setting depends on the deployment, so production must state it.
+    const hops = source.TRUSTED_PROXY_HOPS;
+    if (hops === undefined || hops.trim() === "") {
+      throw new Error("Invalid environment configuration: TRUSTED_PROXY_HOPS must be set in production (0 when no reverse proxy appends X-Forwarded-For, otherwise the number of proxies)");
+    }
+    // Without delivery, verification and reset links would be silently lost. MAIL_TRANSPORT=log is the
+    // deliberate opt-out for test environments.
+    if (data.MAIL_TRANSPORT !== "log") {
+      if (!data.SMTP_URL.trim()) {
+        throw new Error("Invalid environment configuration: SMTP_URL must be set in production (or MAIL_TRANSPORT=log for a test environment that must not send email)");
+      }
+      const addr = mailFromAddress(data.MAIL_FROM);
+      if (!addr || PLACEHOLDER_MAIL_DOMAINS.test(addr.split("@")[1]!)) {
+        throw new Error("Invalid environment configuration: MAIL_FROM must be a real address on your verified sending domain in production, not the example or local default");
+      }
+    }
   }
-  cached = parsed.data;
+  return data;
+}
+
+export function env(): Env {
+  if (cached) return cached;
+  cached = parseEnv(process.env);
   return cached;
 }
 

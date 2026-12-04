@@ -1,5 +1,20 @@
-# Local production-like stack: Postgres + one-off migration job + the app.
+# Local production-like stack: Postgres + one-off migration job + the app + the background job worker.
 #   docker compose up --build
+
+# Settings shared by the app and the worker.
+x-app-env: &app-env
+  DATABASE_URL: postgresql://hub:hub@db:5432/collab_hub
+  APP_URL: http://localhost:3000
+  REQUIRE_EMAIL_VERIFICATION: "true"
+  # Local stack only: record emails in the EmailOutbox table instead of sending them. A real
+  # deployment removes MAIL_TRANSPORT and sets SMTP_URL and a MAIL_FROM on its verified domain.
+  MAIL_TRANSPORT: log
+  SMTP_URL: ""
+  MAIL_FROM: "Collab Hub <no-reply@example.com>"
+  CRON_SECRET: change-me
+  # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
+  TRUSTED_PROXY_HOPS: "0"
+
 services:
   db:
     image: postgres:16
@@ -30,18 +45,30 @@ services:
     ports:
       - "3000:3000"
     environment:
-      DATABASE_URL: postgresql://hub:hub@db:5432/collab_hub
-      APP_URL: http://localhost:3000
-      REQUIRE_EMAIL_VERIFICATION: "true"
-      # Set a real SMTP server to deliver emails; otherwise they stay in the EmailOutbox table.
-      SMTP_URL: ""
-      MAIL_FROM: "Collab Hub <no-reply@example.com>"
-      CRON_SECRET: change-me
-      # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
-      TRUSTED_PROXY_HOPS: "0"
+      <<: *app-env
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: change-me-to-a-32-byte-base64-key
     volumes:
       - uploads:/app/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Runs background jobs (follower fan-out, mention and match notifications) with retries.
+  # Uses the build stage, which has the sources and tsx; the slim runner image only has the
+  # standalone server. Scale with `docker compose up --scale worker=2`: workers never share a job.
+  worker:
+    build:
+      context: .
+      target: build
+    command: ["node_modules/.bin/tsx", "--conditions=react-server", "scripts/worker.ts"]
+    # The build stage runs as root; the worker only reads its files, so use the image's unprivileged user.
+    user: node
+    environment:
+      <<: *app-env
+      NODE_ENV: production
+    # SIGTERM lets the worker finish its current batch before exiting.
+    stop_grace_period: 30s
+    restart: unless-stopped
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -5,7 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
  *
  * Runs against an ALREADY RUNNING production server; it does not start a webServer.
  *   DATABASE_URL=postgresql://hub:hub@localhost:55432/collab_hub APP_URL=http://localhost:3200 \
- *     RATE_LIMIT_MULTIPLIER=100 TRUSTED_PROXY_HOPS=0 npx next start -p 3200
+ *     RATE_LIMIT_MULTIPLIER=100 TRUSTED_PROXY_HOPS=0 MAIL_TRANSPORT=log npx next start -p 3200
  *   npx playwright test -c docs/audit/a11y/playwright.a11y.config.ts
  *
  * Results (raw JSON, ARIA snapshots) land in docs/audit/a11y/results/.
