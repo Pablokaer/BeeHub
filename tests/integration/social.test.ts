@@ -10,7 +10,7 @@ import { createProject } from "@/server/projects";
 import { canMessage } from "@/server/messaging";
 import { getPublicProfile } from "@/server/profiles";
 import { fileReport, resolveReport } from "@/server/moderation";
-import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
+import { createUser, drainJobs, resetDb, setSkills, viewerOf } from "../helpers";
 import { createOpportunity } from "@/server/opportunities";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
@@ -91,6 +91,9 @@ describe("Scenario F: posts and interactions", () => {
     await follow(bea, { projectId: p.id });
     await expect(createPost(ana, post("not mine", { actingAs: `project:${p.id}` }))).rejects.toMatchObject({ code: "FORBIDDEN" });
     const update = await createPost(owner, post("v2 is live! Thanks @ana for testing #Launch #AI", { actingAs: `project:${p.id}`, type: "PROJECT_UPDATE" }));
+    // Mention and follower notifications are background jobs.
+    expect(await db.notification.count({ where: { userId: ana.id, type: "MENTION" } })).toBe(0);
+    await drainJobs();
     expect(await db.notification.count({ where: { userId: ana.id, type: "MENTION" } })).toBe(1);
     expect(await db.notification.count({ where: { userId: bea.id, type: "ENTITY_UPDATE" } })).toBe(1);
     expect(await db.postTag.count({ where: { postId: update.id } })).toBe(2);
@@ -171,6 +174,67 @@ describe("Scenario F: posts and interactions", () => {
     expect(order.indexOf(friendPost.id)).toBeLessThan(order.indexOf(interestPost.id));
     expect(feed.items.find((i) => i.post.id === interestPost.id)!.reason).toBe("Related to your interests: Education");
     expect(order.at(-1)).toBe(unrelated.id);
+  });
+
+  it("keeps older network and profile matches in For you on a busy site, and pages without repeats", async () => {
+    const me = await createUser();
+    const friend = await createUser();
+    const stranger = await createUser();
+    await setSkills(me, ["React"]);
+    await sendConnectionRequest(me, friend.id);
+    await respondToConnectionRequest(friend, me.id, true);
+
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86400 * 1000);
+    const matching = await createPost(stranger, post("Hooks patterns I keep reusing #react"));
+    const fromFriend = await createPost(friend, post("Shipped the beta last week"));
+    const opp = await createOpportunity(stranger, {
+      owner: "user", position: "frontend-developer", title: "React developer for a community map",
+      description: "Help us build the map interface in React. Remote and flexible.",
+      category: "ENGINEERING", collaborationType: "VOLUNTEER", workMode: "REMOTE", compensationType: "NONE",
+      skills: ["React"], topics: [], publish: true,
+    });
+    await db.post.updateMany({ where: { id: { in: [matching.id, fromFriend.id] } }, data: { createdAt: daysAgo(4) } });
+    await db.post.updateMany({ where: { opportunityId: opp.id }, data: { createdAt: daysAgo(6) } });
+    await db.opportunity.update({ where: { id: opp.id }, data: { publishedAt: daysAgo(6) } });
+    // A busy site: far more new unrelated posts than any site-wide pool holds.
+    await db.post.createMany({ data: Array.from({ length: 450 }, (_, i) => ({ authorId: stranger.id, body: `Unrelated post ${i}` })) });
+
+    const seen: string[] = [];
+    let feed = await getFeed(viewerOf(me));
+    const later = await createPost(stranger, post("Posted while I was reading #react"));
+    for (;;) {
+      seen.push(...feed.items.map((i) => i.post.id));
+      if (!feed.nextCursor) break;
+      feed = await getFeed(viewerOf(me), { cursor: feed.nextCursor });
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen).toContain(matching.id);
+    expect(seen).toContain(fromFriend.id);
+    const oppPost = await db.post.findFirstOrThrow({ where: { opportunityId: opp.id }, select: { id: true } });
+    expect(seen).toContain(oppPost.id);
+    // Later pages keep the first page's ranking: a post made in between waits for the next visit.
+    expect(seen).not.toContain(later.id);
+    expect((await getFeed(viewerOf(me))).items.map((i) => i.post.id)).toContain(later.id);
+  });
+
+  it("starts For you from the first page when the cursor is junk or out of range", async () => {
+    const me = await createUser();
+    const other = await createUser();
+    await createPost(other, post("Hello hive"));
+    const first = (await getFeed(viewerOf(me))).items.map((i) => i.post.id);
+    expect(first).toHaveLength(1);
+    const cursor = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    for (const bad of [
+      "not-a-cursor!!",
+      cursor({ at: 1 }),
+      cursor([-1e300, 1, 0, "x"]),
+      cursor([Date.now() - 30 * 86400 * 1000, 1, 0, "x"]),
+      cursor([Date.now() + 86400 * 1000, 1, 0, "x"]),
+      cursor([Date.now(), 1, 0, "x".repeat(200)]),
+    ]) {
+      const feed = await getFeed(viewerOf(me), { cursor: bad });
+      expect(feed.items.map((i) => i.post.id)).toEqual(first);
+    }
   });
 
   it("moderation removes reported content from public access", async () => {

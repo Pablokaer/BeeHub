@@ -14,6 +14,20 @@ import type { Actor, Viewer } from "./auth/types";
 export type ProfileLink = { label: string; url: string };
 
 /**
+ * Who may open a member's profile: "none" for missing, inactive, profile-less or blocked
+ * (either way) members, "restricted" for a members-only profile seen signed out, else "full".
+ * Shared by the profile page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export async function profileAccess(
+  viewer: Pick<Viewer, "id"> | null,
+  user: { id: string; status: string; profile: { visibility: string } | null } | null,
+): Promise<"none" | "restricted" | "full"> {
+  if (!user || user.status !== "ACTIVE" || !user.profile) return "none";
+  if (viewer && (await isBlockedEitherWay(viewer.id, user.id))) return "none";
+  return user.profile.visibility === "MEMBERS" && !viewer ? "restricted" : "full";
+}
+
+/**
  * Public profile view. Applies privacy settings server-side: hidden fields are never
  * sent to the client, blocked/inactive users resolve to "not found".
  */
@@ -28,13 +42,13 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
       educations: { orderBy: [{ endYear: "desc" }, { startYear: "desc" }] },
     },
   });
-  if (!user || user.status !== "ACTIVE" || !user.profile) return null;
-  if (viewer && (await isBlockedEitherWay(viewer.id, user.id))) return null;
+  const access = await profileAccess(viewer, user);
+  if (access === "none" || !user?.profile) return null;
   const isSelf = viewer?.id === user.id;
   const p = user.profile;
   // Members-only: the visitor already knows the username (it is in the URL) but gets no
   // name or portrait, matching the placeholder used on every other surface.
-  if (p.visibility === "MEMBERS" && !viewer) return { restricted: true as const, username: user.username };
+  if (access === "restricted") return { restricted: true as const, username: user.username };
 
   const rel = await relationship(viewer?.id, user.id);
   const connected = rel.connection === "ACCEPTED";

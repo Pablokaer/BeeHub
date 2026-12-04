@@ -22,9 +22,8 @@ test("public pages work signed out and private projects stay private", async ({ 
   await ownerPage.getByRole("button", { name: "Create project" }).click();
   await ownerPage.waitForURL(`**/p/${slug}`);
 
-  // Streamed pages send headers before the lookup finishes, so the not-found page arrives
-  // with noindex rather than a 404 status. What matters: nothing about the project leaks.
-  await page.goto(`/p/${slug}`);
+  // Proxy answers a real 404 (REL-05), and nothing about the project leaks.
+  expect((await page.goto(`/p/${slug}`))?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "This page isn't available" })).toBeVisible();
   expect(await page.content()).not.toContain("never leak publicly");
   expect(await page.locator('meta[name="robots"]').evaluateAll((els) => els.map((e) => e.getAttribute("content")).join(" "))).toContain("noindex");

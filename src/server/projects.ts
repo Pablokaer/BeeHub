@@ -92,6 +92,18 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
   await audit({ actorId: actor.id, action: "project.updated", entityType: "Project", entityId: projectId });
 }
 
+/**
+ * Who may open a project page: public projects are open to everyone, private ones to their
+ * team and staff; archived ones only to their team and staff; removed ones to nobody.
+ * Shared by the project page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export function canViewProject(viewer: Pick<Viewer, "role"> | null, project: { visibility: string; status: string }, viewerRole: MemberRole | null) {
+  if (project.status === "REMOVED") return false;
+  const insider = !!viewerRole || isStaff(viewer);
+  if (project.visibility !== "PUBLIC" && !insider) return false;
+  return project.status !== "ARCHIVED" || insider;
+}
+
 /** Public project page data. Private projects are only visible to their team (and staff). */
 export async function getProjectPage(viewer: Viewer | null, slug: string) {
   const project = await db.project.findUnique({
@@ -112,9 +124,7 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
   });
   if (!project || project.status === "REMOVED") return null;
   const viewerRole = await getProjectRole(viewer?.id, project.id);
-  const canView = project.visibility === "PUBLIC" || !!viewerRole || isStaff(viewer);
-  if (!canView) return null;
-  if (project.status === "ARCHIVED" && !viewerRole && !isStaff(viewer)) return null;
+  if (!canViewProject(viewer, project, viewerRole)) return null;
 
   const [opportunities, partners, followers, followStatus] = await Promise.all([
     db.opportunity.findMany({

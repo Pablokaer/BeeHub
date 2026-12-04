@@ -77,6 +77,8 @@ async function main() {
     await measure("feed latest p1", labels[i], () => getFeed(viewers[i], { mode: "latest", page: 1 }));
   }
   await measure("feed latest p20 (offset)", "median", () => getFeed(viewers[2], { mode: "latest", page: 20 }));
+  const forYouP2 = (await getFeed(viewers[0], { mode: "for-you" })).nextCursor ?? undefined;
+  await measure("feed for-you p2 (cursor)", "heavy", () => getFeed(viewers[0], { mode: "for-you", cursor: forYouP2 }));
 
   // ── Shell badges (rendered on every signed-in page) ──
   for (let i = 0; i < viewers.length; i++) {

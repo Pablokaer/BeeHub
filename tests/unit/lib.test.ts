@@ -5,6 +5,7 @@ import { scoreMatch, type MatchPerson, type MatchOpportunity } from "@/lib/match
 import { isValidHandle, slugify, usernameBase } from "@/lib/slug";
 import { availablePresets, INTEREST_PRESETS, LANGUAGE_PRESETS, SKILL_PRESETS } from "@/lib/profile-presets";
 import { formToObject, opportunitySchema, signupSchema } from "@/lib/validation";
+import { resultCountLabel } from "@/lib/pagination";
 
 describe("tag normalization", () => {
   it("maps common spellings to one canonical slug", () => {
@@ -138,5 +139,16 @@ describe("profile suggestion presets", () => {
     }
     expect(new Set(SKILL_PRESETS.map(tagSlug)).size).toBe(SKILL_PRESETS.length);
     expect(new Set(INTEREST_PRESETS.map(tagSlug)).size).toBe(INTEREST_PRESETS.length);
+  });
+});
+
+describe("result count without a total", () => {
+  const rows = (n: number) => Array.from({ length: n });
+  it("shows a lower bound while more pages exist and the exact count on the last page", () => {
+    expect(resultCountLabel({ page: 1, items: rows(20), hasMore: true }, "result", "results")).toBe("20+ results");
+    expect(resultCountLabel({ page: 3, items: rows(20), hasMore: true }, "result", "results")).toBe("60+ results");
+    expect(resultCountLabel({ page: 2, items: rows(7), hasMore: false }, "post", "posts")).toBe("27 posts");
+    expect(resultCountLabel({ page: 1, items: rows(1), hasMore: false }, "opportunity", "opportunities")).toBe("1 opportunity");
+    expect(resultCountLabel({ page: 4, items: [], hasMore: false }, "result", "results")).toBe("No results");
   });
 });

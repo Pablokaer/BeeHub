@@ -88,6 +88,15 @@ export async function updateOrganization(actor: Actor, organizationId: string, i
   await audit({ actorId: actor.id, action: "org.updated", entityType: "Organization", entityId: organizationId });
 }
 
+/**
+ * Who may open an organization page: everyone, except archived ones (members and staff only)
+ * and removed ones (nobody). Shared by the page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export function canViewOrganization(viewer: Pick<Viewer, "role"> | null, org: { status: string }, viewerRole: MemberRole | null) {
+  if (org.status === "REMOVED") return false;
+  return org.status !== "ARCHIVED" || !!viewerRole || isStaff(viewer);
+}
+
 export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
   const org = await db.organization.findUnique({
     where: { slug },
@@ -104,7 +113,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
   });
   if (!org || org.status === "REMOVED") return null;
   const viewerRole = await getOrgRole(viewer?.id, org.id);
-  if (org.status === "ARCHIVED" && !viewerRole && !isStaff(viewer)) return null;
+  if (!canViewOrganization(viewer, org, viewerRole)) return null;
 
   const [projects, opportunities, followers, followStatus, partners] = await Promise.all([
     db.project.findMany({
