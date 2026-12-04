@@ -28,3 +28,22 @@ export function passwordChangedTemplate(name: string) {
     text: `Hi ${name},\n\nYour password was just changed and other sessions were signed out. If this wasn't you, reset your password immediately: ${url("/forgot-password")}\n`,
   };
 }
+
+export function failedLoginsTemplate(name: string) {
+  return {
+    subject: `Failed sign-in attempts on your ${siteConfig.name} account`,
+    text: `Hi ${name},
+
+Someone tried several times to sign in to your account with a wrong password, so further attempts are being slowed down. If this wasn't you, consider changing your password: ${url("/forgot-password")}
+`,
+  };
+}
+
+export function notificationDigestTemplate(name: string, items: { text: string; href: string }[]) {
+  const lines = items.slice(0, 20).map((i) => `• ${i.text}\n  ${url(i.href)}`);
+  const more = items.length > 20 ? `\n…and ${items.length - 20} more.` : "";
+  return {
+    subject: `${items.length} new update${items.length === 1 ? "" : "s"} on ${siteConfig.name}`,
+    text: `Hi ${name},\n\n${lines.join("\n\n")}${more}\n\nManage email notifications: ${url("/settings/notifications")}\n`,
+  };
+}
