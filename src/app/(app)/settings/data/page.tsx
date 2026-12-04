@@ -14,7 +14,7 @@ export default async function DataSettingsPage() {
     <div className="flex flex-col gap-4">
       <Panel>
         <SectionTitle>Download your data</SectionTitle>
-        <p className="text-sm text-muted">A JSON file with your account, profile, posts, comments, applications, messages you sent, follows, connections and sessions.</p>
+        <p className="text-sm text-muted">A JSON file with everything we hold about you: your account, profile, content, activity, connections, notifications, sign-in history and links to the images you uploaded. The <a href="/privacy" className="underline">privacy policy</a> lists what it contains.</p>
         <a href="/api/me/export" className={buttonClass("secondary", "sm", "mt-3")} download>
           <Download className="size-4" aria-hidden /> Download JSON
         </a>

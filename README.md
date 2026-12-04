@@ -96,7 +96,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 
 ### Settings, data and safety
 - Account settings, privacy, notification preferences, blocked members.
-- **Data export** (JSON) and **account deletion**.
+- **Data export** (JSON with every dataset held about the member and download links to their uploads; contents listed on the privacy page) and **account deletion**.
 - Reports on people, posts and other content, a **moderation console** for staff, and an audit log of sensitive actions.
 - Personal **analytics**: followers, connections, posts and interactions over the last 30 days, visible only to you.
 
@@ -130,6 +130,7 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 ### Accounts and sessions
 - Passwords are hashed with **scrypt** (OWASP parameters); sessions are random tokens stored only as SHA-256 hashes, sent in an HTTP-only cookie.
 - Email verification and password reset use single-use, expiring tokens. Unverified members can browse but not publish, apply, connect or message.
+- Changing the email (current password required) only stores the new address as pending: it takes effect once confirmed from a link sent to that address (24 hours), which also signs out every other session. The current address gets a notice with a "this wasn't me" link (7 days, valid even after the change was confirmed) that keeps or restores it, signs out every session, clears the password and mails a reset link (the address taken back from is told). After a change, the old address stays reserved for 7 days (while that link works): nobody can sign up with it or move another account to it. A new request, a cancel or a password change drops the pending change; the address is re-checked for uniqueness on confirmation, and a request for an address that already has an account looks the same to the requester (that address gets a heads-up instead of a link).
 - Usernames (the `/u/…` address) are generated from the name at signup and share one namespace with organization and project handles.
 
 ### Media
@@ -139,20 +140,20 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 4. Catalog illustrations are static files and are stored on profiles only as validated ids.
 
 ### Feed ranking
-Candidate posts from the last 21 days are scored with explainable signals (your own posts, connections, followed people, followed projects and organizations, your teams, opportunity posts matching your skills, shared tags, engagement) and multiplied by a recency decay with a 36-hour half-life. Weights live in `src/config/feed.ts`.
+Candidate posts from the last 21 days (your network's newest posts, posts and open opportunities tagged with your profile tags, and a small trending and newest pool from the whole site) are scored with explainable signals (your own posts, connections, followed people, followed projects and organizations, your teams, opportunity posts matching your skills, shared tags, engagement) and multiplied by a recency decay with a 36-hour half-life. Weights live in `src/config/feed.ts`.
 
 ### Matching
 Weights add up to 100 (required skills 40, availability 15, topics 10, interests 10, collaboration type 10, work mode 5, experience 5, location 5). Items appear in recommendations from a score of 35; publishing an opportunity notifies up to 50 members scoring 60 or more. See `src/config/matching.ts`.
 
 ### Search
-Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules.
+Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules. Posts use full-text search instead: a trigger-maintained, weighted `tsvector` (tag names and slugs, then body) with a GIN index, queried with `websearch_to_tsquery` (whole words, `"phrases"`, `or`, `-exclude`). Tag pages read posts in order from a `PostTag (tagId, createdAt, postId)` index.
 
 ### Notifications and email
 Services create notifications as side effects of actions. Emails are asynchronous (`src/server/mail/outbox.ts`): requesting one writes an `EmailOutbox` row (status `QUEUED`) and a `send-email` [background job](#background-jobs) in the transaction of the change that causes it, so no request waits on SMTP. The job renders and delivers the email and records the outcome:
 
-- `SENT` only once the SMTP server accepted the message; `LOGGED` without a transport (no `SMTP_URL` in development, or `MAIL_TRANSPORT=log`), readable at `/dev/mailbox` in development; `SUPPRESSED` for addresses on the suppression list; `CANCELLED` when the email no longer applied by the time it was sent (address changed, already verified, reset superseded by a password change).
+- `SENT` only once the SMTP server accepted the message; `LOGGED` without a transport (no `SMTP_URL` in development, or `MAIL_TRANSPORT=log`), listed at `/dev/mailbox` in development (bodies only with `MAIL_STORE_BODIES=true`); `SUPPRESSED` for addresses on the suppression list; `CANCELLED` when the email no longer applied by the time it was sent (address changed, already verified, reset superseded by a password change, email change cancelled or superseded).
 - A transport failure throws, so the queue retries it with backoff (up to 10 attempts, spanning up to about 1.5 hours); the row stays `QUEUED` with the sanitized error, and becomes `FAILED` when the job is `DEAD`. Delivery is at least once: a worker that dies between the SMTP send and recording it sends the email again.
-- **Secrets.** Verification and reset tokens are issued by the job when it sends the email, not when it is requested, and only their SHA-256 is stored. The job payload is just the outbox id; the row holds the recipient and template until the email is sent; error text (`Job.lastError`, `EmailOutbox.error`), which staff can see, has addresses, URLs and token parameters stripped. In production the rendered body is never written to the database; elsewhere it is stored once the email is finished, for `/dev/mailbox` and tests. A token issued for an attempt that failed is deleted.
+- **Secrets.** Verification, reset and email-change tokens are issued by the job when it sends the email, not when it is requested, and only their SHA-256 is stored. The job payload is just the outbox id; the row holds the recipient and template until the email is sent; error text (`Job.lastError`, `EmailOutbox.error`), which staff can see, has addresses, URLs and token parameters stripped. The rendered body is never written to the database unless `MAIL_STORE_BODIES=true`, a local-development switch (off by default, refused in production) that keeps it once the email is finished, for `/dev/mailbox` and the integration tests. Bodies stored before this rule were redacted by the `20261204000000_redact_outbox_token_links` migration; deleting old outbox rows is the retention purge (#16). Rows written while `MAIL_STORE_BODIES` was on keep their links until that purge removes them. A token issued for an attempt that failed is deleted.
 
 **Digests.** The `notification-digest` [scheduled task](#scheduled-tasks) runs every hour and queues one `send-email` job per recipient (`npm run notifications:email` runs it by hand; `POST /api/cron/notification-emails` still works). Each digest claims its notifications (`Notification.emailOutboxId`) with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that writes the job, so concurrent runs never put a notification in two digests. The job moves the notifications to the email's status: `SENT` (or `LOGGED`) only after delivery, `FAILED` once the job is dead. If the address changed or the member is no longer verified when the digest is sent, its notifications are released (still `QUEUED`, unclaimed) for the next digest run to re-evaluate.
 
@@ -180,15 +181,35 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `reconcile-post-counters` | hour | Recounts the like, comment and share counters of posts touched (`updatedAt`) in the last 2 hours and fixes any that drifted (posts another transaction holds locked are skipped until the next run) |
 | `reconcile-all-post-counters` | day | The same for every post, in chunks of 500, for drift no service touched the post for (moderation, cascades) |
 | `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
+| `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
+| `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
+| `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 
 - **Ticks.** The worker is the scheduler: every 30 seconds it releases stuck jobs and, for each task, enqueues a `scheduled-task` job for the current slot (`slot start = floor(now / interval) * interval`, aligned to UTC, so hourly tasks are due at every full hour and daily ones at 00:00 UTC). Without a worker, `POST /api/cron/run-jobs` every minute does the same tick and then runs the jobs: **it is the only cron entry a host needs**. The older `notification-emails` and `purge-rate-limits` cron routes still work but are no longer needed.
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
 - **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Alerting on these log lines and on dead jobs is OPS-01.
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): `EmailOutbox` and other retention purges (DATA-01, DATA-03, DATA-04), orphan-upload reconciliation, and alerting on failures (OPS-01).
+- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04), orphan-upload reconciliation (#44), and alerting on failures (OPS-01).
+
+### Data retention
+
+Data that is no longer needed is deleted by the daily scheduled tasks above. Each purge is idempotent and deletes in batches of 1,000 rows (one short statement each), and logs `retention.purged` with the table, the retention and the number of rows deleted; the scheduler also logs each task's result (`scheduled_task.done`). The periods are named constants in `src/server/retention.ts` (and `src/server/auth/purge.ts`, `src/server/jobs/constants.ts`), except the audit log's, which is a deployment policy:
+
+| Data | Kept | Then |
+| --- | --- | --- |
+| Expired sessions, expired or used sign-in tokens | 24 hours after expiry or use | `purge-expired-auth` |
+| Rate-limit counters | until their longest window ends | `purge-rate-limits` |
+| `EmailOutbox` rows | 30 days after they were queued, once finished (`SENT`, `LOGGED`, `FAILED`, `SUPPRESSED`, `CANCELLED`). A `QUEUED` row is never deleted while its `send-email` job is pending, running or due for a retry; when an old one whose job is gone or dead is deleted, its still-queued notifications are released for the next digest | `purge-email-outbox` |
+| Notifications | unread: kept; read: 180 days after they were read (not while their digest email is still queued) | `purge-read-notifications` |
+| Audit log | `AUDIT_LOG_RETENTION_DAYS` days (default 365; `0` keeps it forever; otherwise 183 to 3650, see below) | `purge-audit-log` |
+| Background jobs | `DONE`: 7 days; dead `scheduled-task` jobs: 30 days | `purge-jobs` |
+
+**Audit log legal floor.** The audit log is the only lasting record of access to the application (sign-ins and sign-ups, with IP address). Brazil's Marco Civil da Internet (Lei 12.965/2014, art. 15) requires application providers to keep access logs for at least 6 months, so `AUDIT_LOG_RETENTION_DAYS` must be `0` or at least 183: the app refuses to start with a shorter period. Keeping entries longer for evidence or under a legal hold (for example after a report or a court order) is not handled yet: that is MOD-02. Until then, raise the period or set `0` while a hold applies.
 
 ### Protection
-Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
+A nonce-based Content Security Policy (no inline scripts without the per-request nonce) and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
+
+Log lines are redacted before they are written (`src/server/security/log-redact.ts`): values under keys such as `email`, `ip`, `password`, `*token*`, `cookie`, `name`, `note`, `body` or `content` become `[redacted]` at any depth, and every other string has email addresses (also percent-encoded), URLs, `token`/`code`/`sig`/`key` parameters, bearer tokens, JWTs and public IP addresses stripped. Errors keep their name, code, message and stack (capped at 2 KB), scrubbed the same way. Add a key to the denylist there when a new log field can carry personal data.
 
 ---
 
@@ -224,19 +245,27 @@ npm run worker                  # second terminal: background jobs (emails, foll
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string |
+| `DATABASE_URL` | PostgreSQL connection string (the app role in production) |
+| `MIGRATION_DATABASE_URL` | Connection string for `prisma migrate` (the migration role); falls back to `DATABASE_URL`. See [Database connections, roles and shutdown](#database-connections-roles-and-shutdown) |
+| `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size and connect, statement and idle-in-transaction timeouts per process |
 | `APP_URL` | Public base URL (links in emails, metadata) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
+| `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage) |
 | `LOG_LEVEL` | Structured log level |
+| `AUDIT_LOG_RETENTION_DAYS` | Days audit log entries are kept before the daily purge deletes them (default 365; `0` keeps them forever; otherwise 183 to 3650, the minimum being the 6-month legal floor for access logs under Marco Civil art. 15); see [Data retention](#data-retention) |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
+| `WORKER_SHUTDOWN_TIMEOUT_MS` | Longest the worker waits for its current batch on SIGTERM (default 25000) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
+| `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default |
+
+**Rolling out the Content Security Policy** (a manual step for the first production deploy): deploy with `CSP_REPORT_ONLY=true`, browse the main routes and watch the browser console (and any error monitoring) for `[Report Only] Refused to ...` messages, fix what shows up, then remove the variable (or set it to `false`) to enforce the policy. See `docs/ARCHITECTURE.md`, *Content Security Policy*.
 
 ### Production email
 
@@ -289,6 +318,62 @@ S3 settings (production refuses to start with `STORAGE_DRIVER=s3` and no bucket 
 
 **Moving existing files to S3.** Set the `S3_*` variables (keep `STORAGE_DRIVER=local` for now) and run `npm run storage:migrate -- --dry-run`, then `npm run storage:migrate`. It copies every file referenced by a `MediaAsset` row from `UPLOAD_DIR` to the bucket, skips objects already there with the same size (so it is safe to re-run), and prints a summary (`copied`, `skipped`, `missing`, `failed`; exit code 1 on failures; `--verbose` lists every key). Then switch to `STORAGE_DRIVER=s3`, restart, and run it once more to pick up uploads made in between. Keep the local files until you have checked the site.
 
+### Database connections, roles and shutdown
+
+**Pool and timeouts.** Each process (app server or worker) opens one bounded `pg` pool (`src/server/db.ts`), and every pooled session gets server-side limits, so one slow query or an abandoned transaction cannot hold a connection and its locks forever:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_POOL_MAX` | `10` | Most connections one process opens. Keep (app instances + workers) × this below the server's `max_connections`, leaving room for migrations and admin sessions |
+| `DATABASE_CONNECT_TIMEOUT_MS` | `5000` | A connection attempt fails after this instead of hanging |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | `15000` | `statement_timeout`: Postgres cancels a statement that runs longer (error `57014`) |
+| `DATABASE_IDLE_TX_TIMEOUT_MS` | `10000` | `idle_in_transaction_session_timeout`: Postgres ends a session that sits idle inside an open transaction |
+
+For the two session timeouts, `0` = don't set it (the server/role default applies, e.g. the `ALTER ROLE ... SET` values below); `DATABASE_CONNECT_TIMEOUT_MS=0` waits indefinitely. The worker reads the same variables; give it a longer `DATABASE_STATEMENT_TIMEOUT_MS` only if a job really needs one (scheduled tasks should work in bounded chunks instead). Migrations run through the Prisma CLI on their own connection and are not affected.
+
+**Roles.** Run migrations and the app as different database roles: the migration role owns the schema and can change it; the app role can only read and write rows. Point `MIGRATION_DATABASE_URL` at the migration role (it is used by `prisma migrate` and the other Prisma CLI commands, see `prisma.config.ts`) and `DATABASE_URL` at the app role. Without `MIGRATION_DATABASE_URL` the CLI falls back to `DATABASE_URL`, which is what local development and `docker compose` do (both use the `hub` superuser). Create the roles once, as a superuser, on the production database (here `collab_hub`; use your own passwords and database name):
+
+```sql
+-- Migration role: owns the database and the public schema, so it can create tables and the
+-- citext / pg_trgm extensions (trusted extensions, no superuser needed).
+CREATE ROLE beehub_migrator LOGIN PASSWORD 'change-me';
+-- App role: rows only. The connection limit is a backstop for DATABASE_POOL_MAX across instances.
+CREATE ROLE beehub_app LOGIN PASSWORD 'change-me' CONNECTION LIMIT 100;
+
+ALTER DATABASE collab_hub OWNER TO beehub_migrator;
+REVOKE ALL ON DATABASE collab_hub FROM PUBLIC;
+GRANT CONNECT ON DATABASE collab_hub TO beehub_app;
+
+\connect collab_hub
+ALTER SCHEMA public OWNER TO beehub_migrator;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO beehub_app;
+
+-- Tables and sequences the migration role creates from now on.
+ALTER DEFAULT PRIVILEGES FOR ROLE beehub_migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO beehub_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE beehub_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO beehub_app;
+
+-- An existing database migrated by another role: hand its objects over, then grant on them.
+-- REASSIGN OWNED BY hub TO beehub_migrator;   -- run as a superuser, once per old owner
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO beehub_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO beehub_app;
+-- The app never reads Prisma's migration history.
+REVOKE ALL ON TABLE public."_prisma_migrations" FROM beehub_app;  -- skip on an empty database
+
+-- Defence in depth: the same limits as the app's defaults, even for a client that does not set them.
+ALTER ROLE beehub_app SET statement_timeout = '15s';
+ALTER ROLE beehub_app SET idle_in_transaction_session_timeout = '10s';
+```
+
+Then deploy with `MIGRATION_DATABASE_URL=postgresql://beehub_migrator:…@host/collab_hub` for the migration step only, and `DATABASE_URL=postgresql://beehub_app:…@host/collab_hub` for the app and the worker. Run migrations as `beehub_migrator` from then on, so the default privileges cover every new table. Advisory locks (scheduled tasks) and `pg_trgm` search need no extra grants. Check the split with `psql "$DATABASE_URL" -c 'CREATE TABLE t (id int)'`, which must fail with `permission denied for schema public`.
+
+**Graceful shutdown.** On SIGTERM or SIGINT:
+
+- **App server** (`node server.js` or `next start`): Next.js stops accepting connections and finishes in-flight requests and pending `after()` callbacks. Meanwhile the readiness probe (`/api/health/ready` and its alias `/api/health`) answers `503 {"status":"stopping"}` while liveness (`/api/health/live`) stays 200, so load balancers stop routing to the instance. Once requests have drained, the database pool is closed (`$disconnect`, at most 5 s; `src/server/shutdown.ts`, installed by `src/instrumentation.ts`) and the process exits. Give the platform a grace period of 10 to 30 s before it kills the process (`stop_grace_period` in `docker-compose.yml`, `terminationGracePeriodSeconds` on Kubernetes).
+- **Worker** (`npm run worker`): claims no new jobs, finishes the current batch, closes the pool and exits. A batch still running after `WORKER_SHUTDOWN_TIMEOUT_MS` (default 25 s; keep it below the grace period) is abandoned with exit code 1; its `RUNNING` jobs are released by the stuck-job reclaim and retried.
+
 ### Demo data
 
 `npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin, sees `/moderation`).
@@ -306,15 +391,17 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run typecheck` | Route types + `tsc` |
 | `npm run lint` | ESLint |
 | `npm test` | Unit and integration tests (uses the database in `.env.test`) |
+| `npm run test:coverage` | The same tests with V8 coverage of `src/server` and `src/lib`; fails below the thresholds in `vitest.config.mts` (CI runs it and uploads `coverage/`) |
 | `npm run test:e2e` | Playwright end-to-end tests against the production build on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations |
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
-| `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE` tune it) |
+| `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
+| `scripts/db/backup.sh` / `restore.sh` / `verify-restore.sh` | Back up a database, restore it into an empty one, and check the result (see the [backup runbook](docs/ops/backup-restore-runbook.md)) |
 
 ---
 
@@ -352,19 +439,24 @@ src/config/             tunable feed, matching and promotion settings
 src/components/         shared UI: ui/ primitives, shell (header, rail, theme), colmeia/
                         (pixel glyphs, apiary, blocks), cards, composer, post actions
 src/styles/colmeia.css  Colmeia visual language (frames, buttons, portraits, layout)
-scripts/                notification emails, performance tools, brand assets, demo data
+scripts/                notification emails, performance tools, brand assets, demo data,
+                        database backup and restore (db/)
 tests/                  unit, integration (Vitest) and e2e (Playwright)
-docs/                   architecture, phases, audit, security and design references
+docs/                   architecture, phases, audit, security, operations and design references
 ```
 
 ---
 
 ## Deployment and CI
 
-- `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
+- `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
+- Health probes: `GET /api/health/live` (process up, no database access) for container liveness/restart checks; `GET /api/health/ready` (database reachable and no unfinished migration; otherwise 503 with `{"status":"error","db":"unavailable"}` or `{"status":"error","migrations":"pending"}`) for load balancer, uptime and post-deploy smoke checks. `/api/health` is an alias of `ready`.
 - Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
+- Production database: run migrations as a separate migration role (`MIGRATION_DATABASE_URL`) and the app and worker as a least-privilege app role, and size `DATABASE_POOL_MAX` for the number of processes; see [Database connections, roles and shutdown](#database-connections-roles-and-shutdown). Allow a 10 to 30 s stop grace period for the graceful shutdown.
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
+- Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
+- `.github/workflows/deploy.yml` builds and pushes the image to GHCR after CI passes on `main`, runs migrations and calls a deploy hook. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
 
@@ -373,7 +465,9 @@ docs/                   architecture, phases, audit, security and design referen
 | Document | Contents |
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design decisions |
+| [docs/deploy.md](docs/deploy.md) | Deploy pipeline, secrets, rollback and human checklist |
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
 | [docs/security/](docs/security/) | Threat model, authorization matrix, security review |
+| [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md) | Backup and restore runbook, RPO/RTO targets, restore drills |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |
