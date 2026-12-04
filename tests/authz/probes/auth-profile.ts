@@ -8,6 +8,7 @@ import {
 } from "@/server/auth/service";
 import { sha256 } from "@/server/security/crypto";
 import { queueNotificationDigests } from "@/server/notification-email";
+import { drainJobs } from "../../helpers";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { deleteExperience, getPublicProfile, updateProfile, upsertExperience } from "@/server/profiles";
 import { searchPeople } from "@/server/search";
@@ -69,6 +70,7 @@ const auth: ProbeTable = {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
       await requestPasswordReset(u.email, { ip: uniq("ip") });
+      await drainJobs(); // the token is issued when the send-email job runs
       return (await db.authToken.count({ where: { userId: u.id, type: "PASSWORD_RESET" } })) ? "A" : "N";
     },
   },

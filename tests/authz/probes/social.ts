@@ -499,13 +499,16 @@ const messages: ProbeTable = withSubjects(MSG_SUBJECTS, {
       return view(() => getConversation(outsider, id));
     },
     custom: {
-      // Pinned (F-13 #41): the remaining participant's thread crashes instead of rendering read-only.
+      // F-13 (#41), resolved: the remaining participant still reads the thread, but can no longer send.
       PART: async () => {
         const [p1, p2] = await Promise.all([mkUser(), createUser({ username: uniq("leaver") })]);
         const id = await startConversation(p1, p2.id);
         await sendMessage(p1, id, "Hello");
         await deleteAccount(p2, "correct horse battery");
-        await expect(getConversation(p1, id)).rejects.toThrow(TypeError);
+        const c = await getConversation(p1, id);
+        expect(c).toMatchObject({ other: null, canSend: false });
+        expect(c.messages.map((m) => m.body)).toEqual(["Hello"]);
+        await expect(sendMessage(p1, id, "Still there?")).rejects.toThrow("This account has been deleted.");
       },
     },
   },
