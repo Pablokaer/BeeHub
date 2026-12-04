@@ -178,12 +178,30 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-rate-limits` | hour | Deletes expired rate-limit counters |
 | `purge-jobs` | hour | Deletes `DONE` jobs older than 7 days and dead `scheduled-task` jobs older than 30 days |
 | `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
+| `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
+| `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
+| `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 
 - **Ticks.** The worker is the scheduler: every 30 seconds it releases stuck jobs and, for each task, enqueues a `scheduled-task` job for the current slot (`slot start = floor(now / interval) * interval`, aligned to UTC, so hourly tasks are due at every full hour and daily ones at 00:00 UTC). Without a worker, `POST /api/cron/run-jobs` every minute does the same tick and then runs the jobs: **it is the only cron entry a host needs**. The older `notification-emails` and `purge-rate-limits` cron routes still work but are no longer needed.
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
 - **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Alerting on these log lines and on dead jobs is OPS-01.
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): `EmailOutbox` and other retention purges (DATA-01, DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02), and alerting on failures (OPS-01).
+- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02, #44), and alerting on failures (OPS-01).
+
+### Data retention
+
+Data that is no longer needed is deleted by the daily scheduled tasks above. Each purge is idempotent and deletes in batches of 1,000 rows (one short statement each), and logs `retention.purged` with the table, the retention and the number of rows deleted; the scheduler also logs each task's result (`scheduled_task.done`). The periods are named constants in `src/server/retention.ts` (and `src/server/auth/purge.ts`, `src/server/jobs/constants.ts`), except the audit log's, which is a deployment policy:
+
+| Data | Kept | Then |
+| --- | --- | --- |
+| Expired sessions, expired or used sign-in tokens | 24 hours after expiry or use | `purge-expired-auth` |
+| Rate-limit counters | until their longest window ends | `purge-rate-limits` |
+| `EmailOutbox` rows | 30 days after they were queued, once finished (`SENT`, `LOGGED`, `FAILED`, `SUPPRESSED`, `CANCELLED`). A `QUEUED` row is never deleted while its `send-email` job is pending, running or due for a retry; when an old one whose job is gone or dead is deleted, its still-queued notifications are released for the next digest | `purge-email-outbox` |
+| Notifications | unread: kept; read: 180 days after they were read (not while their digest email is still queued) | `purge-read-notifications` |
+| Audit log | `AUDIT_LOG_RETENTION_DAYS` days (default 365; `0` keeps it forever; otherwise 183 to 3650, see below) | `purge-audit-log` |
+| Background jobs | `DONE`: 7 days; dead `scheduled-task` jobs: 30 days | `purge-jobs` |
+
+**Audit log legal floor.** The audit log is the only lasting record of access to the application (sign-ins and sign-ups, with IP address). Brazil's Marco Civil da Internet (Lei 12.965/2014, art. 15) requires application providers to keep access logs for at least 6 months, so `AUDIT_LOG_RETENTION_DAYS` must be `0` or at least 183: the app refuses to start with a shorter period. Keeping entries longer for evidence or under a legal hold (for example after a report or a court order) is not handled yet: that is MOD-02. Until then, raise the period or set `0` while a hold applies.
 
 ### Protection
 A nonce-based Content Security Policy (no inline scripts without the per-request nonce) and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
@@ -234,6 +252,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage) |
 | `LOG_LEVEL` | Structured log level |
+| `AUDIT_LOG_RETENTION_DAYS` | Days audit log entries are kept before the daily purge deletes them (default 365; `0` keeps them forever; otherwise 183 to 3650, the minimum being the 6-month legal floor for access logs under Marco Civil art. 15); see [Data retention](#data-retention) |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 | `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default |

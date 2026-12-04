@@ -44,3 +44,20 @@ describe("production mail configuration", () => {
     expect(mailFromAddress("nonsense")).toBeNull();
   });
 });
+
+describe("audit log retention", () => {
+  const dev = (extra: Record<string, string> = {}) => ({ DATABASE_URL: "postgresql://x", NODE_ENV: "development", ...extra }) as unknown as NodeJS.ProcessEnv;
+  it("defaults to 365 days and accepts 0 (forever) or at least 183 days", () => {
+    expect(parseEnv(dev()).AUDIT_LOG_RETENTION_DAYS).toBe(365);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "0" })).AUDIT_LOG_RETENTION_DAYS).toBe(0);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "183" })).AUDIT_LOG_RETENTION_DAYS).toBe(183);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "3650" })).AUDIT_LOG_RETENTION_DAYS).toBe(3650);
+  });
+  it("treats an empty value as unset", () => {
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "" })).AUDIT_LOG_RETENTION_DAYS).toBe(365);
+    expect(parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: "  " })).AUDIT_LOG_RETENTION_DAYS).toBe(365);
+  });
+  it("rejects periods below the 6-month legal floor for access logs", () => {
+    for (const v of ["1", "90", "182", "-1", "3651"]) expect(() => parseEnv(dev({ AUDIT_LOG_RETENTION_DAYS: v }))).toThrow(/AUDIT_LOG_RETENTION_DAYS/);
+  });
+});

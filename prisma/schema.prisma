@@ -1098,6 +1098,8 @@ model Notification {
   @@index([userId, readAt])
   @@index([userId, createdAt])
   @@index([emailOutboxId])
+  /// Retention purge of read notifications (src/server/retention.ts).
+  @@index([readAt])
 }
 
 model NotificationPreference {
