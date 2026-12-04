@@ -7,6 +7,7 @@ import { randomToken } from "./security/crypto";
 import { rateLimit } from "./security/rate-limit";
 import { getStorage, readAll, type StoredObject } from "./storage";
 import type { Actor } from "./auth/types";
+import { assertNotDeletedUnderLock } from "./auth/erasure";
 
 export type UploadPurpose = "avatar" | "cover" | "logo" | "gallery" | "post";
 
@@ -50,9 +51,18 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
 
   const key = newKey();
   await getStorage().put(key, output.data, { contentType: "image/webp" });
-  await db.mediaAsset.create({
-    data: { ownerId: actor.id, key, mimeType: "image/webp", sizeBytes: output.info.size, width: output.info.width, height: output.info.height },
-  });
+  try {
+    await db.$transaction(async (tx) => {
+      // An account deleted meanwhile must not get a file its erasure no longer sees.
+      await assertNotDeletedUnderLock(tx, actor.id);
+      await tx.mediaAsset.create({
+        data: { ownerId: actor.id, key, mimeType: "image/webp", sizeBytes: output.info.size, width: output.info.width, height: output.info.height },
+      });
+    });
+  } catch (e) {
+    await getStorage().delete(key).catch(() => {});
+    throw e;
+  }
   return { key, width: output.info.width, height: output.info.height };
 }
 

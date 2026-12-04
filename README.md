@@ -161,7 +161,7 @@ See [Production email](#production-email) for deployment. Expired rate-limit cou
 
 ### Background jobs
 
-Work that need not finish before the response runs in the background: every email (verification, password reset, security alerts, notification digests), follower fan-out when an organization or project posts (every follower, in pages of 500), mention notifications and opportunity match notifications. Jobs live in the Postgres `Job` table (`src/server/jobs`), so there is no extra infrastructure:
+Work that need not finish before the response runs in the background: every email (verification, password reset, security alerts, notification digests), follower fan-out when an organization or project posts (every follower, in pages of 500), mention notifications, opportunity match notifications and erasing the files of deleted accounts. Jobs live in the Postgres `Job` table (`src/server/jobs`), so there is no extra infrastructure:
 
 - **Outbox.** Services call `enqueue(type, payload, { tx })` inside the transaction of the change that causes the job, so a job exists if and only if the change committed. An optional `dedupeKey` makes enqueueing idempotent.
 - **Workers** claim due jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so any number of workers can run without sharing a job. A failed job is retried with exponential backoff and jitter (10 s, 20 s, 40 s, ... up to 1 h) and becomes `DEAD` after `maxAttempts` (default 5). Jobs left `RUNNING` by a crashed worker are released after 5 minutes (checked on every scheduler tick); `DONE` jobs are deleted after 7 days (the `purge-jobs` scheduled task). Handlers are idempotent (a retried notification job skips members already notified).
@@ -178,6 +178,8 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `notification-digest` | hour | Queues notification email digests (`queueNotificationDigests`) |
 | `purge-rate-limits` | hour | Deletes expired rate-limit counters |
 | `purge-jobs` | hour | Deletes `DONE` jobs older than 7 days and dead `scheduled-task` jobs older than 30 days |
+| `reconcile-post-counters` | hour | Recounts the like, comment and share counters of posts touched (`updatedAt`) in the last 2 hours and fixes any that drifted (posts another transaction holds locked are skipped until the next run) |
+| `reconcile-all-post-counters` | day | The same for every post, in chunks of 500, for drift no service touched the post for (moderation, cascades) |
 | `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
 | `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
@@ -187,7 +189,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
 - **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Failures and dead jobs are also handed to the error reporter and exposed as metrics, with alert rules in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02, #44).
+- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04) and orphan-upload reconciliation (#44).
 
 ### Data retention
 
@@ -306,6 +308,15 @@ Only permanent bounces (`permanent: true`) and complaints suppress; soft bounces
 ### Media storage
 
 Uploaded images (photos, covers, logos, gallery and post images) are written through a small storage interface (`src/server/storage/`: `put`, `get`, `delete`, `stat`). Whatever the driver, they are only ever served by `GET /api/media/…`, which checks `canReadMedia` **before** fetching the object and then streams it; the bucket stays private and no public or signed bucket URL is handed out.
+
+When a member deletes their account, their uploads are erased through the same interface: the `MediaAsset` rows go in the deletion transaction, which also writes `erase-media` [background jobs](#background-jobs) that delete the files, so a storage outage is retried with backoff (for about 10 hours) instead of failing the deletion. A dead `erase-media` job (logged as `media.erase_dead`) keeps the keys of the files still to delete. Once the storage is back, queue the dead jobs again (deleting a file that is already gone is not an error):
+
+```sql
+UPDATE "Job" SET status = 'PENDING', attempts = 0, "runAt" = now(), "lastError" = NULL, "updatedAt" = now()
+WHERE type = 'erase-media' AND status = 'DEAD';
+```
+
+Images an organization or project still shows (logos, covers, gallery images, images of its posts) stay, without an owner.
 
 | `STORAGE_DRIVER` | Where files go | Use it for |
 | --- | --- | --- |
