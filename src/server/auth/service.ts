@@ -4,11 +4,12 @@ import type { signupSchema } from "@/lib/validation";
 import { db, type Tx } from "../db";
 import { env } from "../env";
 import { audit } from "../audit";
-import { ConflictError, ForbiddenError, NotFoundError, UnauthenticatedError, ValidationError, isUniqueViolation } from "../errors";
+import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError, isUniqueViolation } from "../errors";
 import { getDummyHash, hashPassword, randomToken, sha256, verifyPassword } from "../security/crypto";
-import { rateLimit, resetRateLimit } from "../security/rate-limit";
+import { RATE_RULES, backoffLimit, rateLimit, resetRateLimit } from "../security/rate-limit";
 import { sendEmail } from "../mail/mailer";
-import { passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "../mail/templates";
+import { logger } from "../logger";
+import { failedLoginsTemplate, passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "../mail/templates";
 import { assertHandleAvailable } from "../handles";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { randomInt } from "node:crypto";
@@ -39,7 +40,9 @@ function usernameCandidate(base: string, attempt: number) {
 }
 
 export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
-  await rateLimit("signup", ctx.ip ?? "unknown");
+  // Without a trusted client address, fall back to a much larger site-wide budget.
+  if (ctx.ip) await rateLimit("signup", ctx.ip);
+  else await rateLimit("signup", "*", RATE_RULES.signupGlobal);
   const email = raw.email.trim().toLowerCase();
   const chosen = raw.username?.trim().toLowerCase();
   const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
@@ -76,17 +79,34 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
 
 // ───────────── Login / sessions ─────────────
 
+/** Per-account login backoff: 30s after the free attempts, doubling up to 1 hour. */
+const LOGIN_BACKOFF = { baseSec: 30, maxSec: 60 * 60 };
+
 export async function authenticate(email: string, password: string, ctx: RequestContext = {}) {
-  const subject = `${email.toLowerCase()}|${ctx.ip ?? "unknown"}`;
+  const account = email.trim().toLowerCase();
+  const subject = `${account}|${ctx.ip ?? "unknown"}`;
   await rateLimit("login", subject);
-  const user = await db.user.findUnique({ where: { email } });
+  // Keyed on the address (not the user) so unknown emails behave the same; no IP involved.
+  const remaining = await backoffLimit("loginAccount", account, LOGIN_BACKOFF).catch((e: unknown) => {
+    if (e instanceof RateLimitError) logger.warn("auth.login_throttled", { emailHash: sha256(account) });
+    throw e;
+  });
+  const user = await db.user.findUnique({ where: { email: account }, include: { profile: true } });
   if (!user || !user.passwordHash || user.status === "DELETED") {
     await verifyPassword(password, await getDummyHash());
+    await audit({ action: "auth.login_failed", entityType: "User", metadata: { emailHash: sha256(account) }, ip: ctx.ip });
     throw new ValidationError("Incorrect email or password.");
   }
   const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) {
     await audit({ actorId: user.id, action: "auth.login_failed", entityType: "User", entityId: user.id, ip: ctx.ip });
+    // Once per streak (the counter only passes zero once), and off the response path so
+    // known and unknown emails keep the same timing.
+    if (remaining === 0) {
+      const tpl = failedLoginsTemplate(user.profile?.displayName ?? user.username);
+      void sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "failed-logins" })
+        .catch((err) => logger.error("mail.failed_logins", { err }));
+    }
     throw new ValidationError("Incorrect email or password.");
   }
   if (user.status === "SUSPENDED") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
@@ -95,6 +115,7 @@ export async function authenticate(email: string, password: string, ctx: Request
     await audit({ actorId: user.id, action: "auth.reactivated", entityType: "User", entityId: user.id, ip: ctx.ip });
   }
   await resetRateLimit("login", subject);
+  await resetRateLimit("loginAccount", account);
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await audit({ actorId: user.id, action: "auth.login", entityType: "User", entityId: user.id, ip: ctx.ip });
   return user;
@@ -220,8 +241,10 @@ export async function verifyEmail(token: string) {
 // ───────────── Password reset / change ─────────────
 
 /** Always resolves without revealing whether the email exists. */
-export async function requestPasswordReset(email: string, ctx: RequestContext = {}) {
-  await rateLimit("passwordReset", `${email}|${ctx.ip ?? "unknown"}`);
+export async function requestPasswordReset(rawEmail: string, ctx: RequestContext = {}) {
+  const email = rawEmail.trim().toLowerCase();
+  if (ctx.ip) await rateLimit("passwordReset", `${email}|${ctx.ip}`);
+  else await rateLimit("passwordReset", `${email}|*`, RATE_RULES.passwordResetAddress);
   const user = await db.user.findUnique({ where: { email }, include: { profile: true } });
   if (!user || user.status === "DELETED" || user.status === "SUSPENDED") return;
   const token = randomToken(32);
@@ -260,6 +283,8 @@ export async function resetPassword(token: string, password: string, ctx: Reques
       include: { profile: true },
     });
   });
+  // The owner proved control of the address: lift any sign-in backoff built up by others.
+  await resetRateLimit("loginAccount", user.email);
   await audit({ actorId: user.id, action: "auth.password_reset", entityType: "User", entityId: user.id, ip: ctx.ip });
   const tpl = passwordChangedTemplate(user.profile?.displayName ?? user.username);
   await sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "password-changed" });
@@ -285,6 +310,7 @@ export async function changePassword(actor: Actor, currentPassword: string, pass
     return tx.user.update({ where: { id: actor.id }, data: { passwordHash }, include: { profile: true } });
   });
   await revokeOtherSessions(actor, currentToken);
+  await resetRateLimit("loginAccount", user.email);
   await audit({ actorId: actor.id, action: "auth.password_changed", entityType: "User", entityId: actor.id });
   const tpl = passwordChangedTemplate(user.profile?.displayName ?? user.username);
   await sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "password-changed" });

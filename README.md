@@ -148,7 +148,7 @@ Weights add up to 100 (required skills 40, availability 15, topics 10, interests
 Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules.
 
 ### Notifications and email
-Services create notifications as side effects of actions. Emails are written to a database **outbox** first; with `SMTP_URL` they are delivered, otherwise they stay readable at `/dev/mailbox` in development. Digests are sent by `npm run notifications:email` or `POST /api/cron/notification-emails` (protected by `CRON_SECRET`).
+Services create notifications as side effects of actions. Emails are written to a database **outbox** first; with `SMTP_URL` they are delivered, otherwise they stay readable at `/dev/mailbox` in development. Digests are sent by `npm run notifications:email` or `POST /api/cron/notification-emails` (protected by `CRON_SECRET`). Expired rate-limit counters are deleted by `POST /api/cron/purge-rate-limits` (same secret); schedule it daily.
 
 ### Protection
 Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
@@ -190,10 +190,11 @@ npm run dev                     # http://localhost:3000
 | `APP_URL` | Public base URL (links in emails, metadata) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
+| `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery (leave `SMTP_URL` empty to use the dev mailbox) |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `LOG_LEVEL` | Structured log level |
-| `CRON_SECRET` | Protects the notification email endpoint |
+| `CRON_SECRET` | Protects the scheduled job endpoints (notification emails, rate-limit purge) |
 
 ### Demo data
 
@@ -266,7 +267,7 @@ docs/                   architecture, phases, audit, security and design referen
 ## Deployment and CI
 
 - `docker compose up --build` starts Postgres, runs migrations once and serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`).
-- For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage), and schedule the notification email job.
+- For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage), and schedule the notification email and rate-limit purge jobs.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests, the production build and the end-to-end suite on every push to `main` and on pull requests.
 
 ---
