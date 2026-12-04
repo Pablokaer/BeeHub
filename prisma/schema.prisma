@@ -343,7 +343,15 @@ enum EmailStatus {
   QUEUED
   SENT
   FAILED
-  LOGGED // no transport configured (development)
+  LOGGED // no transport configured (development) or MAIL_TRANSPORT=log
+  SUPPRESSED // recipient is on the suppression list (hard bounce, complaint or manual); not sent
+  CANCELLED // no longer applicable when its turn came (address changed, already verified, account gone); not sent
+}
+
+enum EmailSuppressionReason {
+  BOUNCE
+  COMPLAINT
+  MANUAL
 }
 
 // ───────────────────────────── Identity & auth ─────────────────────────────
@@ -894,6 +902,7 @@ model Post {
   mentions     Mention[]
 
   @@index([status, createdAt])
+  @@index([opportunityId])
   @@index([authorId, createdAt])
   @@index([organizationId, createdAt])
   @@index([projectId, createdAt])
@@ -1078,13 +1087,17 @@ model Notification {
   /// Snapshot text rendered in the UI (keeps notifications readable if the source changes).
   text           String
   readAt         DateTime?
+  /// QUEUED until a digest claims it (emailOutboxId set), then the digest email's final status.
   emailStatus    EmailStatus?
+  /// The digest email (EmailOutbox row) that claimed this notification; null while unclaimed.
+  emailOutboxId  String?
   createdAt      DateTime         @default(now())
   user           User             @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
   actor          User?            @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([userId, readAt])
   @@index([userId, createdAt])
+  @@index([emailOutboxId])
 }
 
 model NotificationPreference {
@@ -1151,23 +1164,75 @@ model MediaAsset {
   @@index([ownerId])
 }
 
+/// One email. Written when the email is requested (in the same transaction as the change that
+/// causes it) together with a `send-email` job that renders and delivers it (src/server/mail/outbox.ts).
+/// The body is rendered at send time and only stored outside production, so links with tokens are
+/// never at rest in a production database.
 model EmailOutbox {
   id        String      @id @default(cuid())
   to        String
   subject   String
   text      String
+  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest.
   kind      String
+  /// Recipient account the template is rendered for.
+  userId    String?
   status    EmailStatus @default(QUEUED)
+  /// Last delivery error, sanitized (no addresses, URLs or tokens).
   error     String?
   createdAt DateTime    @default(now())
   sentAt    DateTime?
 
   @@index([createdAt])
   @@index([to])
+  @@index([userId, status])
+}
+
+/// Addresses we must not send to again. Lowercased and unique.
+model EmailSuppression {
+  id        String                 @id @default(cuid())
+  address   String                 @unique
+  reason    EmailSuppressionReason
+  source    String
+  createdAt DateTime               @default(now())
 }
 
 model RateLimit {
   key         String   @id
   count       Int
   windowStart DateTime
+
+  @@index([windowStart])
+}
+
+// ───────────────────────────── Background jobs ─────────────────────────────
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  DEAD
+}
+
+/// Postgres-backed job queue (src/server/jobs). Rows are written in the same transaction as the
+/// domain change (outbox) and claimed by workers with FOR UPDATE SKIP LOCKED. FAILED means "will
+/// retry at runAt"; DEAD means maxAttempts was reached.
+model Job {
+  id          String    @id @default(cuid())
+  type        String
+  payload     Json
+  status      JobStatus @default(PENDING)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  lockedBy    String?
+  lastError   String?
+  /// Optional idempotency key: a second enqueue with the same key is ignored while the row exists.
+  dedupeKey   String?   @unique
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
 }

@@ -8,14 +8,19 @@ import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
 import { blockedUserIds, getOrgRole, getProjectRole, hasRank, isBlockedEitherWay, resolveActingAs } from "./authz";
 import { resolveHandles, type HandleTarget } from "./handles";
-import { notify } from "./notifications";
+import { alreadyNotified, notify, notifyBulk } from "./notifications";
+import { enqueue, flushInlineJobs } from "./jobs/queue";
+import type { JobPayloads } from "./jobs/types";
 import { rateLimit } from "./security/rate-limit";
 import { setPostTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
 
-const MAX_ENTITY_FANOUT = 500;
+/** Followers notified per background job; the job enqueues the next page until all are reached. */
+export const FOLLOWER_FANOUT_PAGE_SIZE = 500;
+/** At most this many people are notified of the mentions in one post or comment (anti-spam). */
+const MAX_MENTION_RECIPIENTS = 50;
 
 const postCore = {
   id: true,
@@ -152,16 +157,36 @@ async function storeMentions(tx: Tx, container: { postId: string } | { commentId
   return targets;
 }
 
-async function notifyMentions(actor: Actor, targets: HandleTarget[], href: string, text: string) {
+/** Queues the MENTION notifications for resolved targets, in the transaction that stored the mentions. */
+async function enqueueMentions(tx: Tx, source: JobPayloads["notify-mentions"]["source"], actor: Actor, targets: HandleTarget[], href: string, text: string) {
+  if (targets.length === 0) return;
+  await enqueue("notify-mentions", { source, actorId: actor.id, targets: targets.map((t) => ({ kind: t.kind, id: t.id })), href, text }, { tx });
+}
+
+/** Whether the post or comment holding the mentions is still published (and, for a comment, its post too). */
+async function mentionSourceVisible(source: JobPayloads["notify-mentions"]["source"]) {
+  if ("postId" in source) {
+    const p = await db.post.findUnique({ where: { id: source.postId }, select: { status: true } });
+    return p?.status === "PUBLISHED";
+  }
+  const c = await db.comment.findUnique({ where: { id: source.commentId }, select: { status: true, post: { select: { status: true } } } });
+  return c?.status === "PUBLISHED" && c.post.status === "PUBLISHED";
+}
+
+/** Job handler: notifies mentioned members and the admins of mentioned organizations and projects. */
+export async function deliverMentionNotifications({ source, actorId, targets, href, text }: JobPayloads["notify-mentions"]) {
+  if (!(await mentionSourceVisible(source))) return; // deleted or removed before the job ran
   const recipients = new Set<string>();
   for (const t of targets) {
     if (t.kind === "user") recipients.add(t.id);
     else for (const id of await entityAdmins(t.kind === "org" ? { organizationId: t.id } : { projectId: t.id })) recipients.add(id);
   }
-  recipients.delete(actor.id);
-  for (const userId of [...recipients].slice(0, 50)) {
-    if (await isBlockedEitherWay(actor.id, userId)) continue;
-    await notify({ userId, type: "MENTION", actorId: actor.id, href, text });
+  recipients.delete(actorId);
+  const capped = [...recipients].slice(0, MAX_MENTION_RECIPIENTS);
+  const done = await alreadyNotified("MENTION", href, capped);
+  for (const userId of capped) {
+    if (done.has(userId) || (await isBlockedEitherWay(actorId, userId))) continue;
+    await notify({ userId, type: "MENTION", actorId, href, text });
   }
 }
 
@@ -185,6 +210,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
   }
 
   const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
+  const name = me?.displayName ?? "Someone";
   let post;
   try {
     post = await db.$transaction(async (tx) => {
@@ -204,33 +230,58 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
       if (repostOf) await tx.post.update({ where: { id: repostOf.id }, data: { shareCount: { increment: 1 } } });
       await setPostTags(p.id, extractHashtags(input.body), tx);
       const targets = await storeMentions(tx, { postId: p.id }, extractMentions(input.body));
-      return { ...p, targets };
+      // Outbox: the notification jobs commit (or roll back) with the post.
+      await enqueueMentions(tx, { postId: p.id }, actor, targets, `/posts/${p.id}`, `${name} mentioned you: “${truncate(input.body, 80)}”`);
+      if (acting.kind !== "user") {
+        const entity = acting.kind === "org" ? { kind: "org" as const, organizationId: acting.organizationId } : { kind: "project" as const, projectId: acting.projectId };
+        await enqueue("notify-entity-followers", { postId: p.id, actorId: actor.id, entity }, { tx, dedupeKey: `entity-followers:${p.id}:` });
+      }
+      return p;
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ConflictError("You've already shared this post.");
     throw e;
   }
 
-  const name = me?.displayName ?? "Someone";
   if (repostOf && repostOf.authorId !== actor.id) {
     await notify({ userId: repostOf.authorId, type: "POST_SHARE", actorId: actor.id, href: `/posts/${post.id}`, text: `${name} shared your post.` });
   }
-  await notifyMentions(actor, post.targets, `/posts/${post.id}`, `${name} mentioned you: “${truncate(input.body, 80)}”`);
-  if (acting.kind !== "user") await notifyEntityFollowers(actor, acting, post.id);
+  await flushInlineJobs();
   return post;
 }
 
-async function notifyEntityFollowers(actor: Actor, acting: { kind: "org"; organizationId: string } | { kind: "project"; projectId: string }, postId: string) {
-  const where = acting.kind === "org" ? { organizationId: acting.organizationId } : { projectId: acting.projectId };
-  const [entity, followers] = await Promise.all([
-    acting.kind === "org"
-      ? db.organization.findUnique({ where: { id: acting.organizationId }, select: { name: true } })
-      : db.project.findUnique({ where: { id: acting.projectId }, select: { name: true } }),
-    db.follow.findMany({ where: { ...where, status: "ACTIVE", follower: { status: "ACTIVE" } }, select: { followerId: true }, take: MAX_ENTITY_FANOUT }),
+/**
+ * Job handler: notifies one page of an organization's or project's active followers that it posted,
+ * then queues the next page, so every follower is reached however many there are.
+ */
+export async function deliverEntityFollowerNotifications(payload: JobPayloads["notify-entity-followers"]) {
+  const { postId, actorId, entity, after } = payload;
+  const post = await db.post.findUnique({ where: { id: postId }, select: { status: true } });
+  if (!post || post.status !== "PUBLISHED") return; // deleted or removed before the job ran
+  const where = entity.kind === "org" ? { organizationId: entity.organizationId } : { projectId: entity.projectId };
+  const [page, owner] = await Promise.all([
+    db.follow.findMany({
+      where: { ...where, status: "ACTIVE", follower: { status: "ACTIVE" }, ...(after ? { followerId: { gt: after } } : {}) },
+      orderBy: { followerId: "asc" },
+      take: FOLLOWER_FANOUT_PAGE_SIZE,
+      select: { followerId: true },
+    }),
+    entity.kind === "org"
+      ? db.organization.findUnique({ where: { id: entity.organizationId }, select: { name: true } })
+      : db.project.findUnique({ where: { id: entity.projectId }, select: { name: true } }),
   ]);
-  for (const f of followers) {
-    await notify({ userId: f.followerId, type: "ENTITY_UPDATE", actorId: actor.id, href: `/posts/${postId}`, text: `${entity?.name ?? "A page you follow"} posted an update.` });
+  if (page.length === FOLLOWER_FANOUT_PAGE_SIZE) {
+    // Queued before this page's notifications and keyed by cursor, so a retry never queues it twice.
+    const next = page[page.length - 1]!.followerId;
+    await enqueue("notify-entity-followers", { ...payload, after: next }, { dedupeKey: `entity-followers:${postId}:${next}` });
   }
+  const href = `/posts/${postId}`;
+  const ids = page.map((f) => f.followerId);
+  const done = await alreadyNotified("ENTITY_UPDATE", href, ids);
+  await notifyBulk(
+    { type: "ENTITY_UPDATE", actorId, href, text: `${owner?.name ?? "A page you follow"} posted an update.` },
+    ids.filter((id) => !done.has(id)),
+  );
 }
 
 async function canModeratePost(actor: Actor, p: { authorId: string; projectId: string | null; organizationId: string | null }) {
@@ -251,10 +302,19 @@ export async function deletePost(actor: Actor, postId: string) {
   if (p.authorId !== actor.id) await audit({ actorId: actor.id, action: "post.deleted_by_admin", entityType: "Post", entityId: p.id });
 }
 
-export async function getPost(viewer: Viewer | null, postId: string) {
+/**
+ * The post `postId` if `viewer` may open it: staff see everything not deleted, others only
+ * visible posts by authors they haven't blocked (or been blocked by). Shared by the post page
+ * and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export async function viewablePostWhere(viewer: Pick<Viewer, "id" | "role"> | null, postId: string): Promise<Prisma.PostWhereInput> {
+  if (isStaff(viewer)) return { id: postId, status: { not: "DELETED" } };
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
-  const where: Prisma.PostWhereInput = isStaff(viewer) ? { id: postId, status: { not: "DELETED" } } : { id: postId, ...visiblePostWhere(blocked) };
-  const p = await db.post.findFirst({ where, select: postSelect });
+  return { id: postId, ...visiblePostWhere(blocked) };
+}
+
+export async function getPost(viewer: Viewer | null, postId: string) {
+  const p = await db.post.findFirst({ where: await viewablePostWhere(viewer, postId), select: postSelect });
   if (!p) return null;
   const [hydrated] = await hydratePosts(viewer, [p]);
   return hydrated;
@@ -320,32 +380,34 @@ export async function addComment(actor: Actor, input: { postId: string; parentId
   }
   // One level of threading: replies to replies attach to the top-level comment.
   const parentId = parent ? parent.parentId ?? parent.id : null;
+  const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
+  const name = me?.displayName ?? "Someone";
+  // Notify the comment being answered and the author who started the thread.
+  const threadStarter = parent?.parentId
+    ? (await db.comment.findUnique({ where: { id: parent.parentId }, select: { authorId: true } }))?.authorId
+    : null;
+  // Members who get a comment or reply notification below are not notified of a mention as well.
+  const commentNotified = new Set([actor.id, post.authorId, ...(parent ? [parent.authorId] : []), ...(threadStarter ? [threadStarter] : [])]);
   const comment = await db.$transaction(async (tx) => {
     const c = await tx.comment.create({ data: { postId: post.id, authorId: actor.id, parentId, body: input.body } });
     await tx.post.update({ where: { id: post.id }, data: { commentCount: { increment: 1 } } });
     const targets = await storeMentions(tx, { commentId: c.id }, extractMentions(input.body));
-    return { ...c, targets };
+    const mentioned = targets.filter((t) => !(t.kind === "user" && commentNotified.has(t.id)));
+    await enqueueMentions(tx, { commentId: c.id }, actor, mentioned, `/posts/${post.id}#c-${c.id}`, `${name} mentioned you in a comment.`);
+    return c;
   });
-  const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
-  const name = me?.displayName ?? "Someone";
   const href = `/posts/${post.id}#c-${comment.id}`;
   const notified = new Set<string>([actor.id]);
   if (!notified.has(post.authorId)) {
     await notify({ userId: post.authorId, type: "POST_COMMENT", actorId: actor.id, href, text: `${name} commented: “${truncate(input.body, 80)}”` });
     notified.add(post.authorId);
   }
-  if (parent) {
-    // Notify the comment being answered and the author who started the thread.
-    const threadStarter = parent.parentId
-      ? (await db.comment.findUnique({ where: { id: parent.parentId }, select: { authorId: true } }))?.authorId
-      : null;
-    for (const userId of [parent.authorId, threadStarter]) {
-      if (!userId || notified.has(userId)) continue;
-      await notify({ userId, type: "COMMENT_REPLY", actorId: actor.id, href, text: `${name} replied: “${truncate(input.body, 80)}”` });
-      notified.add(userId);
-    }
+  for (const userId of [parent?.authorId, threadStarter]) {
+    if (!userId || notified.has(userId)) continue;
+    await notify({ userId, type: "COMMENT_REPLY", actorId: actor.id, href, text: `${name} replied: “${truncate(input.body, 80)}”` });
+    notified.add(userId);
   }
-  await notifyMentions(actor, comment.targets.filter((t) => !(t.kind === "user" && notified.has(t.id))), href, `${name} mentioned you in a comment.`);
+  await flushInlineJobs();
   return comment;
 }
 

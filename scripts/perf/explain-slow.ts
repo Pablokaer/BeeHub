@@ -50,7 +50,10 @@ async function main() {
     await fn(); // second run: warm cache, this is the one we keep timings for
   };
   await run("feed-latest-heavy", () => getFeed(heavy, { mode: "latest" }));
-  await run("feed-latest-p20", () => getFeed(median, { mode: "latest", page: 20 }));
+  currentLabel = "feed-latest-p20-walk";
+  let latestP20: string | undefined;
+  for (let p = 1; p < 20; p++) latestP20 = (await getFeed(median, { mode: "latest", cursor: latestP20 })).nextCursor ?? undefined;
+  await run("feed-latest-p20", () => getFeed(median, { mode: "latest", cursor: latestP20 }));
   await run("feed-for-you-heavy", () => getFeed(heavy, { mode: "for-you" }));
   await run("search-posts-q", () => search.searchPosts(median, { q: "react" }));
   await run("search-posts-tag", () => search.searchPosts(median, { tag: "react" }));

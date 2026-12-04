@@ -3,7 +3,7 @@ import { db } from "@/server/db";
 import { blockUser } from "@/server/social/graph";
 import { createPost, deletePost, listPostsFor, visiblePostWhere } from "@/server/posts";
 import { createProject } from "@/server/projects";
-import { POST_COUNT_CAP, searchPosts } from "@/server/search";
+import { searchPosts } from "@/server/search";
 import { createUser, resetDb, viewerOf } from "../helpers";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
@@ -36,7 +36,7 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     expect(row.createdAt.getTime()).toBe(tagged.createdAt.getTime());
   });
 
-  it("matches whole words with websearch syntax, newest first, with totals and pages", async () => {
+  it("matches whole words with websearch syntax, newest first, with has-more pages", async () => {
     const ana = await createUser();
     const a = await createPost(ana, post("Looking for a React developer for our climate app"));
     const b = await createPost(ana, post("Climate data pipeline in Rust #OpenSource"));
@@ -51,11 +51,11 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     // Tag names are part of the document.
     expect(ids(await searchPosts(null, { q: "opensource" }))).toEqual([b.id]);
     // Terms shorter than two characters mean "no text filter", as before.
-    expect((await searchPosts(null, { q: " a " })).total).toBe(3);
+    expect((await searchPosts(null, { q: " a " })).items).toHaveLength(3);
 
     const all = await searchPosts(null, {});
     expect(ids(all)).toEqual([c.id, b.id, a.id]);
-    expect(all).toMatchObject({ total: 3, page: 1, pageCount: 1 });
+    expect(all).toMatchObject({ page: 1, hasMore: false });
     expect((await searchPosts(null, { q: "climate", page: 2 })).items).toEqual([]);
   });
 
@@ -78,10 +78,10 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
 
     const tagged = await searchPosts(null, { tag: "rust" });
     expect(ids(tagged)).toEqual([fourth.id, second.id, first.id]);
-    expect(tagged.total).toBe(3);
+    expect(tagged.hasMore).toBe(false);
     expect(ids(await searchPosts(null, { tag: "rust", q: "two" }))).toEqual([second.id]);
-    expect((await searchPosts(null, { tag: "!!" })).total).toBe(0);
-    expect((await searchPosts(null, { tag: "unknown" })).total).toBe(0);
+    expect((await searchPosts(null, { tag: "!!" })).items).toEqual([]);
+    expect((await searchPosts(null, { tag: "unknown" })).items).toEqual([]);
 
     const page1 = await listPostsFor(null, { tagSlug: "rust" }, { take: 2 });
     expect(page1.items.map((p) => p.id)).toEqual([fourth.id, second.id]);
@@ -91,14 +91,17 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     expect(page2.nextCursor).toBeNull();
   });
 
-  it("caps the total instead of counting every match", async () => {
+  it("reports hasMore from one look-ahead row instead of counting every match", async () => {
     const ana = await createUser();
     await db.$executeRaw`INSERT INTO "Post" (id, "authorId", body, "updatedAt")
-      SELECT 'bulk' || i, ${ana.id}, 'common words everywhere', now() FROM generate_series(1, ${POST_COUNT_CAP + 5}) i`;
+      SELECT 'bulk' || i, ${ana.id}, 'common words everywhere', now() FROM generate_series(1, 25) i`;
     const r = await searchPosts(null, { q: "common" });
-    expect(r).toMatchObject({ total: POST_COUNT_CAP, capped: true, pageCount: POST_COUNT_CAP / 20 });
+    expect(r).toMatchObject({ page: 1, hasMore: true });
     expect(r.items).toHaveLength(20);
-    expect(await searchPosts(null, { q: "common zzqx" })).toMatchObject({ total: 0, capped: false });
+    const last = await searchPosts(null, { q: "common", page: 2 });
+    expect(last).toMatchObject({ page: 2, hasMore: false });
+    expect(last.items).toHaveLength(5);
+    expect(await searchPosts(null, { q: "common zzqx" })).toMatchObject({ items: [], hasMore: false });
   });
 
   it("applies the same visibility rules as visiblePostWhere", async () => {
