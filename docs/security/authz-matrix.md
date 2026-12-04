@@ -76,7 +76,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | ID | Action | ANON | UNV | MBR (on self) | Other user's resource | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- |
 | AUTH-10 | Change password (needs current password) | 401 | A | A | — (always `actor.id`) | `src/app/actions/settings.ts:86`; `service.ts:233-242 (changePassword)` |
-| AUTH-11 | Change email (needs current password; clears verification) | 401 | A | A | — | `settings.ts:95`; `service.ts:244-256 (changeEmail)` |
+| AUTH-11 | Request an email change (needs current password; applied only when confirmed from the new address, which revokes other sessions; the old address can revert it) | 401 | A | A | — | `settings.ts (changeEmailAction)`; `service.ts (changeEmail, confirmEmailChange, revertEmailChange)` |
 | AUTH-12 | List sessions | 401 | A | A (own only) | N | `service.ts:131-137 (listSessions)` scoped by `userId` |
 | AUTH-13 | Revoke a session by id | 401 | A | A | N (no-op: `deleteMany` scoped to `userId`) | `settings.ts:105`; `service.ts:139-142 (revokeSession)` |
 | AUTH-14 | Revoke all other sessions | 401 | A | A | — | `settings.ts:114`; `service.ts:144-148` |
