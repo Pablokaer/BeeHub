@@ -46,7 +46,8 @@ test("cross-site uploads are rejected", async ({ request }) => {
 for (const path of ["/", "/login", "/signup", "/opportunities", "/discover"]) {
   test(`no serious accessibility violations on ${path}`, async ({ page }) => {
     await page.goto(path);
-    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    // wcag22aa adds target-size (2.5.8): every pointer target is at least 24 x 24 px or spaced apart.
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
     const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`)).toEqual([]);
   });
