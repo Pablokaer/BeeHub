@@ -1,9 +1,8 @@
 import "server-only";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { FEED_CONFIG } from "@/config/feed";
 import { db } from "./db";
 import { blockedUserIds } from "./authz";
-import { connectionIds } from "./social/graph";
 import { hydratePosts, postSelect, visiblePostWhere, type PostRow } from "./posts";
 import type { Viewer } from "./auth/types";
 
@@ -12,6 +11,7 @@ type ProfileTagSource = keyof typeof FEED_CONFIG.profileMatch.source;
 /** Everything the ranker knows about the viewer's graph and interests. */
 export type FeedContext = {
   viewerId: string;
+  /** Connections and people followed, among the authors being ranked only (see addAuthorTies). */
   connections: Set<string>;
   followedUsers: Set<string>;
   followedProjects: Set<string>;
@@ -107,10 +107,13 @@ export class RuleBasedRanker implements FeedRanker {
   }
 }
 
+/**
+ * The viewer's teams, followed projects/orgs and profile tags. Ties to people (connections, people
+ * followed) are looked up later for the candidates' authors only, so a large network is never loaded.
+ */
 async function buildContext(viewerId: string): Promise<FeedContext> {
-  const [connections, follows, projects, orgs, userTags] = await Promise.all([
-    connectionIds(viewerId),
-    db.follow.findMany({ where: { followerId: viewerId, status: "ACTIVE" }, select: { userId: true, projectId: true, organizationId: true } }),
+  const [follows, projects, orgs, userTags] = await Promise.all([
+    db.follow.findMany({ where: { followerId: viewerId, status: "ACTIVE", userId: null }, select: { projectId: true, organizationId: true } }),
     db.projectMember.findMany({ where: { userId: viewerId }, select: { projectId: true } }),
     db.organizationMember.findMany({ where: { userId: viewerId }, select: { organizationId: true } }),
     db.userTag.findMany({ where: { userId: viewerId }, select: { tagId: true, kind: true } }),
@@ -128,8 +131,8 @@ async function buildContext(viewerId: string): Promise<FeedContext> {
   for (const t of projectTags) put(t.tagId, "project");
   return {
     viewerId,
-    connections: new Set(connections),
-    followedUsers: new Set(follows.flatMap((f) => (f.userId ? [f.userId] : []))),
+    connections: new Set(),
+    followedUsers: new Set(),
     followedProjects: new Set(follows.flatMap((f) => (f.projectId ? [f.projectId] : []))),
     followedOrgs: new Set(follows.flatMap((f) => (f.organizationId ? [f.organizationId] : []))),
     teamProjects: new Set(projects.map((p) => p.projectId)),
@@ -137,6 +140,21 @@ async function buildContext(viewerId: string): Promise<FeedContext> {
     profileTags,
     now: new Date(),
   };
+}
+
+/** Fills in which of these authors the viewer is connected with or follows. */
+async function addAuthorTies(ctx: FeedContext, authorIds: string[]) {
+  if (authorIds.length === 0) return;
+  const viewerId = ctx.viewerId;
+  const [connections, follows] = await Promise.all([
+    db.connection.findMany({
+      where: { status: "ACCEPTED", OR: [{ userAId: viewerId, userBId: { in: authorIds } }, { userBId: viewerId, userAId: { in: authorIds } }] },
+      select: { userAId: true, userBId: true },
+    }),
+    db.follow.findMany({ where: { followerId: viewerId, status: "ACTIVE", userId: { in: authorIds } }, select: { userId: true } }),
+  ]);
+  for (const c of connections) ctx.connections.add(c.userAId === viewerId ? c.userBId : c.userAId);
+  for (const f of follows) if (f.userId) ctx.followedUsers.add(f.userId);
 }
 
 const candidateSelect = {
@@ -147,15 +165,101 @@ const candidateSelect = {
 
 export type FeedMode = "for-you" | "latest";
 
-/** Posts from the viewer's network: connections, people followed, and projects/orgs followed or joined. */
-function networkWhere(viewerId: string, ctx: FeedContext): Prisma.PostWhereInput {
-  return {
-    OR: [
-      { authorId: { in: [viewerId, ...ctx.connections, ...ctx.followedUsers] }, projectId: null, organizationId: null },
-      { projectId: { in: [...ctx.followedProjects, ...ctx.teamProjects] } },
-      { organizationId: { in: [...ctx.followedOrgs, ...ctx.teamOrgs] } },
-    ],
-  };
+/** A post's position in reverse-chronological order: where a Latest page continues. */
+type PostKey = { createdAt: Date; id: string };
+
+/*
+ * The viewer's network, as SQL over Connection, Follow and the membership tables, so its size never
+ * turns into bind parameters. Each yields one id column.
+ */
+const networkPeople = (v: string) => Prisma.sql`
+  SELECT ${v}::text AS id
+  UNION SELECT "userBId" FROM "Connection" WHERE "userAId" = ${v} AND status = 'ACCEPTED'
+  UNION SELECT "userAId" FROM "Connection" WHERE "userBId" = ${v} AND status = 'ACCEPTED'
+  UNION SELECT "userId" FROM "Follow" WHERE "followerId" = ${v} AND status = 'ACTIVE' AND "userId" IS NOT NULL`;
+const networkProjects = (v: string) => Prisma.sql`
+  SELECT "projectId" AS id FROM "Follow" WHERE "followerId" = ${v} AND status = 'ACTIVE' AND "projectId" IS NOT NULL
+  UNION SELECT "projectId" FROM "ProjectMember" WHERE "userId" = ${v}`;
+const networkOrgs = (v: string) => Prisma.sql`
+  SELECT "organizationId" AS id FROM "Follow" WHERE "followerId" = ${v} AND status = 'ACTIVE' AND "organizationId" IS NOT NULL
+  UNION SELECT "organizationId" FROM "OrganizationMember" WHERE "userId" = ${v}`;
+
+type Bounds = { since?: Date; until?: Date; before?: PostKey };
+
+/** The author of `authorCol` is active and neither blocks nor is blocked by the viewer (see visiblePostWhere). */
+const visibleAuthorSql = (v: string, authorCol: Prisma.Sql) => Prisma.sql`
+  EXISTS (SELECT 1 FROM "User" u WHERE u.id = ${authorCol} AND u.status = 'ACTIVE')
+  AND NOT EXISTS (SELECT 1 FROM "Block" b WHERE (b."blockerId" = ${v} AND b."blockedId" = ${authorCol}) OR (b."blockerId" = ${authorCol} AND b."blockedId" = ${v}))`;
+
+/** A published post `p` inside the time bounds. */
+const publishedInSql = (bounds: Bounds) => Prisma.sql`p.status = 'PUBLISHED'
+  ${bounds.since ? Prisma.sql`AND p."createdAt" >= ${bounds.since}` : Prisma.empty}
+  ${bounds.until ? Prisma.sql`AND p."createdAt" <= ${bounds.until}` : Prisma.empty}
+  ${bounds.before ? Prisma.sql`AND (p."createdAt", p.id) < (${bounds.before.createdAt}, ${bounds.before.id})` : Prisma.empty}`;
+
+/** visiblePostWhere for the viewer, plus the time bounds, as a condition on `p`. */
+const visiblePostSql = (v: string, bounds: Bounds) => Prisma.sql`${publishedInSql(bounds)}
+  AND ${visibleAuthorSql(v, Prisma.raw('p."authorId"'))}
+  AND (p."projectId" IS NULL OR EXISTS (SELECT 1 FROM "Project" pr WHERE pr.id = p."projectId" AND pr.status = 'ACTIVE' AND pr.visibility = 'PUBLIC'))
+  AND (p."organizationId" IS NULL OR EXISTS (SELECT 1 FROM "Organization" o WHERE o.id = p."organizationId" AND o.status = 'ACTIVE'))`;
+
+/**
+ * Ids of the newest visible posts from the viewer's network (connections, people followed, and
+ * projects/orgs followed or joined), newest first, inside the bounds. A small network is read source
+ * by source from the per-source indexes; a large one walks the newest posts, at most
+ * FEED_CONFIG.networkScanDays back from the top of the page, and tests each against the network (see
+ * FEED_CONFIG.networkPerSourceMax).
+ */
+async function networkPostIds(viewerId: string, take: number, bounds: Bounds = {}) {
+  const max = FEED_CONFIG.networkPerSourceMax;
+  const [{ n }] = await db.$queryRaw<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM (
+      (${networkPeople(viewerId)}) UNION ALL (${networkProjects(viewerId)}) UNION ALL (${networkOrgs(viewerId)}) LIMIT ${max + 1}
+    ) s`;
+  const visible = visiblePostSql(viewerId, bounds);
+  // The walk is bounded in time (FEED_CONFIG.networkScanDays) from the top of the page.
+  const top = bounds.before?.createdAt ?? bounds.until ?? new Date();
+  const floor = new Date(top.getTime() - FEED_CONFIG.networkScanDays * 86400 * 1000);
+  const walkVisible = visiblePostSql(viewerId, { ...bounds, since: bounds.since && bounds.since > floor ? bounds.since : floor });
+  const order = Prisma.sql`ORDER BY p."createdAt" DESC, p.id DESC LIMIT ${take}`;
+  // Per source, the (…, createdAt) index alone gives the order; WITH TIES keeps every post tied with
+  // the last one, so the outer sort by (createdAt, id) still sees the right posts. Sorting by id here
+  // too would make each source read all its posts, and the plan cost would turn on JIT compilation.
+  const perSource = Prisma.sql`ORDER BY p."createdAt" DESC FETCH FIRST (${take}) ROWS WITH TIES`;
+  const rows =
+    n <= max
+      ? await db.$queryRaw<{ id: string }[]>`
+          SELECT x.id FROM (
+            SELECT p.* FROM (${networkPeople(viewerId)}) s CROSS JOIN LATERAL (
+              SELECT p.id, p."createdAt" FROM "Post" p
+              WHERE p."authorId" = s.id AND p."projectId" IS NULL AND p."organizationId" IS NULL
+                AND ${publishedInSql(bounds)} ${perSource}) p
+            WHERE ${visibleAuthorSql(viewerId, Prisma.raw("s.id"))}
+            UNION
+            SELECT p.* FROM (${networkProjects(viewerId)}) s CROSS JOIN LATERAL (
+              SELECT p.id, p."createdAt" FROM "Post" p WHERE p."projectId" = s.id AND ${visible} ${perSource}) p
+            UNION -- Post_single_entity already keeps a post to one source; UNION keeps ids unique regardless
+            SELECT p.* FROM (${networkOrgs(viewerId)}) s CROSS JOIN LATERAL (
+              SELECT p.id, p."createdAt" FROM "Post" p WHERE p."organizationId" = s.id AND ${visible} ${perSource}) p
+          ) x ORDER BY x."createdAt" DESC, x.id DESC LIMIT ${take}`
+      : // EXISTS rather than IN (subquery): every test can fall back to a key lookup, so Postgres never has to
+        // rescan the network for each post when it is too big to hash.
+        await db.$queryRaw<{ id: string }[]>`
+          SELECT p.id FROM "Post" p
+          WHERE ${walkVisible} AND (
+            (p."projectId" IS NULL AND p."organizationId" IS NULL AND (
+              p."authorId" = ${viewerId}
+              OR EXISTS (SELECT 1 FROM "Connection" c WHERE c."userAId" = ${viewerId} AND c."userBId" = p."authorId" AND c.status = 'ACCEPTED')
+              OR EXISTS (SELECT 1 FROM "Connection" c WHERE c."userAId" = p."authorId" AND c."userBId" = ${viewerId} AND c.status = 'ACCEPTED')
+              OR EXISTS (SELECT 1 FROM "Follow" f WHERE f."followerId" = ${viewerId} AND f."userId" = p."authorId" AND f.status = 'ACTIVE')))
+            OR (p."projectId" IS NOT NULL AND (
+              EXISTS (SELECT 1 FROM "Follow" f WHERE f."followerId" = ${viewerId} AND f."projectId" = p."projectId" AND f.status = 'ACTIVE')
+              OR EXISTS (SELECT 1 FROM "ProjectMember" m WHERE m."projectId" = p."projectId" AND m."userId" = ${viewerId})))
+            OR (p."organizationId" IS NOT NULL AND (
+              EXISTS (SELECT 1 FROM "Follow" f WHERE f."followerId" = ${viewerId} AND f."organizationId" = p."organizationId" AND f.status = 'ACTIVE')
+              OR EXISTS (SELECT 1 FROM "OrganizationMember" m WHERE m."organizationId" = p."organizationId" AND m."userId" = ${viewerId}))))
+          ${order}`;
+  return rows.map((r) => r.id);
 }
 
 /**
@@ -208,7 +312,7 @@ async function forYouCandidateIds(viewerId: string, ctx: FeedContext, blocked: s
   const none = Promise.resolve([] as string[]);
 
   const [network, tagged, opportunities, trending, fresh] = await Promise.all([
-    newest(networkWhere(viewerId, ctx), cap.network),
+    networkPostIds(viewerId, cap.network, { since: window.gte, until: at }),
     tagIds.length ? newest({ tags: { some: { tagId: { in: tagIds } } } }, cap.profileTags) : none,
     tagIds.length
       ? db.opportunity
@@ -247,6 +351,7 @@ async function getForYouFeed(viewer: Viewer, ctx: FeedContext, blocked: string[]
     where: { AND: [{ id: { in: ids } }, visiblePostWhere(blocked)] },
     select: candidateSelect,
   })) as unknown as CandidateRow[];
+  await addAuthorTies(ctx, [...new Set(rows.map((r) => r.authorId))]);
 
   const scored = rows.map((r): Scored => ({ row: r, ...ranker.score(r, ctx) })).sort((a, b) => byRank(rankKey(a), rankKey(b)));
   const rest = cursor ? scored.filter((s) => byRank(cursor, rankKey(s)) < 0) : scored;
@@ -273,30 +378,54 @@ async function getForYouFeed(viewer: Viewer, ctx: FeedContext, blocked: string[]
   };
 }
 
-/**
- * "For you": see getForYouFeed; pass back `nextCursor` as `cursor` for the next page.
- * "Latest": the viewer's network and follows in reverse-chronological order, by page number.
- */
-export async function getFeed(
-  viewer: Viewer,
-  opts: { mode?: FeedMode; page?: number; cursor?: string } = {},
-  ranker: FeedRanker = new RuleBasedRanker(),
-) {
-  const mode = opts.mode ?? "for-you";
-  const [ctx, blocked] = await Promise.all([buildContext(viewer.id), blockedUserIds(viewer.id)]);
-  if (mode === "for-you") return getForYouFeed(viewer, ctx, blocked, opts.cursor, ranker);
+function encodeLatestCursor(k: PostKey) {
+  return Buffer.from(JSON.stringify([k.createdAt.getTime(), k.id])).toString("base64url");
+}
 
-  const page = Math.max(1, opts.page ?? 1);
+/** Null (start from the first page) unless the cursor is a well-formed [createdAt ms, id] no later than tomorrow. */
+function decodeLatestCursor(raw: string | undefined, now: Date): PostKey | null {
+  if (!raw || raw.length > 256) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+    const [createdAt, id] = parsed as unknown[];
+    if (typeof createdAt !== "number" || !Number.isSafeInteger(createdAt)) return null;
+    if (createdAt < 0 || createdAt > now.getTime() + 86400 * 1000) return null;
+    if (typeof id !== "string" || id.length === 0 || id.length > 64) return null;
+    return { createdAt: new Date(createdAt), id };
+  } catch {
+    return null;
+  }
+}
+
+/** "Latest": the viewer's network, newest first, continuing after the cursor's post. */
+async function getLatestFeed(viewer: Viewer, rawCursor: string | undefined) {
   const size = FEED_CONFIG.pageSize;
-  const rows = await db.post.findMany({
-    where: { AND: [visiblePostWhere(blocked), networkWhere(viewer.id, ctx)] },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    skip: (page - 1) * size,
-    take: size + 1,
-    select: postSelect,
-  });
-  const items = await hydratePosts(viewer, rows.slice(0, size));
-  return { items: items.map((p) => ({ post: p, reason: null as string | null })), hasMore: rows.length > size, nextCursor: null as string | null, mode };
+  const before = decodeLatestCursor(rawCursor, new Date()) ?? undefined;
+  const ids = await networkPostIds(viewer.id, size + 1, { before });
+  const page = ids.slice(0, size);
+  const rows = await db.post.findMany({ where: { id: { in: page } }, select: postSelect });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const ordered = page.flatMap((id) => byId.get(id) ?? []);
+  const items = await hydratePosts(viewer, ordered);
+  const last = ordered.at(-1);
+  const hasMore = ids.length > size;
+  return {
+    items: items.map((p) => ({ post: p, reason: null as string | null })),
+    hasMore,
+    nextCursor: hasMore && last ? encodeLatestCursor(last) : null,
+    mode: "latest" as FeedMode,
+  };
+}
+
+/**
+ * "For you" (see getForYouFeed) or "Latest" (see getLatestFeed). Both continue from an opaque cursor:
+ * pass back `nextCursor` as `cursor` for the next page. A malformed cursor starts from the first page.
+ */
+export async function getFeed(viewer: Viewer, opts: { mode?: FeedMode; cursor?: string } = {}, ranker: FeedRanker = new RuleBasedRanker()) {
+  if ((opts.mode ?? "for-you") === "latest") return getLatestFeed(viewer, opts.cursor);
+  const [ctx, blocked] = await Promise.all([buildContext(viewer.id), blockedUserIds(viewer.id)]);
+  return getForYouFeed(viewer, ctx, blocked, opts.cursor, ranker);
 }
 
 /** Public, signed-out view: most recent public posts. */

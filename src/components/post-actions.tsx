@@ -13,7 +13,7 @@ import { CommentForm } from "./comment-form";
 import { useToast } from "./ui/toast";
 import { cn } from "./ui/cn";
 
-const btn = "inline-flex min-h-10 min-w-11 items-center justify-center gap-1.5 px-2 text-[13px] font-semibold text-muted transition-colors hover:bg-sunken hover:text-ink disabled:opacity-50";
+const btn = "inline-flex min-h-10 min-w-11 items-center justify-center gap-1.5 px-2 text-[13px] font-semibold text-muted transition-colors hover:bg-sunken hover:text-ink disabled:opacity-50 aria-disabled:opacity-50";
 /** Pixel glyphs read as "off" until the action is active (state is also exposed via aria-pressed). */
 const glyphOff = "opacity-60 grayscale";
 
@@ -60,7 +60,7 @@ export function PostActions({
   const inlineFieldId = `c-inline-${postId}`;
   const openComments = () => {
     if (standalone) {
-      const field = document.getElementById("c-root");
+      const field = document.getElementById("comment-body-root");
       if (field) {
         field.scrollIntoView({ behavior: "smooth", block: "center" });
         field.focus({ preventScroll: true });
@@ -104,13 +104,15 @@ export function PostActions({
           type="button"
           className={cn(btn, optimistic.liked && "bg-sunken text-ink")}
           aria-pressed={optimistic.liked}
-          disabled={liking}
-          onClick={() =>
+          // aria-disabled keeps focus on the button while the like is saved; the guard stops a repeat.
+          aria-disabled={liking || undefined}
+          onClick={() => {
+            if (liking) return;
             startTransition(() => {
               setOptimistic(!optimistic.liked);
               likeAction(fd({ postId }));
-            })
-          }
+            });
+          }}
         >
           <PixelIcon name="heart" size={18} className={cn(!optimistic.liked && glyphOff)} />
           <span>{optimistic.likeCount}</span>
