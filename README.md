@@ -304,6 +304,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run typecheck` | Route types + `tsc` |
 | `npm run lint` | ESLint |
 | `npm test` | Unit and integration tests (uses the database in `.env.test`) |
+| `npm run test:coverage` | The same tests with V8 coverage of `src/server` and `src/lib`; fails below the thresholds in `vitest.config.mts` (CI runs it and uploads `coverage/`) |
 | `npm run test:e2e` | Playwright end-to-end tests against the production build on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations |
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
