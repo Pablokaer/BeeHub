@@ -34,6 +34,10 @@ enum SiteRole {
 enum AuthTokenType {
   EMAIL_VERIFY
   PASSWORD_RESET
+  /// Sent to the requested new address; confirming it applies the email change.
+  EMAIL_CHANGE
+  /// Sent to the previous address with an email-change notice; undoes the change and secures the account.
+  EMAIL_REVERT
 }
 
 enum ProfileVisibility {
@@ -362,6 +366,8 @@ model User {
   username        String     @unique @db.Citext
   passwordHash    String?
   emailVerifiedAt DateTime?
+  /// Requested new address, applied only once confirmed from that address (see auth/service.ts changeEmail).
+  pendingEmail    String?    @db.Citext
   status          UserStatus @default(ACTIVE)
   role            SiteRole   @default(USER)
   lastLoginAt     DateTime?
@@ -434,6 +440,8 @@ model AuthToken {
   userId    String
   type      AuthTokenType
   tokenHash String        @unique
+  /// The address the token is bound to: the new address (EMAIL_CHANGE) or the one to restore (EMAIL_REVERT).
+  email     String?       @db.Citext
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime      @default(now())
@@ -1167,7 +1175,8 @@ model EmailOutbox {
   to        String
   subject   String
   text      String
-  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest.
+  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest,
+  /// email-change-confirm, email-change-notice, email-in-use, email-change-reverted.
   kind      String
   /// Recipient account the template is rendered for.
   userId    String?

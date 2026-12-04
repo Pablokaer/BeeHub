@@ -7,8 +7,8 @@ import type { ActionState } from "@/lib/action-state";
 import { notificationTypeLabels } from "@/lib/constants";
 import { changeEmailSchema, changePasswordSchema, confirmPasswordSchema, educationSchema, experienceSchema, privacySchema, profileSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { changeEmail, changePassword, deactivateAccount, deleteAccount, revokeOtherSessions, revokeSession } from "@/server/auth/service";
-import { endSession, getSessionToken, requireViewer } from "@/server/auth/viewer";
+import { cancelEmailChange, changeEmail, changePassword, deactivateAccount, deleteAccount, revokeOtherSessions, revokeSession } from "@/server/auth/service";
+import { endSession, getRequestContext, getSessionToken, requireViewer } from "@/server/auth/viewer";
 import { deleteEducation, deleteExperience, updatePrivacy, updateProfile, upsertEducation, upsertExperience } from "@/server/profiles";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { unblockUser } from "@/server/social/graph";
@@ -94,9 +94,19 @@ export async function changeEmailAction(_prev: ActionState, formData: FormData):
   return runAction(async () => {
     const viewer = await requireViewer();
     const input = parseForm(changeEmailSchema, formData);
-    await changeEmail(viewer, input.email, input.currentPassword);
+    await changeEmail(viewer, input.email, input.currentPassword, await getRequestContext());
     refresh();
-    return { ok: true, message: `Email updated. Confirm it using the link we sent to ${input.email}.` };
+    // The same message whether or not the address already has an account.
+    return { ok: true, message: `Check ${input.email.trim()} for a confirmation link. Your email stays the same until you confirm.` };
+  });
+}
+
+export async function cancelEmailChangeAction(_prev: ActionState): Promise<ActionState> {
+  return runAction(async () => {
+    const viewer = await requireViewer();
+    await cancelEmailChange(viewer);
+    refresh();
+    return { ok: true, message: "Email change cancelled." };
   });
 }
 
