@@ -89,7 +89,9 @@ const post: ProbeTable = withSubjects(POST_SUBJECTS, {
   "POST-03": { run: viewPost({ post: { status: "REMOVED" } }) },
   "POST-04": { run: viewPost({ post: { status: "DELETED" } }) },
   "POST-05": {
-    run: async (k) => same(await Promise.all((["SUSPENDED", "DEACTIVATED", "DELETED"] as const).map((status) => asPost(k, {}, async (p, a, L) => {
+    // A personal post: posts made as an org or project keep a DELETED author (PRIV-02, tests/integration/account-erasure.test.ts).
+    run: async (k) => same(await Promise.all((["SUSPENDED", "DEACTIVATED", "DELETED"] as const).map((status) => asPost(k, {}, async (_p, a, L) => {
+      const p = await mkPost({ authorId: L.EDT.id, body: uniq("matrixpost ") });
       await db.user.update({ where: { id: L.EDT.id }, data: { status } });
       return view(() => getPost(a as never, p.id));
     })))),
