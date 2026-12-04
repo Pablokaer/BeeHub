@@ -1,0 +1,65 @@
+import { createHash } from "node:crypto";
+import { THEME_SCRIPT } from "@/components/shell/theme";
+
+/**
+ * Content Security Policy for HTML pages, built per request by `src/proxy.ts`.
+ *
+ * Scripts: no 'unsafe-inline'. Next.js reads the nonce from this header and stamps it on its
+ * inline bootstrap and RSC payload scripts. The theme script in the root layout is allowed by
+ * its SHA-256 hash instead, so the root layout never has to read headers (it stays static), and
+ * so is React's shell timing script (below).
+ * 'self' still covers our own chunk files: the static shells Cache Components prerenders at
+ * build time carry no nonce, so 'strict-dynamic' (which ignores 'self') is not used.
+ *
+ * Styles: `<style>` elements and stylesheets need 'self' or the nonce. Only the `style`
+ * attribute keeps 'unsafe-inline' (style-src-attr): React renders dynamic style props
+ * (cover focal points, match bars, per-project tints) as attributes in the server HTML, and
+ * CSP has no way to allow a dynamic attribute other than 'unsafe-inline' (nonces never apply
+ * to attributes; hashes need 'unsafe-hashes' and fixed values). Attribute styles can't run
+ * script or use selectors, and url() loads still go through img-src/font-src.
+ */
+const sha256Source = (script: string) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
+
+export const THEME_SCRIPT_HASH = sha256Source(THEME_SCRIPT);
+
+/**
+ * React writes this inline script (`<script id="_R_">`) into every prerendered shell to time the
+ * first paint. The shell is built without a request, so it has no nonce, and resuming the page
+ * never writes it again, so it is allowed by hash. Copied verbatim from `shellTimeRuntimeScript`
+ * in next/dist/compiled/react-dom(-experimental)/cjs/react-dom-server.node.production.js.
+ * Re-check it on every Next.js/React upgrade: if it changes, the e2e CSP test reports it.
+ */
+export const REACT_SHELL_TIME_SCRIPT = "requestAnimationFrame(function(){$RT=performance.now()});";
+export const REACT_SHELL_TIME_SCRIPT_HASH = sha256Source(REACT_SHELL_TIME_SCRIPT);
+
+export function createNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes));
+}
+
+export function buildCsp(nonce: string, { isDev = false }: { isDev?: boolean } = {}): string {
+  return [
+    "default-src 'self'",
+    // Dev only: React uses eval to rebuild server error stacks in the browser.
+    `script-src 'self' 'nonce-${nonce}' ${THEME_SCRIPT_HASH} ${REACT_SHELL_TIME_SCRIPT_HASH}${isDev ? " 'unsafe-eval'" : ""}`,
+    // Dev only: the dev overlay and HMR inject <style> tags without the nonce.
+    `style-src 'self' ${isDev ? "'unsafe-inline'" : `'nonce-${nonce}'`}`,
+    "style-src-attr 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+/**
+ * `CSP_REPORT_ONLY=true` sends the policy as Content-Security-Policy-Report-Only, for a staged
+ * rollout: violations show in the browser console without blocking anything. Next.js reads the
+ * nonce from either header.
+ */
+export function cspHeaderName(reportOnly = process.env.CSP_REPORT_ONLY === "true"): string {
+  return reportOnly ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy";
+}
