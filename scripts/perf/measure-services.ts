@@ -19,7 +19,7 @@ import { listConnections } from "../../src/server/social/graph";
 import { messagesSince, unreadConversationCount, listConversations } from "../../src/server/messaging";
 import { unreadNotificationCount, listNotifications } from "../../src/server/notifications";
 import { recommendOpportunities, suggestPeople } from "../../src/server/matching";
-import { createPost } from "../../src/server/posts";
+import { createPost, listPostsFor } from "../../src/server/posts";
 import { createOpportunity } from "../../src/server/opportunities";
 import { opportunitySchema, postSchema } from "../../src/lib/validation";
 
@@ -100,6 +100,7 @@ async function main() {
   await measure("search opportunities sort=match", "median", () => searchOpportunities(v, { sort: "match" }));
   await measure("search posts q='react'", "median", () => searchPosts(v, { q: "react" }));
   await measure("search posts tag=react", "median", () => searchPosts(v, { tag: "react" }));
+  await measure("tag page posts tag=react", "median", () => listPostsFor(v, { tagSlug: "react" }, { take: 10 }));
   await measure("quick search q='react'", "median", () => quickSearch(v, "react"));
   await measure("search people q='react' (signed out)", "anon", () => searchPeople(null, { q: "react" }));
 

@@ -69,12 +69,13 @@ export function OpportunityCard({ opportunity: o, match, showStatus }: { opportu
               )}
             </p>
             <h3 className="text-[15px] font-semibold leading-snug">
-              <Link href={`/opportunities/${o.id}`} className="hover:underline">
+              {/* A 24 px tall target (WCAG 2.5.8) between the position and owner links. */}
+              <Link href={`/opportunities/${o.id}`} className="inline-block py-0.5 hover:underline">
                 {o.title}
               </Link>
             </h3>
             <p className="text-[13px] text-muted">
-              <MaybeLink href={owner.href} className="hover:text-ink hover:underline">
+              <MaybeLink href={owner.href} className="link-subtle">
                 {owner.name}
               </MaybeLink>{" "}
               · {timeAgo(o.publishedAt ?? o.createdAt)}

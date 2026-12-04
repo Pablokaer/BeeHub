@@ -32,7 +32,8 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
       </MaybeLink>
       <div className="min-w-0 leading-tight">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <MaybeLink href={href} className="truncate text-[15px] font-bold hover:underline">
+          {/* leading-6 keeps the name a 24 px target (WCAG 2.5.8) above the small meta links. */}
+          <MaybeLink href={href} className="truncate text-[15px] leading-6 font-bold hover:underline">
             {entity?.name ?? authorName}
           </MaybeLink>
           {post.type !== "TEXT" && post.type !== "OPPORTUNITY" && <Badge tone={typeTone(post.type)}>{postTypeLabels[post.type]}</Badge>}
@@ -41,7 +42,7 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
           {entity ? (
             <>
               by{" "}
-              <PersonLink person={post.author} className="hover:text-ink hover:underline">
+              <PersonLink person={post.author} className="link-subtle">
                 {authorName}
               </PersonLink>
             </>
@@ -49,7 +50,7 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
             post.author.profile?.headline
           )}
           {" · "}
-          <Link href={`/posts/${post.id}`} className="hover:text-ink hover:underline">
+          <Link href={`/posts/${post.id}`} className="link-subtle">
             <time dateTime={post.createdAt.toISOString()}>{timeAgo(post.createdAt)}</time>
           </Link>
           {context && <> · {context}</>}
@@ -122,7 +123,7 @@ export function PostCard({ post, signedIn, reason, standalone, className }: { po
       {isPlainShare && (
         <p className="mb-1.5 flex items-center gap-1.5 text-xs text-muted">
           <PixelIcon name="share" size={14} />
-          <PersonLink person={post.author} className="font-semibold text-ink-2 hover:underline">
+          <PersonLink person={post.author} className="link-subtle font-semibold text-ink-2">
             {sharer}
           </PersonLink>{" "}
           shared this

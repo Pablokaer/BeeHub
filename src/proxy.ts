@@ -1,8 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { buildCsp, createNonce, cspHeaderName } from "@/lib/csp";
 import { gatedEntityFor, isEntityVisible } from "@/server/entity-gate";
 import { logger } from "@/server/logger";
 
 /**
+ * Per-request Content Security Policy: a fresh nonce goes into the CSP header on both the
+ * request (Next.js reads it from there and stamps it on its inline scripts while rendering)
+ * and the response (the browser enforces it). See `src/lib/csp.ts`.
+ *
  * Optimistic auth gate: signed-out visitors hitting member-only pages are redirected
  * to /login before rendering. The real check (session lookup) still happens on the
  * server in every page, action and route handler.
@@ -42,20 +47,30 @@ export async function proxy(req: NextRequest) {
     url.search = `?next=${encodeURIComponent(pathname + search)}`;
     return NextResponse.redirect(url);
   }
+
+  // Both the normal response and the not-found rewrite render a page, so both carry the nonce.
+  const header = cspHeaderName();
+  const csp = buildCsp(createNonce(), { isDev: process.env.NODE_ENV === "development" });
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set(header, csp);
+  const init = { request: { headers: requestHeaders } };
+
+  let res = NextResponse.next(init);
   const entity = gatedEntityFor(pathname);
   if (entity) {
     try {
       if (!(await isEntityVisible(entity, req.cookies.get("ch_session")?.value))) {
         const url = req.nextUrl.clone();
         url.pathname = NOT_FOUND_PATH;
-        return NextResponse.rewrite(url);
+        res = NextResponse.rewrite(url, init);
       }
     } catch (err) {
       // Fail open: the page runs the same checks and still renders not-found (under a 200).
       logger.error("proxy.entity_gate_failed", { pathname, err });
     }
   }
-  return NextResponse.next();
+  res.headers.set(header, csp);
+  return res;
 }
 
 export const config = {

@@ -171,7 +171,7 @@ export function Field({
 }
 
 const control =
-  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted/80 transition-colors hover:border-ink/30 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger disabled:opacity-60";
+  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted transition-colors hover:border-ink/30 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger disabled:opacity-60";
 
 /** id, aria-invalid and aria-describedby for a custom control rendered inside <Field>. */
 export function useControlProps(name?: string) {

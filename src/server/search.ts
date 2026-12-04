@@ -1,6 +1,6 @@
 import "server-only";
 import { isPositionId, positionIdsMatchingText } from "@/lib/positions";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import type {
   Availability,
   CollaborationType,
@@ -18,7 +18,7 @@ import { scoreMatch, type MatchResult } from "@/lib/matching-engine";
 import { db } from "./db";
 import { blockedUserIds } from "./authz";
 import { publicOpportunityWhere } from "./opportunity-visibility";
-import { hydratePosts, postSelect, visiblePostWhere } from "./posts";
+import { hydratePostIds, visiblePostSql } from "./posts";
 import { opportunityCardSelect, orgCardSelect, projectCardSelect, userCardSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
 import type { Viewer } from "./auth/types";
@@ -27,6 +27,7 @@ import type { Viewer } from "./auth/types";
  * Discovery search across people, projects, organizations, opportunities and posts.
  * Free text is split into terms; every term must match a name/description field or a
  * tag (AND of ORs). Text columns are backed by pg_trgm GIN indexes, so ILIKE stays fast.
+ * Posts are the exception: they use the full-text "searchVector" column (see searchPosts).
  * Private data (hidden profiles, private projects, hidden locations) is filtered here;
  * members-only people that still appear (opportunity creators, post authors) are
  * redacted for signed-out viewers by `redactPeople`.
@@ -295,17 +296,33 @@ export async function searchOpportunities(viewer: Viewer | null, f: OpportunityF
 
 // ───────────── Posts ─────────────
 
+/** Longest post query passed to websearch_to_tsquery. */
+const MAX_POST_QUERY = 200;
+
+/**
+ * Posts matching a websearch-style query ("quoted phrase", or, -exclude) against the GIN-indexed
+ * Post."searchVector" (tag names and slugs weighted above body; whole words, no stemming), newest first.
+ * With a tag filter the scan is driven by PostTag ("tagId", "createdAt" DESC, "postId" DESC).
+ * Prisma cannot express either, so the page of ids comes from raw SQL; visibility is visiblePostSql.
+ * Like the other searches there is no total: the query reads one extra row to set `hasMore`.
+ */
 export async function searchPosts(viewer: Viewer | null, f: { q?: string; tag?: string; page?: number }) {
   const { page, skip, take } = paged(f.page);
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
-  const and: Prisma.PostWhereInput[] = [visiblePostWhere(blocked), { repostOfId: null }];
-  for (const t of terms(f.q)) and.push({ OR: [{ body: { contains: t, mode: "insensitive" } }, { tags: { some: tagMatch(t) } }] });
-  if (f.tag) and.push({ tags: { some: { tag: { slug: tagSlug(f.tag) } } } });
-  const where = { AND: and };
-  const rows = await db.post.findMany({ where, orderBy: { createdAt: "desc" }, skip, take, select: postSelect });
+  const q = terms(f.q).length ? f.q!.trim().slice(0, MAX_POST_QUERY) : "";
+  const slug = f.tag ? tagSlug(f.tag) : null;
+  const filters = Prisma.sql`p."repostOfId" IS NULL AND ${visiblePostSql(blocked)}
+    ${q ? Prisma.sql`AND p."searchVector" @@ websearch_to_tsquery('simple', ${q})` : Prisma.empty}`;
+  const [from, order] = slug !== null
+    ? [
+        Prisma.sql`"PostTag" pt JOIN "Post" p ON p.id = pt."postId" WHERE pt."tagId" = (SELECT id FROM "Tag" WHERE slug = ${slug}) AND`,
+        Prisma.sql`pt."createdAt" DESC, pt."postId" DESC`,
+      ]
+    : [Prisma.sql`"Post" p WHERE`, Prisma.sql`p."createdAt" DESC, p.id DESC`];
+  const rows = await db.$queryRaw<{ id: string }[]>`SELECT p.id FROM ${from} ${filters} ORDER BY ${order} LIMIT ${take} OFFSET ${skip}`;
   // Hydrate only the visible page, not the look-ahead row.
   const { items, hasMore } = pageOf(rows, page);
-  return { items: await hydratePosts(viewer, items), page, hasMore };
+  return { items: await hydratePostIds(viewer, items.map((r) => r.id)), page, hasMore };
 }
 
 /** Small mixed result set for the global search dropdown / overview. No totals: `more` says whether "see all" has more to show. */

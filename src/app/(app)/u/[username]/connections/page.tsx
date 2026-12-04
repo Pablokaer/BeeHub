@@ -21,7 +21,7 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader eyebrow={<Link href={`/u/${p.username}`} className="hover:underline">{p.displayName}</Link>} title="Network" />
+      <PageHeader eyebrow={<Link href={`/u/${p.username}`} className="link-subtle">{p.displayName}</Link>} title="Network" />
       <Tabs
         label="Network"
         items={[

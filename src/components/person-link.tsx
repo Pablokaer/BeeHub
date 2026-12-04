@@ -4,10 +4,11 @@ import { personHref } from "@/lib/people";
 
 type LinkProps = { children: ReactNode } & Omit<ComponentProps<typeof Link>, "href">;
 
-/** A link when there is somewhere to go, plain text otherwise (hover styles dropped). */
+/** A link when there is somewhere to go, plain text otherwise (hover and link underline styles dropped). */
 export function MaybeLink({ href, children, ...rest }: LinkProps & { href: string | null }) {
   if (!href) {
-    const className = typeof rest.className === "string" ? rest.className.replace(/\S*hover:\S+/g, "").trim() : undefined;
+    const className =
+      typeof rest.className === "string" ? rest.className.replace(/\S*hover:\S+|(?<!\S)link-subtle(?!\S)/g, "").replace(/\s+/g, " ").trim() : undefined;
     return (
       <span className={className} aria-hidden={rest["aria-hidden"]}>
         {children}

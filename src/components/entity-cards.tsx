@@ -70,7 +70,7 @@ export function ProjectCard({ project: p, footer }: { project: ProjectCardData &
             {p.organization && (
               <>
                 {" · "}
-                <Link href={`/o/${p.organization.slug}`} className="hover:text-ink hover:underline">
+                <Link href={`/o/${p.organization.slug}`} className="link-subtle">
                   {p.organization.name}
                 </Link>
               </>

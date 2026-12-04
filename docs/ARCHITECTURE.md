@@ -53,7 +53,7 @@ Prisma schema: `prisma/schema.prisma`. Constraints Prisma can't express live in 
 
 **Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived.
 
-**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed.
+**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed. Posts have a weighted `searchVector` (`tsvector`, GIN) and `PostTag.createdAt` (a copy of the post's), both maintained by triggers in the `post_search_vector` migration.
 
 ## 4. Authorization
 
@@ -74,6 +74,7 @@ Project roles are **delegated** from the owning organization: org owners/admins 
 `src/server/search.ts`: per-entity search functions with combinable filters and page-based pagination.
 
 - Free text is split into terms; every term must match a name/description field **or** a tag (AND of ORs). This makes “AI projects frontend” work without a separate search engine.
+- Posts are searched with Postgres full text (`searchVector @@ websearch_to_tsquery('simple', q)`) in raw SQL, because Prisma cannot express it; `visiblePostSql` mirrors `visiblePostWhere` and must stay in sync with it.
 - Filters are typed (enums validated against label maps) and composable: e.g. projects by category, stage, technology, “looking for” skills (skills of open opportunities), collaboration type offered, beginner-friendly, open source.
 - Privacy is enforced in the queries: non-searchable or members-only profiles, hidden locations, private/archived/removed projects and blocked users are filtered out.
 - Opportunities can be sorted by **best match** for the viewer.
@@ -112,7 +113,7 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 | Passwords | scrypt (N=2¹⁵, r=8, p=3) with per-user salt; parameters stored with the hash; constant-time compare; dummy hash for unknown emails to equalize timing. |
 | Sessions | HttpOnly, SameSite=Lax, Secure (production) cookie with a random token; only its SHA-256 is stored; revocable per device; password change/reset revokes other sessions. |
 | CSRF | Server Actions check Origin vs Host; cookie-authenticated route handlers (`/api/uploads`) check Origin explicitly; SameSite=Lax cookies. |
-| XSS | User content is never rendered as HTML. A tokenizer turns text into escaped text, `http(s)` links, resolved @mentions and #hashtags. CSP restricts scripts/frames/objects; `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS. |
+| XSS | User content is never rendered as HTML. A tokenizer turns text into escaped text, `http(s)` links, resolved @mentions and #hashtags. A strict, nonce-based CSP (no `'unsafe-inline'` scripts) restricts scripts/styles/frames/objects (see *Content Security Policy* below); `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS. |
 | Uploads | Size limit, decode with sharp (non-images rejected regardless of declared type), pixel limit, resize, metadata (EXIF/GPS) stripped, re-encoded as WebP under random keys; references must be the uploader's own assets; served with `nosniff` and a locked-down CSP. |
 | Abuse | Postgres-backed fixed-window rate limits for login, signup, password reset, verification, posts, comments, messages, new conversations, connection requests, applications, uploads, reports and invitations. Email verification required before publishing (configurable). |
 | Authorization | Service-level checks (section 4); not-found for resources the viewer may not know exist. |
@@ -120,11 +121,21 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 | Audit | Sign-ins, failed logins, password/email changes, deactivation/deletion, data exports, role changes, invitations, ownership transfers, archiving, partnerships, blocks and every moderation decision are written to `AuditLog` and emitted as JSON log lines. |
 | Privacy / GDPR | Profile visibility (public/members), hidden location, connection-list audience, message permission, follow approval, opt-out of search; data export (JSON); deactivation; erasure. |
 
+### Content Security Policy
+
+`src/proxy.ts` builds the page policy per request (`src/lib/csp.ts`) with a fresh nonce, set on the request (Next.js reads it from the CSP header and stamps it on its inline bootstrap and RSC payload scripts) and on the response. API routes skip the proxy and get a fixed `default-src 'none'` policy from `next.config.ts`, except the avatar and media routes, which set their own.
+
+- **Scripts**: `'self'`, the nonce, and the SHA-256 hash of the theme script in the root layout (a constant string, allowed by hash so the root layout never reads headers). React's shell timing script (`<script id="_R_">`, written into every prerendered shell without a nonce and never re-emitted on resume) is also allowed by hash (`REACT_SHELL_TIME_SCRIPT` in `src/lib/csp.ts`); a unit test checks it against the bundled React, so re-check it on Next.js/React upgrades. No `'unsafe-inline'`; `'unsafe-eval'` only in development. `'strict-dynamic'` is not used: it would ignore `'self'`, and the chunk `<script src>` tags in the prerendered static shells carry no nonce.
+- **Styles**: `<style>` elements and stylesheets need `'self'` or the nonce. Only `style-src-attr` keeps `'unsafe-inline'`, for React `style` props rendered as attributes in server HTML (cover focal points, match bars, per-project tints). These are data-driven, and CSP can't allow a dynamic attribute any other way (nonces never apply to attributes; hashes need `'unsafe-hashes'` and fixed values). Attribute styles can't run script or use selectors, and `url()` loads still go through `img-src`/`font-src`. Browsers without `style-src-attr` fall back to `style-src` and drop those styles (layout degrades, nothing is loosened).
+- **Rendering trade-off**: a nonce exists only per request, so no page may be stored complete at build time (its inline scripts would carry no nonce and be blocked). The root layout renders `<RequestHole />` (awaits `connection()` inside `<Suspense>`), so every route is partially prerendered: the static shell, which has no inline scripts, is still built once and served immediately, and the inline RSC payload is streamed per request with the nonce. Pages that used to be fully static (privacy, terms, the sign-in forms) now need a per-request render pass and can't be served whole from a CDN; personalized pages were already per request.
+- **Error page**: `src/app/global-error.tsx` replaces Next.js's built-in one, which inlines a `<style>` element the policy would block.
+- **Rollout**: `CSP_REPORT_ONLY=true` sends the same policy as `Content-Security-Policy-Report-Only` (violations are logged in the browser console, nothing is blocked). The default is enforced; the first production deploy should start report-only, then enforce once the console is clean. The e2e suite fails on any violation on the main routes.
+
 ## 10. Operations
 
 - Configuration is validated at startup by zod (`src/server/env.ts`); see `.env.example`.
 - Structured JSON logs (`src/server/logger.ts`).
-- `/api/health` checks the database and is never prerendered.
+- Health probes are never prerendered: `/api/health/live` is liveness (no database access; the Docker `HEALTHCHECK` and the Playwright `webServer` wait use it, the latter because the e2e database is migrated only after the server starts), `/api/health/ready` is readiness (database + no unfinished migration; for load balancers), and `/api/health` is an alias of `ready` (`src/server/health.ts`).
 - Docker: standalone output, non-root user, migrations as a separate one-off job (`docker-compose.yml`).
 - Uploads are on local disk (`UPLOAD_DIR`); for several instances use a shared volume or replace `src/server/uploads.ts` with an S3-compatible implementation (same interface).
 
