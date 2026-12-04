@@ -101,7 +101,7 @@ async function main() {
 
   // ── Network, messaging, notifications ──
   for (let i = 0; i < viewers.length; i++) {
-    await measure("listConnections p1", labels[i], () => listConnections(viewers[i].id, { page: 1 }));
+    await measure("listConnections p1", labels[i], () => listConnections(viewers[i], viewers[i].id, { page: 1 }));
     await measure("listConversations", labels[i], () => listConversations(viewers[i]));
     await measure("listNotifications p1", labels[i], () => listNotifications(viewers[i]));
   }

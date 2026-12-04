@@ -51,7 +51,7 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
     return (
       <EmptyState
         icon={<Lock />}
-        title={`${p.displayName}'s profile is visible to members only`}
+        title="This profile is visible to members only"
         action={<ButtonLink href={`/login?next=/u/${p.username}`}>Sign in to view</ButtonLink>}
       >
         Sign in or create an account to see this profile.

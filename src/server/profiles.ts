@@ -32,7 +32,9 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
   if (viewer && (await isBlockedEitherWay(viewer.id, user.id))) return null;
   const isSelf = viewer?.id === user.id;
   const p = user.profile;
-  if (p.visibility === "MEMBERS" && !viewer) return { restricted: true as const, username: user.username, displayName: p.displayName, avatarKey: p.avatarKey, avatarArt: p.avatarArt };
+  // Members-only: the visitor already knows the username (it is in the URL) but gets no
+  // name or portrait, matching the placeholder used on every other surface.
+  if (p.visibility === "MEMBERS" && !viewer) return { restricted: true as const, username: user.username };
 
   const rel = await relationship(viewer?.id, user.id);
   const connected = rel.connection === "ACCEPTED";

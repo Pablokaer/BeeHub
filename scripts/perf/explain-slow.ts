@@ -57,7 +57,7 @@ async function main() {
   await run("search-projects-q", () => search.searchProjects(median, { q: "climate" }));
   await run("search-opportunities-q", () => search.searchOpportunities(median, { q: "design" }));
   await run("search-opportunities-match", () => search.searchOpportunities(median, { sort: "match" }));
-  await run("list-connections-heavy", () => listConnections("u1", { page: 1 }));
+  await run("list-connections-heavy", () => listConnections({ id: "u1" }, "u1", { page: 1 }));
   await run("recommend-opportunities", () => matching.recommendOpportunities("u500"));
   await run("suggest-people-heavy", () => matching.suggestPeople("u1"));
 
