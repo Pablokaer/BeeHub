@@ -77,7 +77,7 @@ afterEach(() => {
 describe("built-in log/OpenTelemetry reporter", () => {
   it("logs error.reported, records the exception on the active span and counts it", () => {
     const lines = captureLogs();
-    const span = { recordException: vi.fn(), setStatus: vi.fn(), setAttributes: vi.fn() };
+    const span = { recordException: vi.fn(), setStatus: vi.fn(), setAttributes: vi.fn(), spanContext: () => ({ traceId: "0af7651916cd43dd8448eb211c80319c", spanId: "b7ad6b7169203331", traceFlags: 1 }) };
     vi.spyOn(trace, "getActiveSpan").mockReturnValue(span as unknown as Span);
     otelLogReporter.report(report({ release: "abc1234" }));
     expect(lines[0]).toMatchObject({
@@ -235,8 +235,9 @@ describe("browser error payloads", () => {
     const fetch = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("window", { location: { origin: "https://beehub.app", pathname: "/feed" } });
     vi.stubGlobal("fetch", fetch);
-    reportClientError(new Error("same"), { kind: "error" });
-    reportClientError(new Error("same"), { kind: "error" });
+    const same = new Error("same");
+    reportClientError(same, { kind: "error" });
+    reportClientError(same, { kind: "error" });
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/client-errors");
