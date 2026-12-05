@@ -51,7 +51,7 @@ describe("activation funnel events", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("records one event per step, the first time each step is reached", async () => {
-    const u = (await signup({ displayName: "Ana Silva", username: "ana", email: "ana@example.test", password: "correct horse battery" }))!;
+    const u = (await signup({ displayName: "Ana Silva", username: "ana", email: "ana@example.test", password: "correct horse battery", ageConfirmed: true }))!;
     expect(await eventsOf(u.id)).toEqual(["SIGNUP"]);
     // The verification email is sent by the `send-email` job.
     await drainJobs();
