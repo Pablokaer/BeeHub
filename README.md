@@ -273,7 +273,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `DATABASE_URL` | PostgreSQL connection string (the app role in production) |
 | `MIGRATION_DATABASE_URL` | Connection string for `prisma migrate` (the migration role); falls back to `DATABASE_URL`. See [Database connections, roles and shutdown](#database-connections-roles-and-shutdown) |
 | `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size and connect, statement and idle-in-transaction timeouts per process |
-| `APP_URL` | Public base URL (links in emails, metadata). Must be `https://` in production (plain http only on localhost) |
+| `APP_URL` | Public base URL (links in emails, metadata). Must be `https://` in production (plain http only on localhost). Its origin is the only one cookie-authenticated API mutations (`/api/uploads`) accept, so it must match the address users browse |
+| `ALLOWED_ORIGINS` | Optional comma-separated extra origins accepted by that check, e.g. preview deployments (`https://pr-7.preview.example.com`). Like `APP_URL`, each must be `https://` in production (plain http only on localhost) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Absolute session lifetime (default 30): a session never outlives it, however active |
 | `SESSION_IDLE_DAYS` | Idle timeout (default 7): a session unused this long expires; activity slides it forward, up to `SESSION_TTL_DAYS` |
@@ -300,6 +301,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 **Rolling out the Content Security Policy** (a manual step for the first production deploy): deploy with `CSP_REPORT_ONLY=true`, browse the main routes and watch the browser console (and any error monitoring) for `[Report Only] Refused to ...` messages, fix what shows up, then remove the variable (or set it to `false`) to enforce the policy. See `docs/ARCHITECTURE.md`, *Content Security Policy*.
 
 In production (`NODE_ENV=production`) the app and the worker **exit at start-up** on a missing or unsafe setting: an http `APP_URL`, a placeholder or short secret, missing email delivery, an unset `TRUSTED_PROXY_HOPS`, `MAIL_STORE_BODIES`, incomplete S3 settings, an ambiguous `CSP_REPORT_ONLY`. [docs/PRODUCTION.md](docs/PRODUCTION.md) lists every check, where secrets belong and a deployment checklist.
+
+> In development, browse the app at the exact `APP_URL` (default `http://localhost:3000`). Opening it via `127.0.0.1` or a LAN IP sends a different `Origin`, so uploads fail with 403 unless that address is `APP_URL` or listed in `ALLOWED_ORIGINS` (e.g. `ALLOWED_ORIGINS=http://192.168.1.20:3000`).
 
 ### Production email
 
