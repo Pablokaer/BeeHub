@@ -403,7 +403,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | ID | Endpoint | ANON | MBR | Enforced at |
 | --- | --- | --- | --- | --- |
 | EP-01 | `GET /api/tags` (tag names, usage counts) | A | A | `src/app/api/tags/route.ts:7-11` (public by design) |
-| EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status only) | A | A | `src/app/api/health/**/route.ts` |
+| EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status, plus the build version on a ready answer) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
 
