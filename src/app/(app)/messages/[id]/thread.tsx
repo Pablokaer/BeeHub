@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendMessageAction } from "@/app/actions/social";
 import { ActionForm, SubmitButton } from "@/components/ui/form";
 import { RichText } from "@/components/rich-text";
@@ -16,7 +16,7 @@ type Msg = { id: string; body: string; senderId: string; createdAt: string };
  * exponential backoff and jitter (4 s up to 60 s), then tries the stream again. Hidden tabs
  * hold no connection; the server marks the conversation read once per delivered batch.
  */
-export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null }) {
+export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt, closedNotice }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null; closedNotice?: string }) {
   const [received, setReceived] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -105,6 +105,12 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
     };
   }, [conversationId]);
 
+  // Clearing the draft disables Send; keep keyboard focus in the message box for the next one.
+  const onSent = useCallback(() => {
+    setDraft("");
+    document.getElementById("msg-body")?.focus();
+  }, []);
+
   const lastMine = [...messages].reverse().find((m) => m.senderId === viewerId);
   const seen = lastMine && otherLastReadAt && otherLastReadAt >= lastMine.createdAt;
 
@@ -118,7 +124,7 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
             <li key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
               <div className={cn("max-w-[80%] rounded-2xl px-3.5 py-2 text-sm", mine ? "rounded-br-sm bg-accent text-accent-ink [&_a]:text-accent-ink [&_a]:underline" : "rounded-bl-sm bg-sunken text-ink")}>
                 <RichText text={m.body} />
-                <time dateTime={m.createdAt} className={cn("mt-0.5 block text-right text-[10.5px]", mine ? "text-accent-ink/70" : "text-muted")}>
+                <time dateTime={m.createdAt} className={cn("mt-0.5 block text-right text-[10.5px]", mine ? "text-accent-ink" : "text-muted")}>
                   {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                 </time>
               </div>
@@ -129,7 +135,7 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
         <div ref={bottom} />
       </ol>
       {canSend ? (
-        <ActionForm action={sendMessageAction} resetOnSuccess successToast={false} onSuccess={() => setDraft("")} className="flex items-end gap-2 border-t border-line p-3">
+        <ActionForm action={sendMessageAction} resetOnSuccess successToast={false} onSuccess={onSent} className="flex items-end gap-2 border-t border-line p-3">
           <input type="hidden" name="conversationId" value={conversationId} />
           <label htmlFor="msg-body" className="sr-only">
             Message
@@ -153,7 +159,7 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
           <SubmitButton disabled={!draft.trim()}>Send</SubmitButton>
         </ActionForm>
       ) : (
-        <p className="border-t border-line p-3 text-center text-[13px] text-muted">You can&apos;t reply to this conversation.</p>
+        <p className="border-t border-line p-3 text-center text-[13px] text-muted">{closedNotice ?? "You can't reply to this conversation."}</p>
       )}
     </div>
   );
