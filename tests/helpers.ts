@@ -20,7 +20,7 @@ export async function createUser(opts: { name?: string; username?: string; verif
   seq += 1;
   const username = opts.username ?? `user${seq}-${Math.random().toString(36).slice(2, 7)}`;
   const u = await signup(
-    { displayName: opts.name ?? `User ${seq}`, username, email: `${username}@example.test`, password: "correct horse battery" },
+    { ageConfirmed: true, displayName: opts.name ?? `User ${seq}`, username, email: `${username}@example.test`, password: "correct horse battery" },
     { ip: `10.0.${seq % 250}.${(seq * 7) % 250}` },
   );
   if (!u) throw new Error(`createUser: ${username}@example.test is already registered`);
