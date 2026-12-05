@@ -67,4 +67,5 @@ The draft describes the product as it is, but some sentences only stay true if t
 3. Set `TERMS_VERSION` / `PRIVACY_VERSION` (e.g. `1.0`) and the effective dates to the publication date.
 4. Set `LEGAL_REVIEWED = true` — this removes the "Draft — pending legal review" line from both pages. Run `npm test`: it fails if any placeholder is left.
 5. Consider publishing a Portuguese version (the UI is English today; Brazilian consumers may be entitled to terms in Portuguese — ask counsel).
-6. For later changes: bump the version and effective date, notify users of material changes, and (with PRIV-03) ask for re-acceptance.
+6. The policy's breach-notification promise (*Security* section: "we will notify you and the ANPD as required by LGPD art. 48") is carried out by the [incident response runbook](../ops/incident-response.md). Counsel confirms its **[COUNSEL]** items (deadlines under Resolução CD/ANPD nº 15/2024, the ANPD form, the member notice) and the notification contacts; if the procedure changes, keep the policy sentence true.
+7. For later changes: bump the version and effective date, notify users of material changes, and (with PRIV-03) ask for re-acceptance.

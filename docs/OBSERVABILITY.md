@@ -134,39 +134,43 @@ groups:
         expr: sum(rate(beehub_requests_total{outcome="server_error"}[5m])) / sum(rate(beehub_requests_total[5m])) > 0.02
         for: 10m
         labels: { severity: page }
-        annotations: { summary: "More than 2% of route handler and action calls fail with a server error" }
+        annotations: { summary: "More than 2% of route handler and action calls fail with a server error", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#first-hour-checklist" }
       - alert: BeehubUnhandledErrors
         expr: sum(increase(beehub_errors_total[10m])) > 10
         labels: { severity: ticket }
-        annotations: { summary: "Unhandled errors are being reported; check the error tracker and logs (filter on requestId/jobId)" }
+        annotations: { summary: "Unhandled errors are being reported; check the error tracker and logs (filter on requestId/jobId)", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubSlowRequests
         expr: histogram_quantile(0.95, sum by (le) (rate(beehub_request_duration_seconds_bucket[5m]))) > 1
         for: 10m
         labels: { severity: ticket }
-        annotations: { summary: "p95 latency of route handlers and actions is above 1 s" }
+        annotations: { summary: "p95 latency of route handlers and actions is above 1 s", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubSlowDatabase
         expr: histogram_quantile(0.95, sum by (le) (rate(beehub_db_query_duration_seconds_bucket[5m]))) > 0.25
         for: 10m
         labels: { severity: ticket }
+        annotations: { summary: "p95 database query time is above 250 ms", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubDeadJobs
         expr: delta(max(beehub_jobs{status="DEAD"})[15m:1m]) > 0
         labels: { severity: ticket }
-        annotations: { summary: "Jobs ran out of attempts; see /moderation?tab=jobs" }
+        annotations: { summary: "Jobs ran out of attempts; see /moderation?tab=jobs", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubQueueStalled
         expr: max(beehub_jobs_oldest_due_seconds) > 300
         for: 5m
         labels: { severity: page }
-        annotations: { summary: "Due jobs have waited more than 5 minutes: is the worker (or the run-jobs cron) running?" }
+        annotations: { summary: "Due jobs have waited more than 5 minutes: is the worker (or the run-jobs cron) running?", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#first-hour-checklist" }
       - alert: BeehubScheduledTaskStale
         expr: (time() - max by (task) (beehub_scheduled_task_last_success_timestamp_seconds)) > 2 * max by (task) (beehub_scheduled_task_interval_seconds) + 600
         for: 15m
         labels: { severity: ticket }
-        annotations: { summary: "Scheduled task {{ $labels.task }} has not succeeded for two intervals" }
+        annotations: { summary: "Scheduled task {{ $labels.task }} has not succeeded for two intervals", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubDown
         expr: up{job="beehub"} == 0 or min(beehub_db_up) == 0
         for: 2m
         labels: { severity: page }
+        annotations: { summary: "The app is not scraped or cannot reach the database", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#first-hour-checklist" }
 ```
+
+Every rule carries a `runbook_url` pointing at the [incident response runbook](ops/incident-response.md), which maps `page` alerts to SEV-2 and `ticket` alerts to SEV-3 and holds the first-hour checklist, escalation and communication plan; if you fork or self-host the docs, point the URLs at your copy.
 
 `BeehubScheduledTaskStale` fires right after a first deployment for a daily task that has not run yet; silence it for the first day. Uptime monitoring of `/api/health` from outside the network complements `BeehubDown`.
 
@@ -190,5 +194,5 @@ Any OTLP backend works (an OpenTelemetry Collector in front of Tempo or Jaeger, 
 - To trace, run an OTLP collector (with the query-string scrubbing above) or pick a hosted backend and set `OTEL_EXPORTER_OTLP_ENDPOINT` (and headers, sampler).
 - Choose an error tracker (Sentry, Bugsnag, a self-hosted one), install its SDK and the adapter above, and set its DSN.
 - Run Prometheus (or a compatible agent: Grafana Agent, VictoriaMetrics, Datadog's OpenMetrics check), set `METRICS_TOKEN`, and keep `/api/metrics` off the public internet if possible (allow only the scraper at the reverse proxy).
-- Import the dashboard and alert rules, and route alerts (`page` to on-call, `ticket` to the team's queue).
+- Import the dashboard and alert rules, and route alerts (`page` to on-call, `ticket` to the team's queue). Escalation beyond the first responder follows the [incident response runbook](ops/incident-response.md#roles).
 - Ship stdout logs to a log store that can filter on JSON fields (`requestId`, `jobId`, `event`).
