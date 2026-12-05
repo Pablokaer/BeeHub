@@ -256,7 +256,7 @@ Log lines are redacted before they are written (`src/server/security/log-redact.
 
 ```bash
 cp .env.example .env            # adjust DATABASE_URL if needed
-npm install                     # also generates the Prisma client
+npm install                     # also generates the Prisma client (no .env or database needed)
 npm run db:migrate              # apply migrations
 npm run db:seed                 # optional: demo data
 npm run dev                     # http://localhost:3000
@@ -429,11 +429,12 @@ To review the product with a fuller community around an existing account, run `n
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build / server |
+| `npm run start:standalone` | Copies `public` and `.next/static` into `.next/standalone` and runs its `server.js`, the server the Docker image ships (set `PORT`; run `npm run build` first) |
 | `npm run typecheck` | Route types + `tsc` |
 | `npm run lint` | ESLint |
-| `npm test` | Unit and integration tests (uses the database in `.env.test`) |
+| `npm test` | Unit and integration tests (uses the database in `.env.test`, or `TEST_DATABASE_URL` when set) |
 | `npm run test:coverage` | The same tests with V8 coverage of `src/server` and `src/lib`; fails below the thresholds in `vitest.config.mts` (CI runs it and uploads `coverage/`) |
-| `npm run test:e2e` | Playwright end-to-end tests against the production build on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
+| `npm run test:e2e` | Playwright end-to-end tests against the standalone production server (`.next/standalone/server.js`, as in Docker) on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations |
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
@@ -452,7 +453,13 @@ To review the product with a fuller community around an existing account, run `n
 - **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access, profile images, the job queue and the scheduler.
 - **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility (axe).
 
-Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups. Integration tests run background jobs explicitly with the `drainJobs()` helper (that is also when emails are sent and their links can be read from the outbox); the e2e server sets `JOBS_INLINE=1` so notifications and emails are processed as soon as the action returns. The e2e build runs in production mode, where outbox rows keep no body, so the e2e signup helper checks that the verification email was queued, confirms the address with a token it issues itself, then signs in.
+Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against the standalone build that ships in the Docker image, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups. Integration tests run background jobs explicitly with the `drainJobs()` helper (that is also when emails are sent and their links can be read from the outbox); the e2e server sets `JOBS_INLINE=1` so notifications and emails are processed as soon as the action returns. The e2e build runs in production mode, where outbox rows keep no body, so the e2e signup helper checks that the verification email was queued and confirms the address with a token it issues itself, then signs in.
+
+`npm test` reads `.env.test`, whose default database is `postgresql://hub:hub@localhost:5432/collab_hub_test`. To use another server, port or database without editing that file, set `TEST_DATABASE_URL`; it takes precedence over the `DATABASE_URL` in `.env.test`. End-to-end tests have the matching `E2E_DATABASE_URL`.
+
+```bash
+TEST_DATABASE_URL=postgresql://hub:hub@localhost:5434/my_test_db npm test
+```
 
 ---
 
