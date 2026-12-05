@@ -6,6 +6,8 @@ import robots from "@/app/robots";
 import manifest from "@/app/manifest";
 import { proxy } from "@/proxy";
 
+// Route handlers call connection(), which needs a request scope; tests call them directly.
+vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), connection: async () => undefined }));
 // SITE_INDEXABLE as read by robots.ts and the proxy, switchable per test.
 const site = vi.hoisted(() => ({ indexable: true }));
 vi.mock("@/server/seo", async (importOriginal) => ({

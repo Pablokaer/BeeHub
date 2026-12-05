@@ -7,6 +7,8 @@ import { getProfileSeo, getPublicOpportunityCard, getPublicProjectCard, listSite
 import sitemap from "@/app/sitemap";
 import { createUser, resetDb } from "../helpers";
 
+// Route handlers call connection(), which needs a request scope; tests call them directly.
+vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), connection: async () => undefined }));
 // SITE_INDEXABLE, switchable per test; everything else is the real environment.
 const site = vi.hoisted(() => ({ indexable: true }));
 vi.mock("@/server/env", async (importOriginal) => {
