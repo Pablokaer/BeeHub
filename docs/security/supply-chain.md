@@ -8,7 +8,7 @@ Covers audit finding OPS-05. The scanners run in `.github/workflows/security.yml
 | `dependency-review` | pull requests | **Yes** | Dependencies the PR adds or upgrades; fails if one has a high or critical advisory |
 | `codeql` | push to `main`, pull requests, weekly | Alerts | CodeQL for TypeScript/JavaScript and for the workflow files; results in the Security tab |
 | `secrets` | push to `main`, pull requests, manual | **Yes** | gitleaks over the pushed or PR commits (the whole history when run by hand) |
-| `image` | push to `main`, pull requests, weekly, manual | Report only | Builds the Docker image and scans it with Trivy (high/critical, fixed upstream); results in the log and the Security tab |
+| `image` | push to `main`, pull requests, weekly, manual | Report only | Builds the Docker images (web, worker, migrate) and scans them with Trivy (high/critical, fixed upstream); results in the log, and for the web image in the Security tab |
 | `sbom` | release published, manual | — | SPDX SBOMs of the lockfile and of the image (Syft), attached to the release and kept as workflow artifacts |
 
 Third-party actions (gitleaks, Trivy, Syft, Docker's buildx and build-push) and `actions/dependency-review-action` (which has no major tag) are pinned to commit SHAs. The other GitHub actions (`actions/checkout`, `actions/setup-node`, `github/codeql-action`) use their major tag. Dependabot keeps both kinds current.
@@ -47,7 +47,7 @@ Advisories accepted on 2026-12-04 (all in build tooling, none reachable from req
 
 ## Container image
 
-Trivy scans the production image (`node:22-bookworm-slim` runner stage plus the standalone output) for high and critical vulnerabilities that have a fix upstream (`ignore-unfixed`). It reports without failing for now: the base image and the npm bundled with Node carry findings that need a first triage. The deploy workflow (`.github/workflows/deploy.yml`) runs the same report-only scan on the exact image it pushes to GHCR, before migrating and deploying it. To make it blocking, set `exit-code: "1"` on the table step (and on the deploy scan) and list accepted findings in a `.trivyignore` file with a comment on each.
+Trivy scans the production image (`node:22-bookworm-slim` runner stage plus the standalone output) for high and critical vulnerabilities that have a fix upstream (`ignore-unfixed`). It reports without failing for now: the base image and the npm bundled with Node carry findings that need a first triage. The worker and migrate images (Dockerfile targets `worker` and `migrate`: production `node_modules`, and for the worker the bundled worker) get the same scan in the job log. The deploy workflow (`.github/workflows/deploy.yml`) runs the same report-only scan on the exact three images it pushes to GHCR, before migrating and deploying them. `prisma` is a production dependency so that the migrate image can run the CLI; its advisories above therefore ship in the worker and migrate images (not in the web image, whose `node_modules` is traced by Next.js). To make it blocking, set `exit-code: "1"` on the table step (and on the deploy scan) and list accepted findings in a `.trivyignore` file with a comment on each.
 
 Dependabot proposes base-image updates weekly (Node majors excluded: those are a deliberate upgrade).
 

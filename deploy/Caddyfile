@@ -1,0 +1,73 @@
+# Caddy in front of the web container (deploy/docker-compose.prod.yml). Automatic HTTPS: Caddy obtains and
+# renews a Let's Encrypt (or ZeroSSL) certificate for {$DOMAIN} as soon as DNS points at this server and
+# ports 80 and 443 are open, and redirects http to https.
+#
+# Security headers: the app already sends its own Content-Security-Policy (per-request nonce, src/proxy.ts and
+# src/lib/csp.ts), HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy and Permissions-Policy
+# (next.config.ts). Caddy must not duplicate or override them, so it never sets a CSP, and the `?` prefix
+# below sets a header only when the response does not already have it (Caddy's own error pages, a 502 while
+# the app restarts).
+#
+# Client address: Caddy replaces any X-Forwarded-For sent by the client with the real peer address (it trusts
+# no upstream proxy here), so the app runs with TRUSTED_PROXY_HOPS=1. Put a CDN in front and you must add it
+# to `trusted_proxies` and raise TRUSTED_PROXY_HOPS accordingly.
+
+{
+	# Account e-mail for certificate expiry notices.
+	email {$ACME_EMAIL}
+	# The admin API stays inside the container (used by the health check and `caddy reload`).
+	admin 127.0.0.1:2019
+	servers {
+		# Slow-client protection; uploads are at most UPLOAD_MAX_MB (20 MB max) and small.
+		timeouts {
+			read_body 30s
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+{$DOMAIN} {
+	# Access log: who reached the site, when and from which IP. Kept at least 6 months (Marco Civil da Internet,
+	# Lei 12.965/2014, art. 15) on the caddy_logs volume, then deleted; back it up off-site with
+	# scripts/deploy/backup.sh. roll_keep is high on purpose so only the age limit (roll_keep_for) deletes files.
+	# Caddy redacts the Cookie, Set-Cookie and Authorization headers by default; the filter below also redacts the
+	# single-use tokens of e-mail links (?token=...), which must never sit in a log.
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 100MiB
+			roll_keep 10000
+			roll_keep_for 4800h # 200 days: above the 6-month legal floor, with margin
+		}
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace token REDACTED
+				}
+				request>headers>Referer delete
+			}
+		}
+	}
+
+	# Larger than the app's own upload limit (20 MB max), which rejects oversized files with a clear message.
+	request_body {
+		max_size 25MB
+	}
+
+	header {
+		?Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?X-Frame-Options "DENY"
+		-Server
+		-X-Powered-By
+	}
+
+	reverse_proxy web:3000 {
+		# Fail over quickly to an error page while the container restarts, instead of hanging.
+		lb_try_duration 10s
+		health_uri /api/health/live
+		health_interval 15s
+	}
+}
