@@ -9,7 +9,7 @@ import { RATE_RULES } from "../security/rate-limit";
 import { getStorage, InvalidStorageKeyError } from "../storage";
 
 /**
- * Parts of the right to erasure (`deleteAccount`) that go beyond deleting the member's own rows:
+ * Parts of the right to erasure (`eraseAccount`, run when the deletion grace period ends) that go beyond deleting the member's own rows:
  * keeping what belongs to organizations and projects, keeping other members' counters and replies
  * consistent, and purging the traces the user row does not cascade to (the tombstone is kept).
  * Every function runs inside the deletion transaction.

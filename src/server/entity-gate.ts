@@ -9,7 +9,7 @@ import { canViewOrganization } from "./organizations";
 import { viewablePostWhere } from "./posts";
 import { isOpportunityVisibleToOutsider, canManageOpportunity } from "./opportunities";
 import { getTagBySlug } from "./tags";
-import { isStaff } from "./auth/types";
+import { hasStaffAccess } from "./auth/types";
 
 /**
  * 404 gate for entity pages (REL-05).
@@ -104,7 +104,7 @@ export async function isEntityVisible(entity: GatedEntity, sessionToken: string 
         },
       });
       if (!o || o.status === "REMOVED") return false;
-      if (isStaff(viewer) || (await canManageOpportunity(viewer, o))) return true;
+      if (hasStaffAccess(viewer) || (await canManageOpportunity(viewer, o))) return true;
       return isOpportunityVisibleToOutsider(viewer, o);
     }
     case "tag":

@@ -17,7 +17,7 @@ import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
 import { redactPeople } from "./person-visibility";
 import { personSelect } from "./selects";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { assertNotDeletedUnderLock } from "./auth/erasure";
 
 /** Followers notified per background job; the job enqueues the next page until all are reached. */
@@ -324,8 +324,8 @@ export async function deletePost(actor: Actor, postId: string) {
  * visible posts by authors they haven't blocked (or been blocked by). Shared by the post page
  * and the Proxy's 404 gate (src/server/entity-gate.ts).
  */
-export async function viewablePostWhere(viewer: Pick<Viewer, "id" | "role"> | null, postId: string): Promise<Prisma.PostWhereInput> {
-  if (isStaff(viewer)) return { id: postId, status: { not: "DELETED" } };
+export async function viewablePostWhere(viewer: Pick<Viewer, "id" | "role" | "twoFactorVerifiedAt"> | null, postId: string): Promise<Prisma.PostWhereInput> {
+  if (hasStaffAccess(viewer)) return { id: postId, status: { not: "DELETED" } };
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
   return { id: postId, ...visiblePostWhere(blocked) };
 }

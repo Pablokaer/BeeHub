@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import { NextRequest } from "next/server";
 import { db } from "@/server/db";
 import {
-  authenticate, changeEmail, changePassword, createSession, deactivateAccount, deleteAccount, listSessions, requestPasswordReset,
+  authenticate, changeEmail, changePassword, createSession, deactivateAccount, listSessions, requestAccountDeletion, requestPasswordReset,
   resendVerification, resetPassword, revokeOtherSessions, revokeSession, signup, verifyEmail, viewerFromSessionToken,
 } from "@/server/auth/service";
 import { exportAccountData } from "@/server/account-export";
@@ -27,7 +27,7 @@ import { GET as exportRoute } from "@/app/api/me/export/route";
 import { GET as mentionsRoute } from "@/app/api/mentions/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, connect, mkOpportunity, mkPost, mkUser, uniq, who, type U } from "../world";
-import { createUser, drainJobs } from "../../helpers";
+import { createUser, deleteAccountNow, drainJobs } from "../../helpers";
 import { same, type ProbeTable } from "./types";
 import type { UserStatus } from "@/generated/prisma/enums";
 import type { Prisma } from "@/generated/prisma/client";
@@ -149,7 +149,7 @@ const auth: ProbeTable = {
     },
   },
   "AUTH-15": { gate: { action: deactivateAccountAction }, run: async () => { const u = await passwordUser(); return act(() => deactivateAccount(u, PASSWORD)); } },
-  "AUTH-16": { gate: { action: deleteAccountAction }, run: async () => { const u = await passwordUser(); return act(() => deleteAccount(u, PASSWORD)); } },
+  "AUTH-16": { gate: { action: deleteAccountAction }, run: async () => { const u = await passwordUser(); return act(() => requestAccountDeletion(u, PASSWORD)); } },
   "AUTH-17": { gate: { route: () => exportRoute() }, run: async () => { const u = await mkUser(); return view(() => exportAccountData(u)); } },
   "AUTH-18": { gate: { action: resendVerificationAction }, run: async () => { const u = await mkUser(); return act(() => resendVerification(u)); } },
   "AUTH-19": {
@@ -183,7 +183,7 @@ const auth: ProbeTable = {
   "AUTH-22": {
     run: async () => {
       const old = await passwordUser();
-      await deleteAccount(old, PASSWORD);
+      await deleteAccountNow(old, PASSWORD);
       return act(() => signup({ displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
     },
   },

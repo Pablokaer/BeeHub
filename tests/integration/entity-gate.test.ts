@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
-import { createSession } from "@/server/auth/service";
+import { createSession, viewerFromSessionToken } from "@/server/auth/service";
+import type { Viewer } from "@/server/auth/types";
 import { gatedEntityFor, isEntityVisible, type GatedEntity } from "@/server/entity-gate";
 import { createProject, getProjectPage } from "@/server/projects";
 import { createOrganization, getOrganizationPage } from "@/server/organizations";
@@ -9,7 +10,7 @@ import { createPost, getPost } from "@/server/posts";
 import { getPublicProfile } from "@/server/profiles";
 import { getTagBySlug } from "@/server/tags";
 import { blockUser } from "@/server/social/graph";
-import { createUser, resetDb, viewerOf, type TestUser } from "../helpers";
+import { createUser, resetDb, type TestUser } from "../helpers";
 
 describe("gatedEntityFor", () => {
   it("maps entity pages and leaves everything else alone", () => {
@@ -29,12 +30,14 @@ describe("gatedEntityFor", () => {
 describe("isEntityVisible (Proxy 404 gate) agrees with the pages", () => {
   beforeEach(resetDb);
 
-  const tokenOf = async (u: TestUser | null) => (u ? (await createSession(u.id)).token : null);
+  // Signed in with a second factor where the account has one, so the moderator has staff access (SEC-09).
+  const tokenOf = async (u: TestUser | null) => (u ? (await createSession(u.id, {}, { twoFactorVerified: true })).token : null);
 
   it("covers missing, private, archived, removed and blocked entities", async () => {
     const owner = await createUser({ username: "owner" });
     const outsider = await createUser({ username: "outsider" });
     const mod = await createUser({ username: "moddy", role: "MODERATOR" });
+    await db.twoFactor.create({ data: { userId: mod.id, secret: "unused-in-this-test", enabledAt: new Date() } });
     const blocker = await createUser({ username: "blocker" });
     await blockUser(blocker, outsider.id);
 
@@ -80,8 +83,7 @@ describe("isEntityVisible (Proxy 404 gate) agrees with the pages", () => {
     ];
 
     /** What the page itself decides (its `notFound()` conditions). */
-    const pageShows = async (e: GatedEntity, u: TestUser | null) => {
-      const viewer = u ? viewerOf(u) : null;
+    const pageShows = async (e: GatedEntity, viewer: Viewer | null) => {
       switch (e.kind) {
         case "user": {
           const p = await getPublicProfile(viewer, e.username);
@@ -105,7 +107,7 @@ describe("isEntityVisible (Proxy 404 gate) agrees with the pages", () => {
       const token = await tokenOf(u);
       for (const e of entities) {
         const gate = await isEntityVisible(e, token);
-        expect(gate, `${u?.username ?? "anon"} ${JSON.stringify(e)}`).toBe(await pageShows(e, u));
+        expect(gate, `${u?.username ?? "anon"} ${JSON.stringify(e)}`).toBe(await pageShows(e, token ? await viewerFromSessionToken(token) : null));
         seen.set(`${u?.username ?? "anon"} ${JSON.stringify(e)}`, gate);
       }
     }

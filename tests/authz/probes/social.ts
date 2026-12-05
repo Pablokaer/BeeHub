@@ -11,7 +11,6 @@ import {
 import { updatePrivacy } from "@/server/profiles";
 import { getConversation, sendMessage, startConversation } from "@/server/messaging";
 import { listNotifications, markAllNotificationsRead, markNotificationRead, notify } from "@/server/notifications";
-import { deleteAccount } from "@/server/auth/service";
 import { fileReport } from "@/server/moderation";
 import { applyToOpportunity } from "@/server/applications";
 import {
@@ -27,7 +26,7 @@ import { GET as pollMessages } from "@/app/api/messages/[id]/route";
 import { NextRequest } from "next/server";
 import { act, classifyError, gateOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, connect, mkOpportunity, mkOrg, mkPost, mkProject, mkUser, uniq, who, type ProjectLadder, type U } from "../world";
-import { createUser } from "../../helpers";
+import { createUser, deleteAccountNow } from "../../helpers";
 import { same, withSubjects, type ProbeTable } from "./types";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -496,7 +495,7 @@ const messages: ProbeTable = withSubjects(MSG_SUBJECTS, {
       const [p1, p2] = await Promise.all([mkUser(), createUser({ username: uniq("leaver") })]);
       const id = await startConversation(p1, p2.id);
       await sendMessage(p1, id, "Hello");
-      await deleteAccount(p2, "correct horse battery");
+      await deleteAccountNow(p2, "correct horse battery");
       const outsider = await mkUser();
       return view(() => getConversation(outsider, id));
     },
@@ -506,7 +505,7 @@ const messages: ProbeTable = withSubjects(MSG_SUBJECTS, {
         const [p1, p2] = await Promise.all([mkUser(), createUser({ username: uniq("leaver") })]);
         const id = await startConversation(p1, p2.id);
         await sendMessage(p1, id, "Hello");
-        await deleteAccount(p2, "correct horse battery");
+        await deleteAccountNow(p2, "correct horse battery");
         expect(await view(() => getConversation(p1, id))).toBe("A");
         const thread = await getConversation(p1, id);
         expect(thread.other).toBeNull();
