@@ -281,7 +281,9 @@ describe("staff enforcement", () => {
   it("requires a recent second factor for moderation tools", async () => {
     const mod = await createUser({ role: "MODERATOR" });
     const member = await createUser();
-    const r = await fileReport(member, { targetType: "USER", targetId: mod.id, reason: "SPAM" });
+    // About someone else: moderators can't resolve reports about themselves (MOD-01).
+    const target = await createUser();
+    const r = await fileReport(member, { targetType: "USER", targetId: target.id, reason: "SPAM" });
 
     // Password-only session: no staff tools.
     const plain = await createSession(mod.id);
