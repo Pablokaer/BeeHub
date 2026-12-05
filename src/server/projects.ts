@@ -17,6 +17,7 @@ import { opportunityCardSelect, personSelect, projectCardSelect } from "./select
 import { redactPeople } from "./person-visibility";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { rateLimit } from "./security/rate-limit";
+import { cancelUngrantableInvitations, isInvitationExpired } from "./invitations";
 
 function projectData(input: z.infer<typeof projectSchema>) {
   return {
@@ -120,6 +121,8 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
   await audit({ actorId: actor.id, action: "project.updated", entityType: "Project", entityId: projectId });
   if (orgChanged) {
     await audit({ actorId: actor.id, action: "project.moved", entityType: "Project", entityId: projectId, metadata: { from: current.organizationId, to: nextOrganizationId } });
+    // Roles on the project changed (direct owners demoted, or org roles no longer delegated): re-check every pending invitation.
+    await cancelUngrantableInvitations(actor.id, { projectId });
   }
 }
 
@@ -197,14 +200,15 @@ export async function getProjectForManage(actor: Actor, slug: string) {
       invitations: {
         where: { status: "PENDING" },
         orderBy: { createdAt: "desc" },
-        select: { id: true, role: true, title: true, createdAt: true, invitee: { select: { username: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true } } } } },
+        select: { id: true, role: true, title: true, createdAt: true, expiresAt: true, invitee: { select: { username: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true } } } } },
       },
     },
   });
   if (!project || project.status === "REMOVED") throw new NotFoundError("Project not found.");
   const role = await getProjectRole(actor.id, project.id);
   if (!role || role === "MEMBER") throw new NotFoundError("Project not found.");
-  return { project, role };
+  const now = new Date();
+  return { project: { ...project, invitations: project.invitations.map((i) => ({ ...i, expired: isInvitationExpired(i, now) })) }, role };
 }
 
 export async function listMyProjects(actor: Actor) {
@@ -258,6 +262,8 @@ export async function updateProjectMember(actor: Actor, projectId: string, userI
     data: { ...(data.role ? { role: data.role } : {}), ...(data.title !== undefined ? { title: data.title } : {}) },
   });
   await audit({ actorId: actor.id, action: "project.member.updated", entityType: "Project", entityId: projectId, metadata: { userId, ...data } });
+  // SEC-19: a demoted member's pending invitations they could no longer send are cancelled.
+  if (data.role && data.role !== target.role) await cancelUngrantableInvitations(actor.id, { projectId }, userId);
 }
 
 export async function removeProjectMember(actor: Actor, projectId: string, userId: string) {
@@ -271,6 +277,7 @@ export async function removeProjectMember(actor: Actor, projectId: string, userI
   }
   await db.projectMember.delete({ where: { projectId_userId: { projectId, userId } } });
   await audit({ actorId: actor.id, action: userId === actor.id ? "project.member.left" : "project.member.removed", entityType: "Project", entityId: projectId, metadata: { userId } });
+  await cancelUngrantableInvitations(actor.id, { projectId }, userId);
 }
 
 export async function transferProjectOwnership(actor: Actor, projectId: string, newOwnerId: string) {
@@ -284,6 +291,7 @@ export async function transferProjectOwnership(actor: Actor, projectId: string, 
     db.projectMember.update({ where: { projectId_userId: { projectId, userId: actor.id } }, data: { role: "ADMIN" } }),
   ]);
   await audit({ actorId: actor.id, action: "project.ownership_transferred", entityType: "Project", entityId: projectId, metadata: { to: newOwnerId } });
+  await cancelUngrantableInvitations(actor.id, { projectId }, actor.id);
 }
 
 export async function setProjectArchived(actor: Actor, projectId: string, archived: boolean) {

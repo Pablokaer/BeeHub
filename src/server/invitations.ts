@@ -8,6 +8,27 @@ import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
 import type { Actor } from "./auth/types";
 
+/** SEC-19: a pending invitation can be accepted for this many days after it was sent. */
+export const INVITATION_EXPIRY_DAYS = 14;
+const DAY_MS = 86_400_000;
+
+export function invitationExpiresAt(now = new Date()) {
+  return new Date(now.getTime() + INVITATION_EXPIRY_DAYS * DAY_MS);
+}
+
+export function isInvitationExpired(inv: { expiresAt: Date }, now = new Date()) {
+  return inv.expiresAt.getTime() <= now.getTime();
+}
+
+/**
+ * An expired invitation is still PENDING until the purge deletes it, and the partial unique index allows
+ * one PENDING invitation per person and team: close the expired one so the person can be invited again.
+ */
+async function closeExpiredInvitation(where: { projectId: string } | { organizationId: string }, inviteeId: string) {
+  const now = new Date();
+  await db.invitation.updateMany({ where: { ...where, inviteeId, status: "PENDING", expiresAt: { lte: now } }, data: { status: "CANCELED", respondedAt: now } });
+}
+
 type InviteInput = { username: string; role: MemberRole; title?: string | undefined; message?: string | undefined };
 
 async function findInvitee(actor: Actor, username: string) {
@@ -31,9 +52,10 @@ export async function inviteToProject(actor: Actor, projectId: string, input: In
   const existing = await db.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: invitee.id } } });
   if (existing) throw new ValidationError(undefined, { username: "Already a member of this project" });
   const project = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { name: true } });
+  await closeExpiredInvitation({ projectId }, invitee.id);
   try {
     const inv = await db.invitation.create({
-      data: { type: "PROJECT_MEMBER", projectId, inviteeId: invitee.id, inviterId: actor.id, role: input.role, title: input.title ?? null, message: input.message ?? null },
+      data: { type: "PROJECT_MEMBER", projectId, inviteeId: invitee.id, inviterId: actor.id, role: input.role, title: input.title ?? null, message: input.message ?? null, expiresAt: invitationExpiresAt() },
     });
     await notify({ userId: invitee.id, type: "INVITATION", actorId: actor.id, href: "/network/invitations", text: `You've been invited to join ${project.name}.` });
     await audit({ actorId: actor.id, action: "project.member.invited", entityType: "Project", entityId: projectId, metadata: { inviteeId: invitee.id, role: input.role } });
@@ -52,9 +74,10 @@ export async function inviteToOrganization(actor: Actor, organizationId: string,
   const existing = await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId, userId: invitee.id } } });
   if (existing) throw new ValidationError(undefined, { username: "Already a member of this organization" });
   const org = await db.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { name: true } });
+  await closeExpiredInvitation({ organizationId }, invitee.id);
   try {
     const inv = await db.invitation.create({
-      data: { type: "ORG_MEMBER", organizationId, inviteeId: invitee.id, inviterId: actor.id, role: input.role, title: input.title ?? null, message: input.message ?? null },
+      data: { type: "ORG_MEMBER", organizationId, inviteeId: invitee.id, inviterId: actor.id, role: input.role, title: input.title ?? null, message: input.message ?? null, expiresAt: invitationExpiresAt() },
     });
     await notify({ userId: invitee.id, type: "INVITATION", actorId: actor.id, href: "/network/invitations", text: `You've been invited to join ${org.name}.` });
     await audit({ actorId: actor.id, action: "org.member.invited", entityType: "Organization", entityId: organizationId, metadata: { inviteeId: invitee.id, role: input.role } });
@@ -85,6 +108,8 @@ export async function respondToInvitation(actor: Actor, invitationId: string, ac
   });
   if (!inv || inv.inviteeId !== actor.id || inv.status !== "PENDING") throw new NotFoundError("This invitation is no longer available.");
   const entityActive = inv.project ? inv.project.status === "ACTIVE" : inv.organization?.status === "ACTIVE";
+  // An expired invitation can still be declined (that clears it from the list) but never accepted.
+  if (accept && isInvitationExpired(inv)) throw new NotFoundError("This invitation has expired. Ask the team to invite you again.");
   if (accept && !entityActive) throw new NotFoundError("This team is no longer active.");
   if (accept && !(await inviterCanStillGrant(inv))) {
     // The inviter was removed, demoted or suspended since sending it: the invitation no longer grants anything.
@@ -95,7 +120,14 @@ export async function respondToInvitation(actor: Actor, invitationId: string, ac
   }
 
   await db.$transaction(async (tx) => {
-    await tx.invitation.update({ where: { id: inv.id }, data: { status: accept ? "ACCEPTED" : "DECLINED", respondedAt: new Date() } });
+    // Guarded on PENDING (and, to accept, not yet expired): an invitation cancelled at its inviter's demotion
+    // or removal while this request ran is not accepted after all.
+    const now = new Date();
+    const answered = await tx.invitation.updateMany({
+      where: { id: inv.id, status: "PENDING", ...(accept ? { expiresAt: { gt: now } } : {}) },
+      data: { status: accept ? "ACCEPTED" : "DECLINED", respondedAt: now },
+    });
+    if (!answered.count) throw new NotFoundError("This invitation is no longer available.");
     if (!accept) return;
     if (inv.projectId) {
       await tx.projectMember.upsert({
@@ -129,15 +161,42 @@ export async function cancelInvitation(actor: Actor, invitationId: string) {
   await db.invitation.update({ where: { id: inv.id }, data: { status: "CANCELED", respondedAt: new Date() } });
 }
 
+/**
+ * SEC-19: cancels the pending invitations that their inviter could no longer grant today (same rule as
+ * when one is accepted), after a change that may have lowered someone's role: a demotion, a removal, an
+ * ownership transfer or a project moving in or out of an organization. `scope` is the team whose roles
+ * changed; an organization scope also covers the projects it owns, whose roles follow org roles. With
+ * `inviterId`, only that member's invitations are checked.
+ */
+export async function cancelUngrantableInvitations(actorId: string, scope: { projectId: string } | { organizationId: string }, inviterId?: string) {
+  const team = "projectId" in scope ? { projectId: scope.projectId } : { OR: [{ organizationId: scope.organizationId }, { project: { organizationId: scope.organizationId } }] };
+  const pending = await db.invitation.findMany({
+    where: { status: "PENDING", ...(inviterId ? { inviterId } : {}), ...team },
+    select: { id: true, inviterId: true, projectId: true, organizationId: true, role: true },
+  });
+  const stale: string[] = [];
+  for (const inv of pending) if (!(await inviterCanStillGrant(inv))) stale.push(inv.id);
+  if (!stale.length) return 0;
+  const now = new Date();
+  const { count } = await db.invitation.updateMany({ where: { id: { in: stale }, status: "PENDING" }, data: { status: "CANCELED", respondedAt: now } });
+  if (count) {
+    const [entityType, entityId] = "projectId" in scope ? ["Project", scope.projectId] : ["Organization", scope.organizationId];
+    await audit({ actorId, action: "invitation.canceled_inviter_lost_rights", entityType, entityId, metadata: { inviterId: inviterId ?? null, invitationIds: stale } });
+  }
+  return count;
+}
+
 export async function listMyInvitations(actor: Actor) {
-  return db.invitation.findMany({
+  const now = new Date();
+  const rows = await db.invitation.findMany({
     where: { inviteeId: actor.id, status: "PENDING" },
     orderBy: { createdAt: "desc" },
     select: {
-      id: true, type: true, role: true, title: true, message: true, createdAt: true,
+      id: true, type: true, role: true, title: true, message: true, createdAt: true, expiresAt: true,
       project: { select: { slug: true, name: true, summary: true, logoKey: true, status: true } },
       organization: { select: { slug: true, name: true, tagline: true, logoKey: true, status: true } },
       inviter: { select: { username: true, profile: { select: { displayName: true } } } },
     },
   });
+  return rows.map((r) => ({ ...r, expired: isInvitationExpired(r, now) }));
 }

@@ -398,7 +398,7 @@ const blocks: ProbeTable = {
     run: async () => {
       const L = await mkProject();
       const outsider = await mkUser();
-      const inv = await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: L.project.id, inviteeId: outsider.id, inviterId: L.OWN.id } });
+      const inv = await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: L.project.id, inviteeId: outsider.id, inviterId: L.OWN.id, expiresAt: new Date(Date.now() + 86_400_000) } });
       await blockUser(L.MEM, L.EDT.id);
       await blockUser(outsider, L.OWN.id);
       const stillTeammates = (await db.projectMember.count({ where: { projectId: L.project.id, userId: { in: [L.MEM.id, L.EDT.id] } } })) === 2;

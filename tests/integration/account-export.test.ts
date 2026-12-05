@@ -58,8 +58,8 @@ async function seedEverything(me: TestUser, other: TestUser) {
   await db.applicationEvent.create({ data: { applicationId: application.id, actorId: me.id, toStatus: "RECEIVED" } });
   await db.applicationEvent.create({ data: { applicationId: application.id, actorId: other.id, fromStatus: "RECEIVED", toStatus: "IN_REVIEW", note: "reviewer-private-note" } });
   await db.partnership.create({ data: { pairKey: "pk-1", projectAId: project.id, projectBId: otherProject.id, requestedById: me.id, respondedById: me.id } });
-  await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: otherProject.id, inviteeId: me.id, inviterId: other.id } });
-  await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: project.id, inviteeId: other.id, inviterId: me.id } });
+  await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: otherProject.id, inviteeId: me.id, inviterId: other.id, expiresAt: new Date(Date.now() + 86_400_000) } });
+  await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: project.id, inviteeId: other.id, inviterId: me.id, expiresAt: new Date(Date.now() + 86_400_000) } });
 
   await db.post.create({ data: { authorId: me.id, body: "my post", tags: { create: { tagId: tag.id } }, images: { create: { key: "2026/post-image-key-aaaaaaaaaaa.webp" } } } });
   const theirPost = await db.post.create({ data: { authorId: other.id, body: "hi @me" } });

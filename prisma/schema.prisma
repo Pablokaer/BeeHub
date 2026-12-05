@@ -876,6 +876,8 @@ model Invitation {
   message        String?
   status         InvitationStatus @default(PENDING)
   createdAt      DateTime         @default(now())
+  /// SEC-19: a PENDING invitation can't be accepted from this time on (INVITATION_EXPIRY_DAYS after it was sent).
+  expiresAt      DateTime
   respondedAt    DateTime?
 
   project      Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -884,6 +886,7 @@ model Invitation {
   inviter      User?         @relation("Inviter", fields: [inviterId], references: [id], onDelete: SetNull)
 
   @@index([inviteeId, status])
+  @@index([status, expiresAt])
   @@index([projectId])
   @@index([organizationId])
 }
