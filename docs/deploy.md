@@ -122,6 +122,34 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 
 **Migrations are forward-only.** `prisma migrate deploy` never reverts anything, so rolling back the image does not roll back the schema. Write migrations to be backward compatible (add nullable columns or new tables first, remove old ones in a later release), so the previous image keeps working against the newer schema. If a migration itself is bad, fix forward with a new migration, or as a last resort restore the database from backup into a new instance ([procedure A of the backup runbook](ops/backup-restore-runbook.md#a-point-in-time-recovery-data-loss-or-corruption-in-production); this loses data written since the restore point).
 
+### Expand and contract
+
+Migrations run while the previous image is still serving, so change the schema in steps, each shipped as its own release:
+
+1. **Expand.** Add what the new code needs without breaking the old code: new tables, nullable columns or columns with a default, new indexes. Backfill in the same or a later migration, or in a job.
+2. **Migrate the code.** Ship code that reads the new shape (and writes both shapes when the old release still needs the old one).
+3. **Contract.** Once no running release uses the old shape, drop or rename it in a later migration.
+
+For example, renaming `User.bio` to `about`: release 1 adds `about` and copies `bio` into it, and the code writes both; release 2 reads and writes only `about`; release 3 drops `bio` (with the marker below, since release 2 no longer uses it).
+
+### Migration guard
+
+The **Migration guard** job in `ci.yml` runs `node scripts/ci/check-migrations.mjs`. It checks only the migration folders that are new compared with `origin/main` (from the merge base), so migrations already on `main` never fail it. It fails the build on:
+
+- an edited, renamed or deleted migration that is already on `main` (fix forward with a new one);
+- a new folder not named `<14-digit timestamp>_<snake_case_name>`, or without `migration.sql`;
+- a destructive statement: `DROP TABLE`, `DROP COLUMN`, `DROP TYPE` / `VIEW` / `FUNCTION` / `SCHEMA` / `SEQUENCE` / `DOMAIN`, `TRUNCATE`, renaming a table, column, type, enum value, view, function or schema, `SET NOT NULL` without a default for that column in the same migration, or `ADD COLUMN ... NOT NULL` without a default on an existing table.
+
+It warns, without failing, about `CREATE INDEX` without `CONCURRENTLY` on an existing table (it blocks writes to the table while it builds; on a large table give a `CREATE INDEX CONCURRENTLY` its own migration, because Postgres refuses `CONCURRENTLY` inside the transaction a multi-statement migration runs in), `ALTER COLUMN ... TYPE`, and a new folder that sorts before the newest migration on `main`.
+
+When a destructive statement is the contract step of an expand/contract change and the previous release no longer uses the object, add this line to the migration:
+
+```sql
+-- allow-destructive: "bio" is unused since the release that moved to "about" (#123)
+```
+
+The reason is required, and the reviewer approves it with the pull request: the guard reports every allowed statement as a notice so it stays visible. The marker covers only destructive statements, not edits to migrations on `main`. Run the guard locally with `node scripts/ci/check-migrations.mjs` (after `git fetch origin main`), or `--all` to report on every migration.
+
 ## Human checklist
 
 - [x] Choose the hosting model: a VPS with Docker Compose, recorded in `docs/ARCHITECTURE.md` (issue #168).
@@ -132,6 +160,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 - [ ] Create the `production` environment in GitHub (optionally with required reviewers for one-click promotion) and add `MIGRATION_DATABASE_URL` (or `DATABASE_URL`), `DEPLOY_HOOK_URL` and `PUBLIC_URL`.
 - [ ] Restrict the `production` environment's deployment branches to `main`.
 - [ ] Decide where migrations run (the migrate image on the host with `MIGRATIONS=host`, or the runner fallback).
+- [ ] When branch protection is set up, make the **Migration guard** CI check required, so a destructive migration cannot merge without a reviewed `allow-destructive` marker.
 - [ ] Make the three GHCR packages readable by the host (read token or public).
 - [ ] Configure SMTP and run the worker image (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
