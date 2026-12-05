@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { required } from "@/lib/invariant";
 
 // Guards WCAG 1.4.3 on the palette itself: every text token on every surface it is painted on, in both themes.
 const css = readFileSync(path.resolve(import.meta.dirname, "../../src/app/globals.css"), "utf8");
@@ -14,14 +15,15 @@ const light = tokens(":root");
 const dark = { ...light, ...tokens(':root[data-theme="dark"]') };
 
 function luminance(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => {
+  const channel = (i: number) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
 }
 function ratio(a: string, b: string) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  const [la, lb] = [luminance(a), luminance(b)];
+  const [hi, lo] = la >= lb ? [la, lb] : [lb, la];
   return (hi + 0.05) / (lo + 0.05);
 }
 
@@ -46,14 +48,14 @@ describe.each([
   it.each(pairs)("%s on %s is at least 4.5:1", (fg, bg) => {
     expect(t[fg], fg).toBeDefined();
     expect(t[bg], bg).toBeDefined();
-    expect(ratio(t[fg], t[bg])).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(required(t[fg], fg), required(t[bg], bg))).toBeGreaterThanOrEqual(4.5);
   });
 
   it("field placeholders (opaque muted) are at least 4.5:1 on the field backgrounds", () => {
-    for (const bg of ["surface", "input"]) expect(ratio(t.muted, t[bg]), bg).toBeGreaterThanOrEqual(4.5);
+    for (const bg of ["surface", "input"]) expect(ratio(required(t.muted, "muted"), required(t[bg], bg)), bg).toBeGreaterThanOrEqual(4.5);
   });
 
   it("the header badge stands at least 3:1 off the header", () => {
-    expect(ratio(t["header-badge"], t.header)).toBeGreaterThanOrEqual(3);
+    expect(ratio(required(t["header-badge"], "header-badge"), required(t.header, "header"))).toBeGreaterThanOrEqual(3);
   });
 });

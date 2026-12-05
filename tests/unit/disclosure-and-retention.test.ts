@@ -9,6 +9,7 @@ import {
   REPORT_EVIDENCE_RETENTION_DAYS,
   RESOLVED_REPORT_RETENTION_DAYS,
 } from "@/server/retention";
+import { required } from "@/lib/invariant";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const DAY = 24 * 60 * 60 * 1000;
@@ -20,8 +21,10 @@ function fields(text: string): Map<string, string[]> {
     if (!line.trim() || line.startsWith("#")) continue;
     const m = /^([A-Za-z-]+):\s*(.+)$/.exec(line);
     expect(m, `malformed line: ${line}`).not.toBeNull();
-    const key = m![1].toLowerCase();
-    out.set(key, [...(out.get(key) ?? []), m![2].trim()]);
+    const [, rawKey, value] = m ?? [];
+    if (!rawKey || !value) throw new Error(`malformed line: ${line}`);
+    const key = rawKey.toLowerCase();
+    out.set(key, [...(out.get(key) ?? []), value.trim()]);
   }
   return out;
 }
@@ -40,7 +43,7 @@ describe("vulnerability disclosure", () => {
 
     const expires = f.get("expires") ?? [];
     expect(expires).toHaveLength(1);
-    const at = Date.parse(expires[0]);
+    const at = Date.parse(required(expires[0], "Expires value"));
     expect(Number.isNaN(at)).toBe(false);
     // An expired file must be ignored by readers: renew it (at most a year ahead, per the RFC).
     expect(at, "security.txt Expires has passed: renew it").toBeGreaterThan(Date.now());

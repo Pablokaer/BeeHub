@@ -29,7 +29,7 @@ async function pickIds() {
 }
 
 function pct(sorted: number[], p: number) {
-  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
+  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)] ?? 0;
 }
 
 async function hit(path: string, auth: boolean) {
@@ -85,7 +85,7 @@ async function main() {
     totals.sort((a, b) => a - b);
     const row = {
       name: t.name, path: t.path, status: [...statuses].join(","), runs: RUNS, concurrency: CONCURRENCY,
-      ttfbP50: +pct(ttfbs, 50).toFixed(0), totalP50: +pct(totals, 50).toFixed(0), totalP95: +pct(totals, 95).toFixed(0), totalMax: +totals[totals.length - 1].toFixed(0),
+      ttfbP50: +pct(ttfbs, 50).toFixed(0), totalP50: +pct(totals, 50).toFixed(0), totalP95: +pct(totals, 95).toFixed(0), totalMax: +(totals[totals.length - 1] ?? 0).toFixed(0),
     };
     results.push(row);
     console.log(`${row.name.padEnd(36)} ${row.status.padEnd(8)} ttfb p50 ${String(row.ttfbP50).padStart(6)} ms   total p50 ${String(row.totalP50).padStart(6)} ms  p95 ${String(row.totalP95).padStart(6)} ms  max ${String(row.totalMax).padStart(6)} ms`);

@@ -36,7 +36,7 @@ for (const viewport of [
         .split("\n")
         .map((l) => l.match(/^(\s*)- (banner|navigation|main|complementary|contentinfo|region|search|form)(?: "([^"]*)")?(?=:|$| \[)/))
         .filter((m): m is RegExpMatchArray => !!m)
-        .map((m) => `${"  ".repeat(m[1].length / 2)}${m[2]}${m[3] ? ` "${m[3]}"` : ""}`);
+        .map((m) => `${"  ".repeat((m[1] ?? "").length / 2)}${m[2]}${m[3] ? ` "${m[3]}"` : ""}`);
       const counts: Record<string, number> = {};
       for (const l of landmarks.map((x) => x.trim())) counts[l] = (counts[l] ?? 0) + 1;
       const snapshotLandmarks = { landmarks, duplicateLandmarks: Object.entries(counts).filter(([, n]) => n > 1).map(([l, n]) => `${l} x${n}`) };
@@ -83,7 +83,7 @@ for (const viewport of [
           .map((h) => ({ level: Number(h.getAttribute("aria-level") ?? h.tagName.slice(1)), text: txt(h).slice(0, 70) }));
         const skips: string[] = [];
         headings.forEach((h, i) => {
-          const prev = i === 0 ? 0 : headings[i - 1].level;
+          const prev = i === 0 ? 0 : (headings[i - 1]?.level ?? 0);
           if (h.level > prev + 1) skips.push(`h${prev || "-"} -> h${h.level} ("${h.text}")`);
         });
         const images = Array.from(document.querySelectorAll("img, [role=img], svg"))

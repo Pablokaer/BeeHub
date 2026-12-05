@@ -53,7 +53,7 @@ export function sanitizeClientText(text: string, max: number, origin?: string): 
 
 /** `/u/janedoe?tab=posts` → `/u`: the area of the site, not the page (paths can hold names and ids). */
 export function pathSection(pathname: string): string {
-  const first = pathname.split(/[?#]/)[0]!.split("/").filter(Boolean)[0] ?? "";
+  const first = (pathname.split(/[?#]/)[0] ?? "").split("/").filter(Boolean)[0] ?? "";
   return /^[a-z0-9-]{1,40}$/.test(first) ? `/${first}` : "/";
 }
 

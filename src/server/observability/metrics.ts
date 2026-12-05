@@ -46,7 +46,7 @@ export function histogram(name: string, help: string, buckets: number[] = LATENC
       let v = metric.values.get(k);
       if (!v) metric.values.set(k, (v = { labels, counts: metric.buckets.map(() => 0), sum: 0, count: 0 }));
       metric.buckets.forEach((b, i) => {
-        if (value <= b) v.counts[i]!++;
+        if (value <= b) v.counts[i] = (v.counts[i] ?? 0) + 1;
       });
       v.sum += value;
       v.count++;

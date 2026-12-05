@@ -24,5 +24,6 @@ export function withSubjects(subjects: Record<string, string[]>, table: ProbeTab
 
 /** Combines the outcomes of several attempts that the matrix treats as one cell. */
 export function same(outcomes: Outcome[]): Outcome {
-  return outcomes.every((o) => o === outcomes[0]) ? outcomes[0] : `mixed(${outcomes.join(",")})`;
+  const first = outcomes[0];
+  return first !== undefined && outcomes.every((o) => o === first) ? first : `mixed(${outcomes.join(",")})`;
 }

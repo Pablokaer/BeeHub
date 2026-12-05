@@ -16,6 +16,7 @@ import { getOrgRole, getProjectRole } from "./authz";
 import { visiblePostWhere } from "./posts";
 import { canManageOpportunity } from "./opportunities";
 import { publicOpportunityWhere } from "./opportunity-visibility";
+import { required } from "@/lib/invariant";
 
 /**
  * Whether the reporter can see the target. A hidden or private item answers exactly like a
@@ -53,7 +54,7 @@ async function targetExists(actor: Actor, type: ReportTarget, id: string) {
       if (o.status === "REMOVED") return false;
       if (await canManageOpportunity(actor, o)) return true;
       // Published (open, closed or filled) and owned by a visible project/org/creator.
-      return !!(await db.opportunity.findFirst({ where: { id, status: { not: "DRAFT" }, AND: publicOpportunityWhere().AND }, select: { id: true } }));
+      return !!(await db.opportunity.findFirst({ where: { id, status: { not: "DRAFT" }, ...(publicOpportunityWhere().AND !== undefined && { AND: publicOpportunityWhere().AND }) }, select: { id: true } }));
     }
     case "MESSAGE": {
       // Only participants may report a private message (which then becomes visible to moderators).
@@ -68,7 +69,7 @@ async function isOwnMessage(actor: Actor, id: string) {
   return (await db.message.count({ where: { id, senderId: actor.id } })) > 0;
 }
 
-export async function fileReport(actor: Actor, input: { targetType: ReportTarget; targetId: string; reason: ReportReason; details?: string }) {
+export async function fileReport(actor: Actor, input: { targetType: ReportTarget; targetId: string; reason: ReportReason; details?: string | undefined }) {
   await rateLimit("report", actor.id);
   if (!(await targetExists(actor, input.targetType, input.targetId))) throw new NotFoundError("We couldn't find what you're reporting.");
   if (input.targetType === "USER" && input.targetId === actor.id) throw new ValidationError("You can't report yourself.");
@@ -77,7 +78,7 @@ export async function fileReport(actor: Actor, input: { targetType: ReportTarget
   if (open) throw new ConflictError("You've already reported this. Our moderators will review it.");
   // Staff-only copy of the content as reported, kept as evidence after it changes or is removed (MOD-02).
   const evidence = await captureEvidence(input.targetType, input.targetId);
-  const r = await db.report.create({ data: { reporterId: actor.id, ...input, details: input.details ?? null, evidence: evidence ?? undefined } });
+  const r = await db.report.create({ data: { reporterId: actor.id, ...input, details: input.details ?? null, ...(evidence && { evidence }) } });
   await audit({ actorId: actor.id, action: "report.filed", entityType: "Report", entityId: r.id, metadata: { targetType: input.targetType, targetId: input.targetId, reason: input.reason } });
   return r;
 }
@@ -163,7 +164,7 @@ export async function listReports(actor: Actor, status: ReportStatus = "OPEN") {
   }
   const loaded = new Map(await Promise.all([...idsByType].map(async ([type, ids]) => [type, await previews(type, [...ids])] as const)));
   return reports.map((r) => {
-    const target = loaded.get(r.targetType)!.get(r.targetId)!;
+    const target = required(loaded.get(r.targetType)?.get(r.targetId), `preview of ${r.targetType} ${r.targetId}`);
     const evidence = readEvidence(r.evidence);
     // Content that is gone (deleted, erased or a removed message) is shown from the report's evidence.
     if (target.status === "DELETED" && evidence) {

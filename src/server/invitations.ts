@@ -8,7 +8,7 @@ import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
 import type { Actor } from "./auth/types";
 
-type InviteInput = { username: string; role: MemberRole; title?: string; message?: string };
+type InviteInput = { username: string; role: MemberRole; title?: string | undefined; message?: string | undefined };
 
 async function findInvitee(actor: Actor, username: string) {
   const user = await db.user.findUnique({ where: { username }, select: { id: true, status: true } });
@@ -25,7 +25,7 @@ function assertGrantable(actorRole: MemberRole, role: MemberRole) {
 
 export async function inviteToProject(actor: Actor, projectId: string, input: InviteInput) {
   const actorRole = await assertProjectPermission(actor, projectId, "manageMembers");
-  assertGrantable(actorRole!, input.role);
+  assertGrantable(actorRole, input.role);
   await rateLimit("invitation", actor.id);
   const invitee = await findInvitee(actor, input.username);
   const existing = await db.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: invitee.id } } });
@@ -46,7 +46,7 @@ export async function inviteToProject(actor: Actor, projectId: string, input: In
 
 export async function inviteToOrganization(actor: Actor, organizationId: string, input: InviteInput) {
   const actorRole = await assertOrgPermission(actor, organizationId, "manageMembers");
-  assertGrantable(actorRole!, input.role);
+  assertGrantable(actorRole, input.role);
   await rateLimit("invitation", actor.id);
   const invitee = await findInvitee(actor, input.username);
   const existing = await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId, userId: invitee.id } } });
@@ -113,7 +113,7 @@ export async function respondToInvitation(actor: Actor, invitationId: string, ac
     if (inv.inviterId) {
       const me = await tx.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
       const name = inv.project?.name ?? inv.organization?.name ?? "the team";
-      const href = inv.project ? `/p/${inv.project.slug}` : `/o/${inv.organization!.slug}`;
+      const href = inv.project ? `/p/${inv.project.slug}` : `/o/${inv.organization?.slug ?? ""}`;
       await notify({ userId: inv.inviterId, type: "INVITATION_ACCEPTED", actorId: actor.id, href, text: `${me?.displayName ?? "Someone"} joined ${name}.` }, tx);
     }
   });

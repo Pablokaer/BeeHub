@@ -14,7 +14,7 @@ export type OutgoingEmail = {
    * Extra headers, e.g. `List-Unsubscribe` and `List-Unsubscribe-Post` on notification digests
    * (RFC 8058). Transactional mail (verification, reset, security notices) has none. Never stored.
    */
-  headers?: Record<string, string>;
+  headers?: Record<string, string> | undefined;
 };
 
 /**

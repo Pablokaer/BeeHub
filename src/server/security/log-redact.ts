@@ -58,7 +58,7 @@ export function isDeniedKey(key: string): boolean {
 
 /** IPv4 addresses outside loopback, private and link-local ranges (those identify infrastructure, not people). */
 function isPublicIpv4(ip: string): boolean {
-  const [a, b] = ip.split(".").map(Number);
+  const [a, b = NaN] = ip.split(".").map(Number);
   if (a === 10 || a === 127 || a === 0) return false;
   if (a === 172 && b >= 16 && b <= 31) return false;
   if (a === 192 && b === 168) return false;

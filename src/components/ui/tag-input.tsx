@@ -53,7 +53,7 @@ export function TagInput({
 }: {
   name: string;
   label: string;
-  defaultValue?: string[];
+  defaultValue?: string[] | undefined;
   max?: number;
   placeholder?: string;
   hint?: string;

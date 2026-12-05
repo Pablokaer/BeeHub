@@ -1,4 +1,6 @@
+import path from "node:path";
 import type { NextConfig } from "next";
+import { staticRouteSegments } from "./src/lib/route-segments";
 
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -23,6 +25,11 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  env: {
+    // The static path segments of the pages, read from src/app at build time, so CSP reports can name the
+    // route pattern of a page without ids or handles (src/server/csp-reports.ts). Not a secret.
+    BEEHUB_ROUTE_SEGMENTS: staticRouteSegments(path.join(process.cwd(), "src", "app")).join(","),
+  },
   // Self-contained server bundle for the Docker image (see Dockerfile).
   output: "standalone",
   // Prisma's generated client and the pg driver run only on the server.

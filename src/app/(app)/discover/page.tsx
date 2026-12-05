@@ -58,7 +58,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
       </form>
       <Tabs
         label="Result type"
-        items={TYPES.map((t) => ({ href: tabHref(t), label: t === "all" ? "Overview" : t[0].toUpperCase() + t.slice(1), active: type === t }))}
+        items={TYPES.map((t) => ({ href: tabHref(t), label: t === "all" ? "Overview" : t.charAt(0).toUpperCase() + t.slice(1), active: type === t }))}
       />
       {type === "all" && <Overview viewer={viewer} q={q} tabHref={tabHref} />}
       {type === "people" && <People viewer={viewer} sp={sp} />}
@@ -69,7 +69,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
   );
 }
 
-async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: string; tabHref: (t: DiscoverType) => string }) {
+async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: string | undefined; tabHref: (t: DiscoverType) => string }) {
   if (!q) {
     const [projects, tags, orgs] = await Promise.all([searchProjects(viewer, { openOpportunities: true }), popularTags(24), searchOrganizations({})]);
     return (

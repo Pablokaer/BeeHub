@@ -4,6 +4,7 @@ import { decryptSecret, encryptSecret } from "@/server/security/secret-box";
 import { decodeEncryptionKey, parseEnv } from "@/server/env";
 import { hasRecentTwoFactor, hasStaffAccess, STAFF_REAUTH_MINUTES } from "@/server/auth/types";
 import { normalizeRecoveryCode } from "@/server/auth/two-factor";
+import { required } from "@/lib/invariant";
 
 describe("HOTP (RFC 4226 appendix D)", () => {
   const key = Buffer.from("12345678901234567890");
@@ -95,8 +96,8 @@ describe("secret encryption at rest", () => {
   });
   it("detects tampering", () => {
     const [v, kid, iv, tag, ct] = encryptSecret("JBSWY3DPEHPK3PXP", "c").split(".");
-    const flipped = Buffer.from(ct!, "base64url");
-    flipped[0] ^= 1;
+    const flipped = Buffer.from(required(ct, "ciphertext part"), "base64url");
+    flipped[0] = required(flipped[0], "first ciphertext byte") ^ 1;
     expect(() => decryptSecret([v, kid, iv, tag, flipped.toString("base64url")].join("."), "c")).toThrow();
     expect(() => decryptSecret([v, kid, iv, tag!.slice(0, 8), ct].join("."), "c")).toThrow();
     expect(() => decryptSecret(["v1", iv, tag!.slice(0, 8), ct].join("."), "c")).toThrow();

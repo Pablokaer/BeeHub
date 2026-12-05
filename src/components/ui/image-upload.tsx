@@ -50,7 +50,7 @@ export function ImageUpload({
   name: string;
   label: string;
   purpose: UploadPurpose;
-  defaultKey?: string | null;
+  defaultKey?: string | null | undefined;
   shape?: "square" | "round" | "wide";
 }) {
   const [key, setKey] = useState<string | null>(defaultKey ?? null);

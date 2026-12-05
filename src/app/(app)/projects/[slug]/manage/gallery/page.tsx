@@ -29,7 +29,7 @@ export default async function ProjectGalleryPage({ params }: PageProps<"/project
             {p.images.map((img) => (
               <li key={img.id} className="flex flex-col gap-1.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={mediaUrl(img.key)!} alt={img.caption ?? ""} className="aspect-video w-full rounded-md border border-line object-cover" />
+                <img src={mediaUrl(img.key) ?? undefined} alt={img.caption ?? ""} className="aspect-video w-full rounded-md border border-line object-cover" />
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-xs text-muted">{img.caption ?? "No caption"}</span>
                   <ActionButton action={removeProjectImageAction} fields={{ projectId: p.id, imageId: img.id }} variant="ghost" confirm="Remove?">

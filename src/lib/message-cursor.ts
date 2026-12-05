@@ -18,7 +18,7 @@ export function parseMessageCursor(raw: string | null | undefined): MessageCurso
   const start: MessageCursor = { createdAt: new Date(0), id: null };
   if (!raw || raw.length > 100) return start;
   const m = CURSOR.exec(raw);
-  if (m) return { createdAt: new Date(Number(m[1])), id: m[2]! };
+  if (m?.[2]) return { createdAt: new Date(Number(m[1])), id: m[2] };
   const t = Date.parse(raw);
   return Number.isNaN(t) ? start : { createdAt: new Date(t), id: null };
 }

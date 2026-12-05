@@ -22,7 +22,7 @@ export function PartnershipRequest({ targetType, targetId, targetName, identitie
       <input type="hidden" name="targetType" value={targetType} />
       <input type="hidden" name="targetId" value={targetId} />
       <Field label="On behalf of" name="from">
-        <Select name="from" defaultValue={identities[0].value}>
+        <Select name="from" defaultValue={identities[0]?.value}>
           {identities.map((i) => (
             <option key={i.value} value={i.value}>
               {i.label}

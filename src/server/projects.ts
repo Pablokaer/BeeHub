@@ -220,7 +220,7 @@ export async function listMyProjects(actor: Actor) {
       select: { project: { select: projectCardSelect } },
     }),
   ]);
-  return { memberships, followed: followed.map((f) => f.project!).filter(Boolean) };
+  return { memberships, followed: followed.flatMap((f) => (f.project ? [f.project] : [])) };
 }
 
 // ───────────── Gallery ─────────────
@@ -242,15 +242,15 @@ export async function removeProjectImage(actor: Actor, projectId: string, imageI
 
 // ───────────── Team ─────────────
 
-export async function updateProjectMember(actor: Actor, projectId: string, userId: string, data: { role?: MemberRole; title?: string | null }) {
+export async function updateProjectMember(actor: Actor, projectId: string, userId: string, data: { role?: MemberRole | undefined; title?: string | null | undefined }) {
   const actorRole = await assertProjectPermission(actor, projectId, "manageMembers");
   const target = await db.projectMember.findUnique({ where: { projectId_userId: { projectId, userId } } });
   if (!target) throw new NotFoundError("Member not found.");
   if (data.role && data.role !== target.role) {
     if (userId === actor.id) throw new ValidationError("You can't change your own role.");
     if (data.role === "OWNER") throw new ValidationError("Use ownership transfer to make someone the owner.");
-    if (!canManageMember(actorRole!, target.role, data.role)) throw new ForbiddenError();
-  } else if (userId !== actor.id && !canManageMember(actorRole!, target.role)) {
+    if (!canManageMember(actorRole, target.role, data.role)) throw new ForbiddenError();
+  } else if (userId !== actor.id && !canManageMember(actorRole, target.role)) {
     throw new ForbiddenError();
   }
   await db.projectMember.update({
@@ -267,7 +267,7 @@ export async function removeProjectMember(actor: Actor, projectId: string, userI
     if (target.role === "OWNER") throw new ValidationError("Transfer ownership before leaving the project.");
   } else {
     const actorRole = await assertProjectPermission(actor, projectId, "manageMembers");
-    if (!canManageMember(actorRole!, target.role)) throw new ForbiddenError();
+    if (!canManageMember(actorRole, target.role)) throw new ForbiddenError();
   }
   await db.projectMember.delete({ where: { projectId_userId: { projectId, userId } } });
   await audit({ actorId: actor.id, action: userId === actor.id ? "project.member.left" : "project.member.removed", entityType: "Project", entityId: projectId, metadata: { userId } });
@@ -329,7 +329,7 @@ export async function suggestComplementaryProjects(projectId: string, take = 5) 
       const covered = new Set<string>();
       for (const t of c.tags) if (needIds.includes(t.tagId)) covered.add(t.tagId);
       for (const m of c.members) for (const s of m.user.skills) covered.add(s.tagId);
-      return { project: c, covers: [...covered].map((id) => nameById.get(id)!).filter(Boolean) };
+      return { project: c, covers: [...covered].flatMap((id) => nameById.get(id) ?? []) };
     })
     .sort((a, b) => b.covers.length - a.covers.length)
     .slice(0, take);

@@ -11,6 +11,14 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
   },
+  // Application and tooling code uses an explicit check (or src/lib/invariant.ts) instead of `!`,
+  // so a broken assumption fails with a clear message. Tests keep `!` where an assertion precedes it.
+  {
+    files: ["src/**", "scripts/**", "docs/**"],
+    rules: {
+      "@typescript-eslint/no-non-null-assertion": "error",
+    },
+  },
   // Architecture rule (docs/ARCHITECTURE.md): pages, actions and route handlers reach the
   // database only through services in src/server. Type-only imports stay allowed.
   {

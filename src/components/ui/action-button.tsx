@@ -34,7 +34,7 @@ export function ActionButton({
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
-  confirm?: string;
+  confirm?: string | undefined;
   successToast?: boolean;
   ariaLabel?: string;
   title?: string;

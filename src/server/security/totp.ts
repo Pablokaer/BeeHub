@@ -1,5 +1,6 @@
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { at } from "@/lib/invariant";
 
 /**
  * Time-based one-time passwords (RFC 6238) on top of HOTP (RFC 4226), with node:crypto only.
@@ -61,8 +62,8 @@ export function hotp(key: Uint8Array, counter: number, { digits = DEFAULTS.digit
   const msg = Buffer.alloc(8);
   msg.writeBigUInt64BE(BigInt(counter));
   const mac = createHmac(algorithm, key).update(msg).digest();
-  const offset = mac[mac.length - 1]! & 0x0f;
-  const binary = ((mac[offset]! & 0x7f) << 24) | (mac[offset + 1]! << 16) | (mac[offset + 2]! << 8) | mac[offset + 3]!;
+  const offset = at(mac, mac.length - 1) & 0x0f;
+  const binary = ((at(mac, offset) & 0x7f) << 24) | (at(mac, offset + 1) << 16) | (at(mac, offset + 2) << 8) | at(mac, offset + 3);
   return String(binary % 10 ** digits).padStart(digits, "0");
 }
 

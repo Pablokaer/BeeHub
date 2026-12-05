@@ -11,7 +11,7 @@ const VERIFY_TIMEOUT_MS = 5000;
 const MAX_TOKEN_LENGTH = 2048;
 
 type VerifyOptions = {
-  ip?: string | null;
+  ip?: string | null | undefined;
   action: ChallengeAction;
   /** Our site's hostname; a token solved on another hostname is refused. Checked only when both sides have one. */
   hostname?: string | null;
@@ -50,7 +50,7 @@ export async function verifyTurnstileToken(secret: string, token: string, opts: 
 
 export type ChallengeProvider = {
   enabled: boolean;
-  verify(token: string, opts: { ip?: string | null; action: ChallengeAction }): Promise<boolean>;
+  verify(token: string, opts: { ip?: string | null | undefined; action: ChallengeAction }): Promise<boolean>;
 };
 
 let override: ChallengeProvider | null = null;

@@ -11,7 +11,7 @@ type Props = {
   name: string;
   /** Select one position (forms) or several (filters). */
   multiple?: boolean;
-  defaultValue?: string | string[] | null;
+  defaultValue?: string | string[] | null | undefined;
   onChange?: (ids: string[]) => void;
   placeholder?: string;
   /** Accessible name when not rendered inside <Field> (e.g. filters). */
@@ -149,7 +149,7 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
         >
           {options.length === 0 && <li className="px-3 py-2 text-[13px] text-muted">No matching position. Try another word, or choose “Other role”.</li>}
           {options.map((p, i) => {
-            const header = grouped && (i === 0 || options[i - 1]!.area !== p.area) ? POSITION_AREAS[p.area].label : null;
+            const header = grouped && (i === 0 || options[i - 1]?.area !== p.area) ? POSITION_AREAS[p.area].label : null;
             return (
               <li key={p.id} role="presentation">
                 {header && (

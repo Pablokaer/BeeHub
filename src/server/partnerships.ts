@@ -7,6 +7,7 @@ import { assertOrgPermission, assertProjectPermission, isBlockedWithAny, project
 import { notify } from "./notifications";
 import type { Actor } from "./auth/types";
 import { rateLimit } from "./security/rate-limit";
+import { required } from "@/lib/invariant";
 
 /** Days a side must wait to ask again after the other side declined (same as connection requests). */
 export const PARTNERSHIP_RE_REQUEST_COOLDOWN_DAYS = 14;
@@ -108,8 +109,8 @@ export async function requestPartnership(actor: Actor, from: EntityRef, to: Enti
 }
 
 function sides(p: { projectAId: string | null; orgAId: string | null; projectBId: string | null; orgBId: string | null }) {
-  const a: EntityRef = p.projectAId ? { projectId: p.projectAId } : { organizationId: p.orgAId! };
-  const b: EntityRef = p.projectBId ? { projectId: p.projectBId } : { organizationId: p.orgBId! };
+  const a: EntityRef = p.projectAId ? { projectId: p.projectAId } : { organizationId: required(p.orgAId, "partnership side A") };
+  const b: EntityRef = p.projectBId ? { projectId: p.projectBId } : { organizationId: required(p.orgBId, "partnership side B") };
   return { a, b };
 }
 

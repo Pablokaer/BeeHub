@@ -14,7 +14,7 @@ let seq = 0;
 export const uniq = (prefix: string) => `${prefix}${++seq}x${Math.random().toString(36).slice(2, 7)}`;
 
 /** Inserts a user, profile and handle directly (no password, no email). */
-export async function mkUser(o: { role?: SiteRole; verified?: boolean; status?: UserStatus; profile?: Partial<Prisma.ProfileCreateWithoutUserInput> } = {}): Promise<U> {
+export async function mkUser(o: { role?: SiteRole | undefined; verified?: boolean | undefined; status?: UserStatus | undefined; profile?: Partial<Prisma.ProfileCreateWithoutUserInput> | undefined } = {}): Promise<U> {
   const username = uniq("u");
   const u = await db.user.create({
     data: {

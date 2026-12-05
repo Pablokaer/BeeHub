@@ -29,7 +29,7 @@ export function parseMatrix(markdown: string): ParsedRow[] {
   for (const line of markdown.split(/\r?\n/)) {
     const h = /^##+\s+(\d+[a-z]?\..*)$/.exec(line);
     if (h) {
-      section = h[1].trim();
+      section = (h[1] ?? "").trim();
       header = null;
       continue;
     }
@@ -40,22 +40,23 @@ export function parseMatrix(markdown: string): ParsedRow[] {
       continue;
     }
     const cols = splitRow(line);
-    if (cols[0] === "ID") {
+    const id = cols[0] ?? "";
+    if (id === "ID") {
       header = cols;
       continue;
     }
-    if (!header || !ROW_ID.test(cols[0])) continue;
-    if (cols.length !== header.length) throw new Error(`${cols[0]}: ${cols.length} columns, header has ${header.length}`);
+    if (!header || !ROW_ID.test(id)) continue;
+    if (cols.length !== header.length) throw new Error(`${id}: ${cols.length} columns, header has ${header.length}`);
     const subjects = header.slice(2, -1);
     const cells: Record<string, string> = {};
-    subjects.forEach((s, i) => (cells[s] = cols[i + 2]));
+    subjects.forEach((s, i) => (cells[s] = cols[i + 2] ?? ""));
     rows.push({
-      id: cols[0],
+      id,
       section,
-      action: cols[1],
+      action: cols[1] ?? "",
       subjects,
       cells,
-      enforcedAt: cols[cols.length - 1],
+      enforcedAt: cols[cols.length - 1] ?? "",
       findings: [...new Set(line.match(/F-\d{2}/g) ?? [])].sort(),
     });
   }

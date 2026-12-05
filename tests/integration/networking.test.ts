@@ -11,6 +11,7 @@ import { createProject, removeProjectMember, transferProjectOwnership, updatePro
 import { createPost } from "@/server/posts";
 import { resolveActingAs } from "@/server/authz";
 import { createUser, deleteAccountNow, drainJobs, resetDb } from "../helpers";
+import { at } from "@/lib/invariant";
 
 describe("messaging", () => {
   beforeEach(resetDb);
@@ -43,7 +44,7 @@ describe("messaging", () => {
     await blockUser(b, a.id);
     await expect(sendMessage(a, conv, "still there?")).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect((await getConversation(a, conv)).canSend).toBe(false);
-    expect((await listConversations(a))[0].id).toBe(conv);
+    expect((await listConversations(a))[0]?.id).toBe(conv);
   });
 
   it("blocks the other member from inside the thread and closes it for both sides", async () => {
@@ -90,7 +91,7 @@ describe("messaging", () => {
     const { items } = await listNotifications(b);
     const name = (await db.profile.findUnique({ where: { userId: a.id } }))!.displayName;
     expect(items[0]).toMatchObject({ type: "NEW_MESSAGE", text: messageNotificationText(name) });
-    expect(items[0].text).not.toContain("555-0100");
+    expect(at(items, 0).text).not.toContain("555-0100");
 
     await queueNotificationDigests();
     await drainJobs();
@@ -113,7 +114,7 @@ describe("messaging", () => {
     expect(view.canSend).toBe(false);
     expect(view.messages.map((m) => m.body)).toEqual(["Are you still around?"]);
     expect(otherMemberName(view.other)).toBe("Deleted member");
-    const [item] = await listConversations(a);
+    const item = at(await listConversations(a), 0);
     expect(item.id).toBe(conv);
     expect(otherMemberName(item.other)).toBe("Deleted member");
     expect(await messagesSince(a, conv, new Date(0))).toHaveLength(1);

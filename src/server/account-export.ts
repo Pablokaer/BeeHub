@@ -5,6 +5,7 @@ import { NotFoundError } from "./errors";
 import { mediaUrl } from "@/lib/media";
 import { normalizeAddress } from "./mail/suppression";
 import type { Actor } from "./auth/types";
+import { required } from "@/lib/invariant";
 
 /** Bumped when the export layout changes, so people (and tools) reading old files can tell. */
 export const EXPORT_FORMAT_VERSION = 3;
@@ -148,7 +149,7 @@ export async function exportAccountData(actor: Actor) {
     }),
   ]);
 
-  const media = mediaAssets.map((asset) => ({ ...asset, url: new URL(mediaUrl(asset.key)!, env().APP_URL).toString() }));
+  const media = mediaAssets.map((asset) => ({ ...asset, url: new URL(required(mediaUrl(asset.key), "media asset key"), env().APP_URL).toString() }));
   return {
     format: { name: "beehub-account-export", version: EXPORT_FORMAT_VERSION },
     exportedAt: new Date().toISOString(),

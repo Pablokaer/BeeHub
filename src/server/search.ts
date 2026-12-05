@@ -123,7 +123,8 @@ function keysetStart(sort: CursorSort, cursor: string | undefined): { page: numb
 /** PAGE_SIZE + 1 rows in the sort's order → one page and the cursor of the next. */
 function keysetResult<T extends Record<string, unknown>>(sort: CursorSort, rows: T[], page: number): Page<T> & { nextCursor: string | null } {
   const { items, hasMore } = pageOf(rows, page);
-  return { items, page, hasMore, nextCursor: hasMore ? encodeCursor(sort, page + 1, items[items.length - 1]) : null };
+  const last = items[items.length - 1];
+  return { items, page, hasMore, nextCursor: hasMore && last ? encodeCursor(sort, page + 1, last) : null };
 }
 
 function withSeek<W>(and: W[], seek: Record<string, unknown> | undefined): { AND: W[] } {
@@ -133,15 +134,15 @@ function withSeek<W>(and: W[], seek: Record<string, unknown> | undefined): { AND
 // ───────────── People ─────────────
 
 export type PeopleFilters = {
-  q?: string;
-  skills?: string[];
-  interests?: string[];
-  location?: string;
-  availability?: Availability[];
-  experience?: ExperienceLevel[];
-  language?: string;
+  q?: string | undefined;
+  skills?: string[] | undefined;
+  interests?: string[] | undefined;
+  location?: string | undefined;
+  availability?: Availability[] | undefined;
+  experience?: ExperienceLevel[] | undefined;
+  language?: string | undefined;
   /** Opaque keyset cursor from a previous page's `nextCursor`. */
-  cursor?: string;
+  cursor?: string | undefined;
 };
 
 /** `%text%` for ILIKE, with the pattern characters escaped (Prisma's `contains` does the same). */
@@ -198,19 +199,19 @@ export async function searchPeople(viewer: Viewer | null, f: PeopleFilters) {
 // ───────────── Projects ─────────────
 
 export type ProjectFilters = {
-  q?: string;
-  category?: ProjectCategory[];
-  stage?: ProjectStage[];
-  tech?: string[];
-  tags?: string[];
-  lookingFor?: string[]; // skills requested by the project's open opportunities
-  collaborationType?: CollaborationType[];
-  openOpportunities?: boolean;
-  beginnerFriendly?: boolean;
-  openSource?: boolean;
-  sort?: "recent" | "new" | "name";
+  q?: string | undefined;
+  category?: ProjectCategory[] | undefined;
+  stage?: ProjectStage[] | undefined;
+  tech?: string[] | undefined;
+  tags?: string[] | undefined;
+  lookingFor?: string[] | undefined; // skills requested by the project's open opportunities
+  collaborationType?: CollaborationType[] | undefined;
+  openOpportunities?: boolean | undefined;
+  beginnerFriendly?: boolean | undefined;
+  openSource?: boolean | undefined;
+  sort?: "recent" | "new" | "name" | undefined;
   /** Opaque keyset cursor from a previous page's `nextCursor`. */
-  cursor?: string;
+  cursor?: string | undefined;
 };
 
 export async function searchProjects(viewer: Viewer | null, f: ProjectFilters) {
@@ -253,7 +254,7 @@ export async function searchProjects(viewer: Viewer | null, f: ProjectFilters) {
 
 // ───────────── Organizations ─────────────
 
-export type OrgFilters = { q?: string; type?: OrgType[]; size?: OrgSize[]; industry?: string; location?: string; tags?: string[]; cursor?: string };
+export type OrgFilters = { q?: string | undefined; type?: OrgType[] | undefined; size?: OrgSize[] | undefined; industry?: string | undefined; location?: string | undefined; tags?: string[] | undefined; cursor?: string | undefined };
 
 export async function searchOrganizations(f: OrgFilters) {
   const and: Prisma.OrganizationWhereInput[] = [{ status: "ACTIVE" }];
@@ -281,23 +282,23 @@ export async function searchOrganizations(f: OrgFilters) {
 // ───────────── Opportunities ─────────────
 
 export type OpportunityFilters = {
-  q?: string;
+  q?: string | undefined;
   /** Position ids from the catalog (any of). Unknown ids are ignored. */
-  position?: string[];
-  skills?: string[];
-  tags?: string[];
-  category?: OpportunityCategory[];
-  collaborationType?: CollaborationType[];
-  workMode?: WorkMode[];
-  experience?: ExperienceLevel[];
-  paid?: boolean;
-  owner?: "project" | "org" | "person";
-  location?: string;
-  sort?: "recent" | "deadline" | "match";
+  position?: string[] | undefined;
+  skills?: string[] | undefined;
+  tags?: string[] | undefined;
+  category?: OpportunityCategory[] | undefined;
+  collaborationType?: CollaborationType[] | undefined;
+  workMode?: WorkMode[] | undefined;
+  experience?: ExperienceLevel[] | undefined;
+  paid?: boolean | undefined;
+  owner?: "project" | "org" | "person" | undefined;
+  location?: string | undefined;
+  sort?: "recent" | "deadline" | "match" | undefined;
   /** Keyset cursor for the "recent" and "deadline" sorts. */
-  cursor?: string;
+  cursor?: string | undefined;
   /** Page number, used only by the in-memory "match" sort (issue #62 replaces it). */
-  page?: number;
+  page?: number | undefined;
 };
 
 export async function searchOpportunities(viewer: Viewer | null, f: OpportunityFilters) {
@@ -372,10 +373,10 @@ const MAX_POST_QUERY = 200;
  * Prisma cannot express either, so the page of ids comes from raw SQL; visibility is visiblePostSql.
  * Like the other searches there is no total: the query reads one extra row to set `hasMore`.
  */
-export async function searchPosts(viewer: Viewer | null, f: { q?: string; tag?: string; cursor?: string }) {
+export async function searchPosts(viewer: Viewer | null, f: { q?: string | undefined; tag?: string | undefined; cursor?: string | undefined }) {
   const { page, after } = keysetStart(SORTS.postNew, f.cursor);
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
-  const q = terms(f.q).length ? f.q!.trim().slice(0, MAX_POST_QUERY) : "";
+  const q = f.q && terms(f.q).length ? f.q.trim().slice(0, MAX_POST_QUERY) : "";
   const slug = f.tag ? tagSlug(f.tag) : null;
   const [from, at, id] = slug !== null
     ? [

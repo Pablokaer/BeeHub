@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { cn } from "../ui/cn";
 
 /** Navigation link that marks itself as current for its section. */
-export function NavLink({ href, children, badge, variant = "rail", match }: { href: string; children: ReactNode; badge?: number; variant?: "rail"; match?: string }) {
+export function NavLink({ href, children, badge, variant = "rail", match }: { href: string; children: ReactNode; badge?: number | undefined; variant?: "rail"; match?: string | undefined }) {
   const pathname = usePathname();
   const prefix = match ?? href;
   const active = pathname === href || pathname.startsWith(prefix + "/") || (prefix !== "/" && pathname.startsWith(prefix));

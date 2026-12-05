@@ -1,6 +1,7 @@
 import manifest from "../../public/brand/colmeia/catalogo.json";
 import { isPixelPortraitKey, mediaUrl } from "./media";
 import { CUSTOM_PREFIX, customAvatarUrl, isCustomAvatarId } from "./avatar/code";
+import { at } from "@/lib/invariant";
 
 /**
  * Colmeia illustration catalog: the cover and avatar artworks a member can pick for their
@@ -69,7 +70,7 @@ function stablePick(entries: readonly ArtEntry[], seed: string, basis = 21661362
     hash ^= seed.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return entries[(hash >>> 0) % entries.length]!;
+  return at(entries, (hash >>> 0) % entries.length);
 }
 
 /**

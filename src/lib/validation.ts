@@ -410,9 +410,9 @@ export function formToObject(formData: FormData, arrays: string[] = []): Record<
     if (key.startsWith("$ACTION")) continue;
     if (typeof value !== "string") continue;
     const m = key.match(/^(\w+)\[\]\.(\w+)$/);
-    if (m) {
-      grouped[m[1]] ??= {};
-      (grouped[m[1]][m[2]] ??= []).push(value);
+    const [, group, field] = m ?? [];
+    if (group !== undefined && field !== undefined) {
+      ((grouped[group] ??= {})[field] ??= []).push(value);
       continue;
     }
     if (arrays.includes(key)) {

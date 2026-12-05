@@ -10,6 +10,7 @@
  * - Free-text cells are checked by the row's custom check.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { required } from "@/lib/invariant";
 
 vi.mock("next/headers", async () => {
   const { cookieStore } = await import("./session-jar");
@@ -39,11 +40,11 @@ beforeAll(async () => {
 
 for (const row of MATRIX) {
   // Rows whose cells are all "—" (e.g. AUD-02) have nothing to assert.
-  if (row.subjects.every((s) => interpretCell(row.cells[s]).kind === "na")) continue;
+  if (row.subjects.every((s) => interpretCell(required(row.cells[s], `${row.id} ${s}`)).kind === "na")) continue;
   describe(`${row.id} ${row.action}`, () => {
     const probe = PROBES[row.id] ?? {};
     for (const subject of row.subjects) {
-      const raw = row.cells[subject];
+      const raw = required(row.cells[subject], `${row.id} ${subject}`);
       const exp = interpretCell(raw);
       if (exp.kind === "na") continue;
       const pinned = exp.kind === "code" && (exp.known || exp.unv?.known);

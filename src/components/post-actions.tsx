@@ -43,7 +43,7 @@ export function PostActions({
   signedIn: boolean;
   commentsHref: string;
   /** On the post page the full comment thread is already below, so the button focuses its composer. */
-  standalone?: boolean;
+  standalone?: boolean | undefined;
   /** The original post (byline + content), shown under the message in the "share with your thoughts" dialog. */
   quotePreview?: ReactNode;
 }) {
@@ -282,7 +282,7 @@ function ShareMenu({ count, busy, onShare, onQuote }: { count: number; busy: boo
 }
 
 /** Overflow menu: report or delete. */
-export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete }: { postId: string; canDelete: boolean; signedIn: boolean; redirectAfterDelete?: boolean }) {
+export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete }: { postId: string; canDelete: boolean; signedIn: boolean; redirectAfterDelete?: boolean | undefined }) {
   const [reporting, setReporting] = useState(false);
   const toast = useToast();
   const [, del, deleting] = useActionState(async (p: ActionState, f: FormData) => {

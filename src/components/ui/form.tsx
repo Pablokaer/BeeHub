@@ -44,7 +44,7 @@ export function ActionForm({
   action: Action;
   successToast?: boolean;
   resetOnSuccess?: boolean;
-  onSuccess?: (state: ActionState) => void;
+  onSuccess?: ((state: ActionState) => void) | undefined;
   swapFocus?: string;
 }) {
   const toast = useToast();
@@ -131,7 +131,7 @@ export function FormAlert({ kind, children, focusable }: { kind: "error" | "succ
   );
 }
 
-const FieldIdContext = createContext<{ id: string; name?: string; describedBy?: string } | null>(null);
+const FieldIdContext = createContext<{ id: string; name?: string | undefined; describedBy?: string | undefined } | null>(null);
 
 export function Field({
   label,
@@ -282,7 +282,7 @@ export function Checkbox({
   name: string;
   label: ReactNode;
   description?: ReactNode;
-  defaultChecked?: boolean;
+  defaultChecked?: boolean | undefined;
   required?: boolean;
 }) {
   const id = useId();

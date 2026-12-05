@@ -51,7 +51,7 @@ async function claimJobs(limit: number, workerId: string, now: Date): Promise<Cl
 export type RunResult = { claimed: number; done: number; failed: number; dead: number };
 
 /** Claims and runs one batch of due jobs, one at a time. Handler errors are recorded, never thrown. */
-export async function runJobs(opts: { limit?: number; workerId: string; handlers?: JobHandlers; deadHandlers?: JobDeadHandlers }): Promise<RunResult> {
+export async function runJobs(opts: { limit?: number; workerId: string; handlers?: JobHandlers | undefined; deadHandlers?: JobDeadHandlers | undefined }): Promise<RunResult> {
   const handlers = opts.handlers ?? jobHandlers;
   const deadHandlers = opts.deadHandlers ?? jobDeadHandlers;
   const jobs = await claimJobs(opts.limit ?? 10, opts.workerId, new Date());

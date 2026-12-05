@@ -107,7 +107,7 @@ export async function listNotifications(actor: Actor, opts: { cursor?: string; t
       actor: { select: { username: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true } } } },
     },
   });
-  return { items: rows.slice(0, take), nextCursor: rows.length > take ? rows[take - 1].id : null };
+  return { items: rows.slice(0, take), nextCursor: rows.length > take ? (rows[take - 1]?.id ?? null) : null };
 }
 
 export async function unreadNotificationCount(userId: string) {

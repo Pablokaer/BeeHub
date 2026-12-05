@@ -11,7 +11,7 @@ import { z } from "zod";
 import { decodeSigningSecret } from "../env-secrets";
 
 /** A delivery problem reported by a provider. Only permanent bounces and complaints suppress. */
-export type EmailEvent = { type: "bounce" | "complaint"; email: string; permanent?: boolean };
+export type EmailEvent = { type: "bounce" | "complaint"; email: string; permanent?: boolean | undefined };
 
 /** The most events one request may carry. */
 export const MAX_EVENTS = 1000;
@@ -50,16 +50,16 @@ const sameSecret = (given: string | Buffer, expected: string | Buffer) => timing
 export function verifyBearer(authorization: string | null, secret: string): Verdict {
   if (!secret) return FORBIDDEN;
   const match = authorization ? /^Bearer\s+(.+)$/i.exec(authorization) : null;
-  if (!match) return UNAUTHORIZED;
-  return sameSecret(match[1]!, secret) ? OK : FORBIDDEN;
+  if (!match?.[1]) return UNAUTHORIZED;
+  return sameSecret(match[1], secret) ? OK : FORBIDDEN;
 }
 
 /** `Authorization: Basic base64(user:password)` where the password is the secret; the user name is not checked. */
 export function verifyBasicPassword(authorization: string | null, secret: string): Verdict {
   if (!secret) return FORBIDDEN;
   const match = authorization ? /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(authorization.trim()) : null;
-  if (!match) return UNAUTHORIZED;
-  const decoded = Buffer.from(match[1]!, "base64").toString("utf8");
+  if (!match?.[1]) return UNAUTHORIZED;
+  const decoded = Buffer.from(match[1], "base64").toString("utf8");
   const colon = decoded.indexOf(":");
   if (colon < 0) return UNAUTHORIZED;
   return sameSecret(decoded.slice(colon + 1), secret) ? OK : FORBIDDEN;
@@ -145,5 +145,5 @@ export const ADAPTERS: Record<string, EmailWebhookAdapter> = {
 };
 
 export function emailWebhookAdapter(provider: string): EmailWebhookAdapter | null {
-  return Object.hasOwn(ADAPTERS, provider) ? ADAPTERS[provider]! : null;
+  return Object.hasOwn(ADAPTERS, provider) ? (ADAPTERS[provider] ?? null) : null;
 }

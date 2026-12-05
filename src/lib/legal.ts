@@ -139,6 +139,6 @@ export function legalStatusNotice(reviewed: boolean = LEGAL_REVIEWED): string | 
 
 /** "2026-12-03" → "3 December 2026", independent of the server's time zone. */
 export function formatLegalDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
+  const [y = NaN, m = NaN, d = NaN] = iso.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
