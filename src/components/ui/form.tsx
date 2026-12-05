@@ -170,8 +170,9 @@ export function Field({
   );
 }
 
+// Keyboard focus shows the global 2px --c-focus outline (globals.css); don't hide it behind a faint ring.
 const control =
-  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted transition-colors hover:border-ink/30 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger disabled:opacity-60";
+  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted transition-colors hover:border-ink/30 focus:border-accent aria-[invalid=true]:border-danger disabled:opacity-60";
 
 /** id, aria-invalid and aria-describedby for a custom control rendered inside <Field>. */
 export function useControlProps(name?: string) {
@@ -254,7 +255,7 @@ export function ChoiceChips<T extends string>({
         {options.map((o) => (
           <label key={o.value} className="cursor-pointer">
             <input type={type} name={name} value={o.value} defaultChecked={defaultValue.includes(o.value)} className="peer sr-only" />
-            <span className="inline-flex h-8 items-center rounded-full border border-line-strong bg-surface px-3 text-[13px] text-ink-2 transition-colors peer-checked:border-accent peer-checked:bg-accent-soft peer-checked:text-accent peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40 hover:border-ink/30">
+            <span className="inline-flex h-8 items-center rounded-full border border-line-strong bg-surface px-3 text-[13px] text-ink-2 transition-colors peer-checked:border-accent peer-checked:bg-accent-soft peer-checked:text-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus hover:border-ink/30">
               {o.label}
             </span>
           </label>
