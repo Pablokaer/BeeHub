@@ -50,6 +50,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `MAIL_STORE_BODIES` | Leave unset: production refuses to start with it. |
 | `REQUIRE_EMAIL_VERIFICATION` | Default `true`; keep it on. |
 | `SESSION_TTL_DAYS` | Default 30. |
+| `ACCOUNT_DELETION_GRACE_DAYS` | Days a deleted account stays restorable before it is erased; default 14, 1 to 30 (checked in every environment). |
 | `STORAGE_DRIVER` | `local` (default) or `s3`. With `s3`, set `S3_BUCKET` and `S3_REGION` (plus `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and the `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` pair as needed: both or neither, and the secret key must not be a placeholder such as `minioadmin`); see [Media storage](../README.md#media-storage). Use `s3` with more than one instance. |
 | `UPLOAD_DIR` | Used by the `local` driver. Default `/app/storage/uploads` in the image. Mount a persistent volume at `/app/storage`, otherwise uploads are lost on redeploy. |
 | `UPLOAD_MAX_MB` | Default 5, max 20. |
