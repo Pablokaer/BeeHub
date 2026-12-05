@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
-import { canMessage, getConversation, listConversations, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { canMessage, getConversation, listConversations, messageNotificationText, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
 import { cancelAccountDeletion, deactivateAccount, requestAccountDeletion } from "@/server/auth/service";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
 import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
@@ -44,6 +44,26 @@ describe("messaging", () => {
     await expect(sendMessage(a, conv, "still there?")).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect((await getConversation(a, conv)).canSend).toBe(false);
     expect((await listConversations(a))[0].id).toBe(conv);
+  });
+
+  it("never copies the message into the notification or its email digest", async () => {
+    const a = await createUser({ username: "priv-a" });
+    const b = await createUser({ username: "priv-b" });
+    await updateNotificationPreferences(b, [{ type: "NEW_MESSAGE", inApp: true, email: true }]);
+    const conv = await startConversation(a, b.id);
+    await sendMessage(a, conv, "My private phone number is 555-0100");
+
+    const { items } = await listNotifications(b);
+    const name = (await db.profile.findUnique({ where: { userId: a.id } }))!.displayName;
+    expect(items[0]).toMatchObject({ type: "NEW_MESSAGE", text: messageNotificationText(name) });
+    expect(items[0].text).not.toContain("555-0100");
+
+    await queueNotificationDigests();
+    await drainJobs();
+    const email = await db.emailOutbox.findFirstOrThrow({ where: { to: b.email, kind: "notification-digest" } });
+    expect(email.status).toBe("LOGGED");
+    expect(email.text).toContain(messageNotificationText(name));
+    expect(email.text).not.toContain("555-0100");
   });
 
   it("keeps a conversation readable but closed after the other member deletes their account", async () => {
