@@ -50,7 +50,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
           <label htmlFor="discover-q" className="sr-only">
             Search
           </label>
-          <input id="discover-q" name="q" type="search" defaultValue={q} placeholder="Try “AI projects”, “react freelancer” or “fintech startup”" className="h-10 w-full rounded-md border border-line-strong bg-surface pl-9 pr-3 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20" />
+          <input id="discover-q" name="q" type="search" defaultValue={q} placeholder="Try “AI projects”, “react freelancer” or “fintech startup”" className="h-10 w-full rounded-md border border-line-strong bg-surface pl-9 pr-3 text-sm focus:border-accent" />
         </div>
         <button type="submit" className="cm-gold h-11 px-5 text-sm">
           Search
@@ -160,7 +160,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
 function Layout({ filters, children, results, sp, base }: { filters: React.ReactNode; children: React.ReactNode; results: Page<unknown>; sp: SP; base: string; }) {
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-      <aside>{filters}</aside>
+      <aside aria-label="Filters">{filters}</aside>
       <section aria-label="Results" className="min-w-0">
         <p className="mb-3 text-[13px] text-muted" aria-live="polite">
           {resultCountLabel(results, "result", "results")}

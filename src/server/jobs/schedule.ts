@@ -6,6 +6,7 @@ import { queueNotificationDigests } from "../notification-email";
 import { clearAuditLogIps, purgeAuditLog, purgeEmailOutbox, purgeReadNotifications, purgeReportEvidence, purgeResolvedReports } from "../retention";
 import { purgeStaleRateLimits } from "../security/rate-limit";
 import { purgeOrphanMedia } from "../storage/orphans";
+import { reconcileTagUsage } from "../tags";
 import { purgeDeadScheduledJobs, purgeDoneJobs } from "./runner";
 
 const MINUTE = 60_000;
@@ -46,4 +47,5 @@ export const SCHEDULE: readonly ScheduledTask[] = [
   { name: "purge-report-evidence", everyMs: DAY, description: "Clear report evidence 180 days after the report is resolved", run: () => purgeReportEvidence() },
   { name: "clear-audit-log-ips", everyMs: DAY, description: "Clear the IP address of audit log entries older than 183 days", run: () => clearAuditLogIps() },
   { name: "purge-orphan-media", everyMs: HOUR, description: "Delete uploads nothing has referenced for 24 hours, and their files", run: () => purgeOrphanMedia() },
+  { name: "reconcile-tag-usage", everyMs: DAY, description: "Recount the usage of every tag and fix the counts that drifted", run: () => reconcileTagUsage() },
 ];

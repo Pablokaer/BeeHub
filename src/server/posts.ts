@@ -12,7 +12,7 @@ import { alreadyNotified, notify, notifyBulk } from "./notifications";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
 import type { JobPayloads } from "./jobs/types";
 import { rateLimit } from "./security/rate-limit";
-import { setPostTags } from "./tags";
+import { setPostTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
 import { redactPeople } from "./person-visibility";
@@ -227,6 +227,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
 
   const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
   const name = me?.displayName ?? "Someone";
+  const tagUsage = new TagUsageChanges();
   let post;
   try {
     post = await db.$transaction(async (tx) => {
@@ -245,7 +246,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
         },
       });
       if (repostOf) await tx.post.update({ where: { id: repostOf.id }, data: { shareCount: { increment: 1 } } });
-      await setPostTags(p.id, extractHashtags(input.body), tx);
+      await setPostTags(p.id, extractHashtags(input.body), tx, tagUsage);
       const targets = await storeMentions(tx, { postId: p.id }, extractMentions(input.body));
       // Outbox: the notification jobs commit (or roll back) with the post.
       await enqueueMentions(tx, { postId: p.id }, actor, targets, `/posts/${p.id}`, `${name} mentioned you: “${truncate(input.body, 80)}”`);
@@ -259,6 +260,8 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
     if (isUniqueViolation(e)) throw new ConflictError("You've already shared this post.");
     throw e;
   }
+  // After the commit: the post transaction never locks the (possibly popular) tag rows.
+  await tagUsage.apply();
 
   if (repostOf && repostOf.authorId !== actor.id) {
     await notify({ userId: repostOf.authorId, type: "POST_SHARE", actorId: actor.id, href: `/posts/${post.id}`, text: `${name} shared your post.` });
