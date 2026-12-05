@@ -16,6 +16,8 @@ export { userCardSelect };
 
 /** Declined requests can't be re-sent by the same requester for this long. */
 export const RE_REQUEST_COOLDOWN_DAYS = 14;
+/** A repeated follow (or follow request) from the same member notifies the target at most once in this window. */
+export const FOLLOW_NOTIFY_DEDUPE_MS = 24 * 60 * 60 * 1000;
 
 export function pair(a: string, b: string) {
   return a < b ? { userAId: a, userBId: b } : { userAId: b, userBId: a };
@@ -307,13 +309,16 @@ export async function follow(actor: Actor, target: FollowTarget) {
 
   const existing = await db.follow.findUnique({ where: targetWhere(actor.id, target) });
   if (existing) return existing.status;
+  await rateLimit("follow", actor.id);
   try {
     await db.follow.create({ data: { followerId: actor.id, ...target, status } });
   } catch (e) {
     if (isUniqueViolation(e)) return status;
     throw e;
   }
-  if (notifyUser) {
+  // Follow, unfollow, follow again: tell the member once a day at most.
+  const since = new Date(Date.now() - FOLLOW_NOTIFY_DEDUPE_MS);
+  if (notifyUser && (await db.notification.count({ where: { userId: notifyUser.userId, actorId: actor.id, type: notifyUser.type, createdAt: { gte: since } } })) === 0) {
     const me = await displayNameOf(actor.id);
     await notify({
       userId: notifyUser.userId,
