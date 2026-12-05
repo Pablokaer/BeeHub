@@ -11,9 +11,10 @@ import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRol
 import { setOpportunityTags, TagUsageChanges } from "./tags";
 import { explainMatch } from "./matching";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
-import { opportunityCardSelect } from "./selects";
+import { opportunityCardSelect, personSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -188,6 +189,26 @@ export async function setOpportunityStatus(actor: Actor, opportunityId: string, 
   if (firstPublish) await afterPublish(actor, opportunityId, true);
 }
 
+type OpportunityVisibilityRef = OpportunityOwnerRef & {
+  status: OpportunityStatus;
+  project: { visibility: string; status: string } | null;
+  organization: { status: string } | null;
+  createdBy: { status: string } | null;
+};
+
+/**
+ * Whether a non-manager, non-staff viewer may open an opportunity: published, owner visible,
+ * author not blocked. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export async function isOpportunityVisibleToOutsider(viewer: Pick<Viewer, "id"> | null, o: OpportunityVisibilityRef) {
+  if (o.status === "REMOVED" || o.status === "DRAFT") return false;
+  if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return false;
+  if (o.organization && o.organization.status !== "ACTIVE") return false;
+  if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return false;
+  if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return false;
+  return true;
+}
+
 /** Detail view. Non-managers only see published opportunities of visible owners. */
 export async function getOpportunity(viewer: Viewer | null, opportunityId: string) {
   const o = await db.opportunity.findUnique({
@@ -203,23 +224,17 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
       filledById: true,
       project: { select: { id: true, slug: true, name: true, logoKey: true, summary: true, stage: true, visibility: true, status: true } },
       organization: { select: { id: true, slug: true, name: true, logoKey: true, tagline: true, status: true } },
-      createdBy: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } } } },
+      createdBy: { select: personSelect },
     },
   });
   if (!o || o.status === "REMOVED") return null;
   const canManage = await canManageOpportunity(viewer, o);
-  if (!canManage && !isStaff(viewer)) {
-    if (o.status === "DRAFT") return null;
-    if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return null;
-    if (o.organization && o.organization.status !== "ACTIVE") return null;
-    if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return null;
-    if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return null;
-  }
+  if (!canManage && !hasStaffAccess(viewer) && !(await isOpportunityVisibleToOutsider(viewer, o))) return null;
   const [myApplication, match] = await Promise.all([
     viewer ? db.application.findUnique({ where: { opportunityId_applicantId: { opportunityId, applicantId: viewer.id } }, select: { id: true, status: true, createdAt: true } }) : null,
     viewer && !canManage ? explainMatch(viewer.id, opportunityId) : null,
   ]);
-  return { opportunity: o, canManage, accepting: isAcceptingApplications(o), myApplication, match };
+  return redactPeople(viewer, { opportunity: o, canManage, accepting: isAcceptingApplications(o), myApplication, match });
 }
 
 /** Opportunities the actor can manage: personal ones plus those of projects/orgs where they're editor+. */
@@ -259,8 +274,9 @@ export async function getOpportunityForEdit(actor: Actor, opportunityId: string)
   });
 }
 
-export async function latestOpportunities(take = 6) {
-  return db.opportunity.findMany({ where: publicOpportunityWhere(), orderBy: { publishedAt: "desc" }, take, select: opportunityCardSelect });
+export async function latestOpportunities(viewer: Viewer | null, take = 6) {
+  const rows = await db.opportunity.findMany({ where: publicOpportunityWhere(), orderBy: { publishedAt: "desc" }, take, select: opportunityCardSelect });
+  return redactPeople(viewer, rows);
 }
 
 export { assertOrgPermission, assertProjectPermission };

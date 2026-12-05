@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
-import { deleteAccount } from "@/server/auth/service";
 import { logger } from "@/server/logger";
 import { SCHEDULE } from "@/server/jobs/schedule";
 import { createOpportunity } from "@/server/opportunities";
@@ -8,7 +7,7 @@ import { createOrganization } from "@/server/organizations";
 import { createPost } from "@/server/posts";
 import { createProject, updateProject } from "@/server/projects";
 import { reconcileTagUsage, setUserTags, TagUsageChanges } from "@/server/tags";
-import { createUser, resetDb, setSkills } from "../helpers";
+import { createUser, deleteAccountNow, resetDb, setSkills } from "../helpers";
 
 const post = (body: string) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [] });
 const projectInput = (slug: string, extra: Record<string, unknown> = {}) => ({
@@ -165,8 +164,8 @@ describe("tag usage counts", () => {
     await setSkills(bea, ["React"]);
     await createPost(ana, post("Learning #rust"));
     await db.$executeRaw`UPDATE "Tag" SET "usageCount" = 9 WHERE slug = 'go'`;
-    // Account deletion removes ana's skills and posts without adjusting the counts.
-    await deleteAccount(ana, "correct horse battery");
+    // Account erasure removes ana's skills and posts without adjusting the counts.
+    await deleteAccountNow(ana, "correct horse battery");
     expect(await usage()).toEqual({ go: 9, react: 2, rust: 1 });
 
     expect(await reconcileTagUsage({ chunkSize: 2 })).toEqual({ checked: 3, fixed: 3, skipped: 0 });
