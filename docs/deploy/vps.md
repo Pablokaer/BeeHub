@@ -254,7 +254,7 @@ With `VPS_HOST` set, the workflow:
 1. builds and pushes the images (`image` job);
 2. skips the runner migration (`migrate` job): the server migrates, so no database secret belongs in GitHub and the database stays private;
 3. uploads this commit's `deploy/`, `scripts/` and `prisma/migrations` to `VPS_DEPLOY_DIR`, then runs `deploy.sh --registry-token-stdin sha-<short>` over SSH with the workflow's `GITHUB_TOKEN` (valid only while the job runs, used through a throwaway Docker config);
-4. moves `latest` only if the deploy succeeded, then runs the public smoke check on `PUBLIC_URL`.
+4. moves `latest` only if the deploy succeeded, then runs the public smoke check on `PUBLIC_URL`: readiness must report this run's sha as `version`, and `/`, `/login` and `/terms` must answer 200 with a CSP header; on failure it prints a `deploy.sh --rollback` hint ([docs/deploy.md](../deploy.md#rollback)).
 
 Without `VPS_HOST` the step prints a notice and does nothing. The SSH step uses plain `ssh` with `StrictHostKeyChecking=yes`, no third-party action.
 
