@@ -56,15 +56,42 @@ describe("POST /api/cron/run-jobs", () => {
   });
 
   it("schedules the due recurring tasks, then runs a bounded batch with the secret", async () => {
-    await enqueue("notify-matching-members", { opportunityId: "missing", actorId: "a" });
-    const res = await runJobsRoute(cronRequest("test-cron-secret"));
-    expect(res.status).toBe(200);
-    const tasks = SCHEDULE.map((t) => t.name);
-    expect(await res.json()).toEqual({ claimed: 1 + tasks.length, done: 1 + tasks.length, failed: 0, dead: 0, reclaimed: 0, scheduled: tasks });
-    expect(await db.job.count({ where: { type: "scheduled-task", status: "DONE" } })).toBe(tasks.length);
+    // Both calls must fall in the same slot. On the real clock a run that straddles a full hour sees the
+    // six hourly tasks due again on the second call ("claimed 6, expected 0", #221), so the clock stands
+    // still (only Date: timers, and so the scheduled tasks' heartbeats, run normally).
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      await enqueue("notify-matching-members", { opportunityId: "missing", actorId: "a" });
+      const res = await runJobsRoute(cronRequest("test-cron-secret"));
+      expect(res.status).toBe(200);
+      const tasks = SCHEDULE.map((t) => t.name);
+      expect(await res.json()).toEqual({ claimed: 1 + tasks.length, done: 1 + tasks.length, failed: 0, dead: 0, reclaimed: 0, scheduled: tasks });
+      expect(await db.job.count({ where: { type: "scheduled-task", status: "DONE" } })).toBe(tasks.length);
 
-    // A second call in the same slot schedules nothing new.
-    const again = await runJobsRoute(cronRequest("test-cron-secret"));
-    expect(await again.json()).toMatchObject({ claimed: 0, scheduled: [] });
+      // A second call in the same slot schedules nothing new.
+      const again = await runJobsRoute(cronRequest("test-cron-secret"));
+      expect(await again.json()).toMatchObject({ claimed: 0, scheduled: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("schedules the hourly tasks again once the next hour starts", async () => {
+    // The boundary the test above used to straddle by accident, pinned on purpose: a few ms before a full hour.
+    const HOUR = 3_600_000;
+    const beforeTheHour = Math.ceil(Date.now() / HOUR) * HOUR - 5;
+    vi.useFakeTimers({ toFake: ["Date"], now: beforeTheHour });
+    try {
+      const first = await runJobsRoute(cronRequest("test-cron-secret"));
+      expect((await first.json()).scheduled).toEqual(SCHEDULE.map((t) => t.name));
+      vi.setSystemTime(beforeTheHour + 10);
+      const hourly = SCHEDULE.filter((t) => t.everyMs === HOUR).map((t) => t.name);
+      // Only the hourly tasks, unless the new hour also starts a new day.
+      const expected = new Date(beforeTheHour + 10).getUTCHours() === 0 ? SCHEDULE.map((t) => t.name) : hourly;
+      const again = await runJobsRoute(cronRequest("test-cron-secret"));
+      expect(await again.json()).toMatchObject({ claimed: expected.length, scheduled: expected });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

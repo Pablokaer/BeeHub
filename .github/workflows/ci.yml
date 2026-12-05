@@ -180,6 +180,111 @@ jobs:
           [ "$code" = 0 ] || { echo "::error::The worker exited with code $code after SIGTERM."; exit 1; }
           grep -q '"event":"worker.stopped"' worker.log || { echo "::error::No worker.stopped after SIGTERM."; exit 1; }
 
+  # Builds the shipped web image (Dockerfile target `runner`, the one deploy.yml pushes) and the migrate image,
+  # migrates a throwaway Postgres, starts the web image in production mode as a deployment would, and runs the
+  # Playwright smoke spec against it (tests/smoke: home, signup, login, /api/health). The e2e suite in `test`
+  # runs the standalone server from the checkout; this is the only PR check that serves the image itself.
+  # Needs no repository secret: every value below is generated per run or obviously fake.
+  image-smoke:
+    name: Production image smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: collab_hub_smoke
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub_smoke
+      SMOKE_BASE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Reads the caches deploy.yml writes (the default scope holds the shared deps and build layers).
+      - name: Build the migrate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          load: true
+          tags: beehub-migrate:ci
+          cache-from: |
+            type=gha
+            type=gha,scope=migrate
+      - name: Build the web image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runner
+          load: true
+          tags: beehub:ci
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+      - name: The web image runs as the non-root app user
+        run: |
+          user=$(docker image inspect -f '{{.Config.User}}' beehub:ci)
+          echo "beehub:ci runs as '$user'"
+          [ "$user" = app ] || { echo "::error::The web image must run as the app user"; exit 1; }
+      - name: Migrate with the migrate image
+        run: docker run --rm --network host -e DATABASE_URL beehub-migrate:ci
+      - name: Start the web image
+        run: |
+          # As strict as a real deployment: NODE_ENV=production comes from the image, and the app refuses to
+          # start on an unsafe value. MAIL_TRANSPORT=log: nothing is sent. No Have I Been Pwned calls from CI.
+          docker run -d --name web --network host \
+            -e DATABASE_URL \
+            -e APP_URL="$SMOKE_BASE_URL" \
+            -e TRUSTED_PROXY_HOPS=0 \
+            -e MAIL_TRANSPORT=log \
+            -e PWNED_PASSWORDS_CHECK=false \
+            -e TWO_FACTOR_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            beehub:ci
+          ready=""
+          for i in $(seq 1 45); do
+            running=$(docker inspect -f '{{.State.Running}}' web)
+            [ "$running" = true ] || break
+            if curl -sf "$SMOKE_BASE_URL/api/health/ready" -o ready.json; then ready=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ready" ]; then
+            docker logs web || true
+            echo "::error::The web image did not report ready on /api/health/ready."
+            exit 1
+          fi
+          cat ready.json; echo
+          # The build version the deploy smoke check relies on (Dockerfile ARG GIT_SHA).
+          version=$(jq -r '.version' ready.json)
+          [ "$version" = "$GITHUB_SHA" ] || { echo "::error::/api/health/ready reports version '$version', expected $GITHUB_SHA"; exit 1; }
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      # Only for the Playwright runner and its config; the app under test is the container.
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:smoke
+      - name: The web image logged no errors
+        if: always()
+        run: |
+          docker logs web > web.log 2>&1 || true
+          cat web.log
+          if grep -q '"level":"error"' web.log; then
+            echo "::error::The web image logged an error during the smoke test."; exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: smoke-results
+          path: |
+            test-results/
+            web.log
+          if-no-files-found: ignore
+
   deploy-blueprint:
     name: Deploy blueprint (VPS)
     runs-on: ubuntu-latest

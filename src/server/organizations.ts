@@ -16,6 +16,7 @@ import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { opportunityCardSelect, personSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
 import { rateLimit } from "./security/rate-limit";
+import { cancelUngrantableInvitations, isInvitationExpired } from "./invitations";
 
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
   await rateLimit("organizationCreate", actor.id);
@@ -181,7 +182,7 @@ export async function getOrganizationForManage(actor: Actor, slug: string) {
       },
       invitations: {
         where: { status: "PENDING" },
-        select: { id: true, role: true, createdAt: true, invitee: { select: { username: true, profile: { select: { displayName: true } } } } },
+        select: { id: true, role: true, createdAt: true, expiresAt: true, invitee: { select: { username: true, profile: { select: { displayName: true } } } } },
       },
     },
   });
@@ -189,7 +190,8 @@ export async function getOrganizationForManage(actor: Actor, slug: string) {
   const role = await assertOrgPermission(actor, org.id, "edit").catch(() => {
     throw new NotFoundError("Organization not found.");
   });
-  return { org, role };
+  const now = new Date();
+  return { org: { ...org, invitations: org.invitations.map((i) => ({ ...i, expired: isInvitationExpired(i, now) })) }, role };
 }
 
 export async function updateOrgMemberRole(actor: Actor, organizationId: string, userId: string, role: MemberRole) {
@@ -201,6 +203,8 @@ export async function updateOrgMemberRole(actor: Actor, organizationId: string, 
   if (!canManageMember(actorRole, target.role, role)) throw new ForbiddenError();
   await db.organizationMember.update({ where: { organizationId_userId: { organizationId, userId } }, data: { role } });
   await audit({ actorId: actor.id, action: "org.member.role_changed", entityType: "Organization", entityId: organizationId, metadata: { userId, from: target.role, to: role } });
+  // SEC-19: a demoted member's pending invitations they could no longer send are cancelled.
+  await cancelUngrantableInvitations(actor.id, { organizationId }, userId);
 }
 
 export async function removeOrgMember(actor: Actor, organizationId: string, userId: string) {
@@ -222,6 +226,7 @@ export async function removeOrgMember(actor: Actor, organizationId: string, user
     }),
   ]);
   await audit({ actorId: actor.id, action: userId === actor.id ? "org.member.left" : "org.member.removed", entityType: "Organization", entityId: organizationId, metadata: { userId } });
+  await cancelUngrantableInvitations(actor.id, { organizationId }, userId);
 }
 
 export async function transferOrgOwnership(actor: Actor, organizationId: string, newOwnerId: string) {
@@ -233,6 +238,8 @@ export async function transferOrgOwnership(actor: Actor, organizationId: string,
     db.organizationMember.update({ where: { organizationId_userId: { organizationId, userId: actor.id } }, data: { role: "ADMIN" } }),
   ]);
   await audit({ actorId: actor.id, action: "org.ownership_transferred", entityType: "Organization", entityId: organizationId, metadata: { to: newOwnerId } });
+  // The former owner is now an admin: their pending admin invitations are cancelled.
+  await cancelUngrantableInvitations(actor.id, { organizationId }, actor.id);
 }
 
 export async function setOrganizationArchived(actor: Actor, organizationId: string, archived: boolean) {

@@ -71,6 +71,52 @@ describe("PERF-11: full-text people search", () => {
     expect((await searchPeople(v, { q: " a " })).items).toHaveLength(4);
   });
 
+  it("keeps non-ASCII letters inside words under any database locale", async () => {
+    // Under a C-locale database [[:alnum:]] knows only ASCII, so "João" used to split into "jo" and "o".
+    // search_words now spells out its word characters, so even an explicit "C" collation keeps them.
+    const words = async (text: string) =>
+      (await db.$queryRaw<{ w: string; q: string }[]>`SELECT search_words(${text}::text COLLATE "C") AS w, search_prefix_query(${text}::text COLLATE "C")::text AS q`)[0];
+    // Latin-1 capitals are lowercased too (to_tsvector lowercases only ASCII under a C locale).
+    expect(await words("João Ávila-Müller, Ñandú & Co")).toEqual({
+      w: "João ávila Müller ñandú Co",
+      q: "'joão':* & 'ávila':* & 'müller':* & 'ñandú':* & 'co':*",
+    });
+    expect(await words("Łukasz Dvořák Σοφία Дмитрий 李小龍")).toMatchObject({ w: "Łukasz Dvořák Σοφία Дмитрий 李小龍" });
+    // Punctuation outside ASCII still separates words.
+    expect((await words("ana—bia “zé” · rui"))?.w).toBe("ana bia zé rui");
+
+    const viewer = await createUser({ username: "viewer-one" });
+    const joao = await createUser({ name: "JOÃO Gonçalves", username: "jgoncalves" });
+    const jo = await createUser({ name: "Jo Otto", username: "jootto" });
+    const v = viewerOf(viewer);
+    const find = async (q: string) => sorted(ids(await searchPeople(v, { q })));
+    expect(await vector(joao.id)).toMatch(/'joão':\d+A/);
+    expect(await vector(joao.id)).toMatch(/'gonçalves':\d+A/);
+    expect(await find("joão")).toEqual([joao.id]);
+    expect(await find("João")).toEqual([joao.id]);
+    expect(await find("gonç")).toEqual([joao.id]);
+    expect(await find("jo")).toEqual(sorted([joao.id, jo.id]));
+    expect(await find("otto")).toEqual([jo.id]);
+  });
+
+  it("finds usernames containing a single search word", async () => {
+    const viewer = await createUser({ username: "viewer-two" });
+    const silva = await createUser({ name: "Maria", username: "mariasilva-dev" });
+    const other = await createUser({ name: "Silvana Costa", username: "scosta" });
+    const v = viewerOf(viewer);
+    const find = async (q: string) => sorted(ids(await searchPeople(v, { q })));
+    // "silva" is a prefix of "Silvana" and inside the username "mariasilva-dev".
+    expect(await find("silva")).toEqual(sorted([silva.id, other.id]));
+    expect(await find("asilv")).toEqual([silva.id]);
+    // Under three characters, and with several words, only word prefixes count.
+    expect(await find("ia")).toEqual([]);
+    expect(await find("asilv maria")).toEqual([]);
+    expect(await find("maria dev")).toEqual([silva.id]);
+    // Privacy rules still apply to username matches.
+    await db.profile.update({ where: { userId: silva.id }, data: { searchable: false } });
+    expect(await find("asilv")).toEqual([]);
+  });
+
   it("combines text with filters and pages by most recently updated profile", async () => {
     const viewer = await createUser();
     const people = [];

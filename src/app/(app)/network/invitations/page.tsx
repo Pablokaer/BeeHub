@@ -10,7 +10,7 @@ import { timeAgo } from "@/lib/format";
 import { EntityLogo } from "@/components/ui/avatar";
 import { required } from "@/lib/invariant";
 import { ActionButton } from "@/components/ui/action-button";
-import { EmptyState, PageHeader } from "@/components/ui/misc";
+import { Badge, EmptyState, PageHeader } from "@/components/ui/misc";
 import { NetworkTabs } from "../tabs";
 
 export const metadata: Metadata = { title: "Team invitations" };
@@ -21,7 +21,7 @@ export default async function InvitationsPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title="My network" />
-      <NetworkTabs active="invitations" counts={{ requests: incoming.length + follows.length, invitations: invitations.length }} />
+      <NetworkTabs active="invitations" counts={{ requests: incoming.length + follows.length, invitations: invitations.filter((i) => !i.expired).length }} />
       {invitations.length === 0 ? (
         <EmptyState icon={<MailOpen />} title="No pending invitations">When a project or organization invites you to join their team, it shows up here.</EmptyState>
       ) : (
@@ -41,14 +41,21 @@ export default async function InvitationsPage() {
                   </p>
                   {entity.about && <p className="text-[13px] text-muted">{entity.about}</p>}
                   {i.message && <p className="prose-plain mt-1 text-[13px] text-ink-2">“{i.message}”</p>}
-                  <p className="mt-1 text-xs text-muted">{timeAgo(i.createdAt)}</p>
+                  <p className="mt-1 text-xs text-muted">
+                    {timeAgo(i.createdAt)}
+                    {i.expired && " · This invitation has expired. Ask the team to invite you again."}
+                  </p>
                 </div>
-                <div className="flex gap-2">
-                  <ActionButton action={respondInvitationAction} fields={{ invitationId: i.id, accept: "true" }} variant="primary">
-                    Join
-                  </ActionButton>
+                <div className="flex items-center gap-2">
+                  {i.expired ? (
+                    <Badge tone="warn">Expired</Badge>
+                  ) : (
+                    <ActionButton action={respondInvitationAction} fields={{ invitationId: i.id, accept: "true" }} variant="primary">
+                      Join
+                    </ActionButton>
+                  )}
                   <ActionButton action={respondInvitationAction} fields={{ invitationId: i.id, accept: "false" }}>
-                    Decline
+                    {i.expired ? "Dismiss" : "Decline"}
                   </ActionButton>
                 </div>
               </li>

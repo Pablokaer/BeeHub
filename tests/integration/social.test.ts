@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import {
-  areConnected, blockUser, cancelConnectionRequest, connectionCount, follow, listConnectionRequests, listConnections,
+  areConnected, blockUser, cancelConnectionRequest, connectionCount, follow, followerCount, followingCount, listConnectionRequests, listConnections,
   listFollowers, listFollowing, mutualConnections, pair, removeConnection, respondToConnectionRequest, respondToFollowRequest, sendConnectionRequest, unfollow,
 } from "@/server/social/graph";
 import { addComment, createPost, deletePost, getPost, listComments, toggleLike, toggleSave, listSavedPosts } from "@/server/posts";
@@ -14,6 +14,7 @@ import { getPublicProfile } from "@/server/profiles";
 import { fileReport, listReports, resolveReport } from "@/server/moderation";
 import { createUser, drainJobs, resetDb, setSkills, viewerOf, withRecentTwoFactor } from "../helpers";
 import { createOpportunity } from "@/server/opportunities";
+import { suggestPeople } from "@/server/matching";
 import { required } from "@/lib/invariant";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
@@ -183,6 +184,117 @@ describe("network lists", () => {
     expect(await listConnections(viewer, owner.id)).toBeNull();
     expect(await listFollowers(viewer, owner.id)).toBeNull();
     expect(await listFollowing(viewer, owner.id)).toBeNull();
+  });
+
+  it("keeps network counts consistent with the lists each viewer sees, in both block directions", async () => {
+    const owner = await createUser();
+    const viewer = await createUser();
+    const blockedByViewer = await createUser();
+    const blockerOfViewer = await createUser();
+    const friend = await createUser();
+    for (const u of [blockedByViewer, blockerOfViewer, friend]) {
+      await connect(owner, u);
+      await follow(u, { userId: owner.id });
+      await follow(owner, { userId: u.id });
+    }
+    await blockUser(viewer, blockedByViewer.id);
+    await blockUser(blockerOfViewer, viewer.id);
+
+    const ids = (users: { id: string }[] | null | undefined) => (users ?? []).map((u) => u.id).sort();
+    const counts = (viewerId: string | null) =>
+      Promise.all([connectionCount(owner.id, viewerId), followerCount({ userId: owner.id }, viewerId), followingCount(owner.id, viewerId)]);
+    const listed = async (v: { id: string } | null) => [
+      (await listConnections(v, owner.id))?.items.length,
+      (await listFollowers(v, owner.id))?.length,
+      (await listFollowing(v, owner.id))?.length,
+    ];
+
+    // A third party only counts what they can see; the owner and signed-out visitors get the full set.
+    expect(await counts(viewer.id)).toEqual([1, 1, 1]);
+    expect(await listed(viewer)).toEqual([1, 1, 1]);
+    expect(await counts(owner.id)).toEqual([3, 3, 3]);
+    expect(await listed(owner)).toEqual([3, 3, 3]);
+    expect(await counts(null)).toEqual([3, 3, 3]);
+    expect(await listed(null)).toEqual([3, 3, 3]);
+
+    // The profile shows the viewer's counts, which match the tabs.
+    const asViewer = await getPublicProfile(viewerOf(viewer), owner.username);
+    expect(asViewer && !asViewer.restricted && [asViewer.connectionCount, asViewer.followerCount, asViewer.followingCount]).toEqual([1, 1, 1]);
+    const asOwner = await getPublicProfile(viewerOf(owner), owner.username);
+    expect(asOwner && !asOwner.restricted && [asOwner.connectionCount, asOwner.followerCount, asOwner.followingCount]).toEqual([3, 3, 3]);
+    // From the other side of each block, the viewer is the one left out of the count and the list.
+    await connect(owner, viewer);
+    for (const other of [blockedByViewer, blockerOfViewer]) {
+      const seen = await getPublicProfile(viewerOf(other), owner.username);
+      expect(seen && !seen.restricted && seen.connectionCount).toBe(3);
+      expect(ids((await listConnections(other, owner.id))?.items)).toEqual(ids([blockedByViewer, blockerOfViewer, friend]));
+    }
+    expect(await connectionCount(owner.id, owner.id)).toBe(4);
+  });
+
+  it("counts and lists only active people, organizations and public projects someone follows", async () => {
+    const owner = await createUser();
+    const viewer = await createUser();
+    const [active, suspended] = await Promise.all([createUser(), createUser()]);
+    await follow(owner, { userId: active.id });
+    await follow(owner, { userId: suspended.id });
+    await follow(suspended, { userId: owner.id });
+    const project = await createProject(active, { name: "Comb", slug: "comb-net", summary: "A project that gets archived", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    await follow(owner, { projectId: project.id });
+    await db.user.update({ where: { id: suspended.id }, data: { status: "SUSPENDED" } });
+    await db.project.update({ where: { id: project.id }, data: { status: "ARCHIVED" } });
+
+    for (const v of [viewer, owner]) {
+      const following = await listFollowing(v, owner.id);
+      expect(following?.map((r) => r.user?.id ?? r.project?.id)).toEqual([active.id]);
+      expect(await followingCount(owner.id, v.id)).toBe(1);
+      expect(await listFollowers(v, owner.id)).toEqual([]);
+      expect(await followerCount({ userId: owner.id }, v.id)).toBe(0);
+    }
+  });
+
+  it("never counts or shows a member blocked with either side as a mutual connection", async () => {
+    const [a, b, shared, blockedByA, blockerOfA, blockedByB] = await Promise.all([
+      createUser({ name: "A" }), createUser({ name: "B" }), createUser({ name: "Shared" }),
+      createUser({ name: "Ann" }), createUser({ name: "Ben" }), createUser({ name: "Cy" }),
+    ]);
+    for (const m of [shared, blockedByA, blockerOfA, blockedByB]) {
+      await connect(a, m);
+      await connect(b, m);
+    }
+    // Block rows written directly so the connections survive (as a row that outlived its block would).
+    await db.block.createMany({
+      data: [
+        { blockerId: a.id, blockedId: blockedByA.id },
+        { blockerId: blockerOfA.id, blockedId: a.id },
+        { blockerId: blockedByB.id, blockedId: b.id },
+      ],
+    });
+    const r = await mutualConnections(a.id, b.id);
+    expect(r.count).toBe(1);
+    expect(r.users.map((u) => u.id)).toEqual([shared.id]);
+    const profile = await getPublicProfile(viewerOf(a), b.username);
+    expect(profile && !profile.restricted && profile.mutual.users.map((u) => u.id)).toEqual([shared.id]);
+  });
+
+  it("leaves members blocked either way out of \"People you may know\"", async () => {
+    const me = await createUser();
+    const friend = await createUser();
+    const [blockedByMe, blockerOfMe, stranger] = await Promise.all([createUser(), createUser(), createUser()]);
+    await connect(me, friend);
+    // Each candidate is a friend of a friend, so each would be suggested through a mutual connection.
+    for (const c of [blockedByMe, blockerOfMe, stranger]) await connect(friend, c);
+    expect((await suggestPeople(me.id, 10)).map((s) => s.user.id).sort()).toEqual([blockedByMe.id, blockerOfMe.id, stranger.id].sort());
+
+    await blockUser(me, blockedByMe.id);
+    await blockUser(blockerOfMe, me.id);
+    const suggested = await suggestPeople(me.id, 10);
+    expect(suggested.map((s) => s.user.id)).toEqual([stranger.id]);
+    expect(suggested[0]?.reason).toBe("1 mutual connection");
+    // And the other way round: the blocked members are not offered me either.
+    for (const other of [blockedByMe, blockerOfMe]) {
+      expect((await suggestPeople(other.id, 10)).some((s) => s.user.id === me.id)).toBe(false);
+    }
   });
 
   it("enforces the owner's network visibility in the service", async () => {

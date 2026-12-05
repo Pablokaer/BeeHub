@@ -91,6 +91,7 @@ export default async function ProjectTeamPage({ params }: PageProps<"/projects/[
                     {i.title ? ` · ${i.title}` : ""} · sent {timeAgo(i.createdAt)}
                   </p>
                 </div>
+                {i.expired && <Badge tone="warn">Expired</Badge>}
                 {canManage && (
                   <ActionButton action={cancelInvitationAction} fields={{ invitationId: i.id }} variant="ghost">
                     Cancel

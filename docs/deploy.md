@@ -58,7 +58,7 @@ services:
     depends_on: { migrate: { condition: service_completed_successfully } }
 ```
 
-The local `docker-compose.yml` builds the same three targets, so `docker compose up --build` exercises the shipped artifacts. CI (`worker-image` job in `ci.yml`) builds the worker and migrate images on every pull request, migrates a throwaway Postgres with the migrate image, and checks that the worker image starts (`worker.started`), reports healthy and stops cleanly on SIGTERM.
+The local `docker-compose.yml` builds the same three targets, so `docker compose up --build` exercises the shipped artifacts. CI (`worker-image` job in `ci.yml`) builds the worker and migrate images on every pull request, migrates a throwaway Postgres with the migrate image, and checks that the worker image starts (`worker.started`), reports healthy and stops cleanly on SIGTERM. Its `image-smoke` job (`Production image smoke`) builds the web image, starts it against a migrated throwaway Postgres in production mode, checks that `/api/health/ready` reports the commit as its version, and runs the Playwright smoke spec (`tests/smoke`) against the container.
 
 The host must be configured to **pull** these images (point it at a `sha-` tag or at `latest`). Some deploy hooks rebuild from git instead, which would bypass them, so check how your host's hook behaves.
 
