@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { allowedOriginsProblem, decodeEncryptionKey, productionSecurityProblem } from "./env-secrets";
+import { allowedOriginsProblem, decodeEncryptionKey, productionSecurityProblem, signingSecretProblem } from "./env-secrets";
 
 const bool = z
   .string()
@@ -68,6 +68,9 @@ const schema = z.object({
   MAIL_STORE_BODIES: bool.default(false),
   // Bearer token for POST /api/webhooks/email-events (bounces and complaints). Empty disables the endpoint.
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
+  // Standard Webhooks signing secret (`whsec_...`) of a provider that signs its bounce/complaint webhooks
+  // (POST /api/webhooks/email-events/resend). Empty disables those endpoints.
+  EMAIL_WEBHOOK_SIGNING_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
   UPLOAD_MAX_MB: z.coerce.number().positive().max(20).default(5),
   // Image storage per member (the re-encoded files they own, attached or not); 0 disables the limit.
@@ -134,6 +137,8 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
   if (data.TWO_FACTOR_ENCRYPTION_KEY.trim() && !decodeEncryptionKey(data.TWO_FACTOR_ENCRYPTION_KEY)) {
     throw new Error("Invalid environment configuration: TWO_FACTOR_ENCRYPTION_KEY must be 32 bytes, as base64 or 64 hex characters (generate one with: openssl rand -base64 32)");
   }
+  const signing = signingSecretProblem(data.EMAIL_WEBHOOK_SIGNING_SECRET);
+  if (signing) throw new Error(`Invalid environment configuration: ${signing}`);
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
     // Missing https, placeholder or short secrets (src/server/env-secrets.ts; docs/PRODUCTION.md).
