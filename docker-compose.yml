@@ -43,11 +43,11 @@ services:
       interval: 5s
       retries: 10
 
+  # The shipped `migrate` image (Dockerfile target `migrate`): runs `prisma migrate deploy` and exits.
   migrate:
     build:
       context: .
-      target: build
-    command: npx prisma migrate deploy
+      target: migrate
     # Local stack: one superuser for everything. In production, migrate as the migration role with
     # MIGRATION_DATABASE_URL and run the app and worker as the app role (README "Database connections,
     # roles and shutdown").
@@ -78,18 +78,18 @@ services:
 
   # Runs background jobs (emails, follower fan-out, mention and match notifications) with retries,
   # and is the scheduler for the recurring tasks (digests, purges; src/server/jobs/schedule.ts).
-  # Uses the build stage, which has the sources and tsx; the slim runner image only has the
-  # standalone server. Scale with `docker compose up --scale worker=2`: workers never share a job.
+  # The shipped `worker` image (Dockerfile target `worker`: bundled worker, production dependencies,
+  # non-root, health check on its loop heartbeat). Scale with `docker compose up --scale worker=2`:
+  # workers never share a job.
   worker:
     build:
       context: .
-      target: build
-    command: ["node_modules/.bin/tsx", "--conditions=react-server", "scripts/worker.ts"]
-    # The build stage runs as root; the worker only reads its files, so use the image's unprivileged user.
-    user: node
+      target: worker
     environment:
       <<: *app-env
-      NODE_ENV: production
+    # Same upload volume as the app: purge and account-deletion jobs delete stored files.
+    volumes:
+      - uploads:/app/storage
     # SIGTERM lets the worker finish its current batch (at most WORKER_SHUTDOWN_TIMEOUT_MS, 25 s) before exiting.
     stop_grace_period: 30s
     restart: unless-stopped

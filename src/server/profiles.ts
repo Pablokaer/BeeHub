@@ -109,6 +109,8 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
     projectsCreated: projects.filter((m) => m.project.createdById === user.id || m.role === "OWNER"),
     projectsParticipating: projects.filter((m) => m.project.createdById !== user.id && m.role !== "OWNER"),
     organizations: orgs,
+    /** Whether the viewer may list this person's connections, followers and following (`connectionsVisible`). */
+    networkVisible: canSeeConnections,
     connectionCount: counts[0],
     followerCount: counts[1],
     followingCount: counts[2],
