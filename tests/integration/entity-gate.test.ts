@@ -53,6 +53,10 @@ describe("isEntityVisible (Proxy 404 gate) agrees with the pages", () => {
     const hidden = await createProject(owner, projectInput("hidden-lab"));
     const privOpp = await createOpportunity(owner, oppInput(`project:${hidden.id}`));
     await db.project.update({ where: { id: hidden.id }, data: { visibility: "PRIVATE" } });
+    // A non-manager member of the private project sees its published opportunities, not its drafts (OPP-05).
+    const teammate = await createUser({ username: "teammate" });
+    await db.projectMember.create({ data: { projectId: hidden.id, userId: teammate.id, role: "MEMBER" } });
+    const hiddenDraft = await createOpportunity(owner, oppInput(`project:${hidden.id}`, { publish: false }));
     const draft = await createOpportunity(owner, oppInput(`project:${pub.id}`, { publish: false }));
     const post = await createPost(blocker, { actingAs: "user", type: "TEXT", body: "Hello from the blocker", imageKeys: [] });
     const members = await createUser({ username: "membersonly" });
@@ -78,6 +82,7 @@ describe("isEntityVisible (Proxy 404 gate) agrees with the pages", () => {
       { kind: "opportunity", id: openOpp.id },
       { kind: "opportunity", id: privOpp.id },
       { kind: "opportunity", id: draft.id },
+      { kind: "opportunity", id: hiddenDraft.id },
       { kind: "tag", slug: "nope" },
       { kind: "tag", slug: "rust" },
     ];
@@ -103,7 +108,7 @@ describe("isEntityVisible (Proxy 404 gate) agrees with the pages", () => {
     };
 
     const seen = new Map<string, boolean>();
-    for (const u of [null, owner, outsider, mod]) {
+    for (const u of [null, owner, outsider, mod, teammate]) {
       const token = await tokenOf(u);
       for (const e of entities) {
         const gate = await isEntityVisible(e, token);
@@ -127,6 +132,9 @@ describe("isEntityVisible (Proxy 404 gate) agrees with the pages", () => {
     expect(at("anon", { kind: "opportunity", id: privOpp.id })).toBe(false);
     expect(at("owner", { kind: "opportunity", id: privOpp.id })).toBe(true);
     expect(at("owner", { kind: "opportunity", id: draft.id })).toBe(true);
+    expect(at("teammate", { kind: "opportunity", id: privOpp.id })).toBe(true);
+    expect(at("teammate", { kind: "opportunity", id: hiddenDraft.id })).toBe(false);
+    expect(at("outsider", { kind: "opportunity", id: privOpp.id })).toBe(false);
     expect(at("anon", { kind: "organization", slug: "gone-inc" })).toBe(false);
   });
 

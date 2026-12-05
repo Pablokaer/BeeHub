@@ -7,7 +7,7 @@ import { profileAccess } from "./profiles";
 import { canViewProject } from "./projects";
 import { canViewOrganization } from "./organizations";
 import { viewablePostWhere } from "./posts";
-import { isOpportunityVisibleToOutsider, canManageOpportunity } from "./opportunities";
+import { isOpportunityVisibleToOutsider, isOpportunityVisibleToTeam, canManageOpportunity } from "./opportunities";
 import { getTagBySlug } from "./tags";
 import { hasStaffAccess } from "./auth/types";
 
@@ -104,7 +104,7 @@ export async function isEntityVisible(entity: GatedEntity, sessionToken: string 
         },
       });
       if (!o || o.status === "REMOVED") return false;
-      if (hasStaffAccess(viewer) || (await canManageOpportunity(viewer, o))) return true;
+      if (hasStaffAccess(viewer) || (await canManageOpportunity(viewer, o)) || (await isOpportunityVisibleToTeam(viewer, o))) return true;
       return isOpportunityVisibleToOutsider(viewer, o);
     }
     case "tag":

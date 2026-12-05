@@ -198,7 +198,7 @@ Since #51 (SEC-06, F-01) an organization owns its projects. `P-ADM` / `P-OWN` ar
 | OPP-02 | View DRAFT | N | N | N | N | A | A | `opportunities.ts:192` |
 | OPP-03 | View CLOSED / FILLED / ARCHIVED (direct link) | A | A | N | A | A | A | `opportunities.ts:191-197` (only DRAFT rejected) |
 | OPP-04 | View REMOVED | N | N | N | N | N | N | `opportunities.ts:189` |
-| OPP-05 | View opportunity of a PRIVATE or ARCHIVED project | N | N | N | N (F-07) | A | A | `opportunities.ts:193` — TEAM sees it listed on the project page (`projects.ts:120`) but gets 404 on detail (F-07) |
+| OPP-05 | View opportunity of a PRIVATE or ARCHIVED project | N | N | N | A | A | A | `opportunities.ts (isOpportunityVisibleToTeam)`, used by `getOpportunity` and `entity-gate.ts`: any project role sees non-draft opportunities of a private or archived (not removed) project, as on the project page — F-07 detail gap fixed (#218) |
 | OPP-06 | View opportunity owned by an ARCHIVED org | N | N | N | — | A | A | `opportunities.ts:194` |
 | OPP-07 | View personal opportunity whose creator is not ACTIVE | N | N | N | — | — | A | `opportunities.ts:195` |
 | OPP-08 | Listed in `/opportunities`, search, tag pages, project search "looking for", recommendations, home page | publicOpportunityWhere | same + creator not blocked | N | same | same | same | `src/server/opportunity-visibility.ts:8-18`; `src/server/search.ts:220-221`; `src/server/matching.ts:78-89`; `opportunities.ts:242` — creator-status side effect F-14 |
@@ -218,6 +218,7 @@ Since #51 (SEC-06, F-01) an organization owns its projects. `P-ADM` / `P-OWN` ar
 | OPP-22 | See "Suggested people" panel | — | — | — | — | A (page-level only) | — | `src/app/(app)/opportunities/[id]/page.tsx:118,162`; `matching.ts:103` has no auth of its own |
 | OPP-23 | Receive OPPORTUNITY_MATCH notification on publish | — | if matched & not blocked by publisher | N | excluded | excluded | if matched | `matching.ts:140-161`, `notifications.ts:27` |
 | OPP-24 | Managers after the project moves to another org | — | — | — | — | new org's EDITOR+ gain, old org's lose | — | `opportunities.ts:45` → `authz.ts:63-67` (current org). Consistent with `applications.ts:150-156` |
+| OPP-25 | Change the status of an application whose applicant is blocked either way with the manager | — | — | — | — | N | — | `updateApplicationStatus` in `applications.ts` (same rule as the received list hiding blocked applicants, APP-11) — F-22 (#218) |
 
 ---
 
@@ -565,6 +566,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
   - `opportunities.ts:191-193`: a non-manager team member (P-MEM) gets 404 on the detail page of their own private project's opportunity, although `projects.ts:120` lists it for them (OPP-05).
 - Fix: one `opportunityOwnerActive(o)` predicate used by publish, reopen, apply and detail; close OPEN opportunities when a project goes PRIVATE; let any project role view the detail page.
 - **Resolved in #58** except the OPP-05 detail-page gap (checked by `tests/authz`, OPP-18, and `tests/integration/state-consistency.test.ts`): going PRIVATE or ARCHIVED closes OPEN opportunities and notifies pending applicants; publish and reopen require active owners and a public project; applying checks org and personal creator status.
+- **OPP-05 resolved in #218**: any project role opens the detail page of its project's non-draft opportunities, private or archived. A moderation removal of a project, organization or OPEN opportunity now closes its OPEN opportunities and notifies pending applicants like an owner's close (no actor, no reason).
 
 ### F-08 (P3) Org MEMBERs see the org's private projects
 - Status: **fixed** (SEC-08): private projects are listed only for org EDITOR+ or the project's own members.
@@ -649,6 +651,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Location: `src/server/applications.ts:91-114` (no check of opportunity REMOVED, project ARCHIVED/REMOVED, applicant status or blocks before upserting a `ProjectMember`).
 - Fix: reuse `assertCanManageOpportunity` (rejects REMOVED) and refuse team insertion for inactive projects or blocked pairs.
 - **Partly resolved in #58** (checked by `tests/authz`, APP-07): decisions are refused on REMOVED opportunities and for ARCHIVED/REMOVED project or organization owners. Applicant status and blocks are still not checked.
+- **Resolved in #218** (checked by `tests/authz` OPP-25 and `tests/integration/state-consistency.test.ts`): a decision is refused (as not found) when the manager and applicant are blocked either way; accepting requires an ACTIVE applicant; mark-filled only applies to OPEN/CLOSED/FILLED opportunities; decisions, withdrawals and re-applications move only from the status that was checked, so concurrent changes get a conflict instead of overwriting each other. Withdrawing stays open to the applicant regardless of blocks.
 
 ### F-23 (P3) Report endpoint is an existence oracle
 - Location: `src/server/moderation.ts:9-23`: `NOT_FOUND` vs success reveals whether any id exists (private project, draft opportunity). IDs are cuids, so practical risk is low.
@@ -751,7 +754,7 @@ AUTH-03, AUTH-11, AUTH-12, AUTH-13, AUTH-18, AUTH-19, AUTH-20, AUTH-22;
 PROF-02, PROF-05, PROF-06, PROF-07, PROF-08, PROF-09, PROF-11, PROF-13, PROF-14;
 ORG-01, ORG-02, ORG-03, ORG-04, ORG-05, ORG-06, ORG-07, ORG-08, ORG-11, ORG-14, ORG-15, ORG-17, ORG-18, ORG-19, ORG-21, ORG-22, ORG-23, ORG-24, ORG-25, ORG-26;
 PRJ-03, PRJ-04, PRJ-05, PRJ-08, PRJ-09, PRJ-11, PRJ-12, PRJ-13, PRJ-15, PRJ-16, PRJ-17, PRJ-18, PRJ-20, PRJ-21, PRJ-23, PRJ-24, PRJ-26, PRJ-30, PRJ-31;
-OPP-03, OPP-04, OPP-05, OPP-06, OPP-07, OPP-11, OPP-12, OPP-15, OPP-16, OPP-18, OPP-19, OPP-20, OPP-21, OPP-22, OPP-24;
+OPP-03, OPP-04, OPP-06, OPP-07, OPP-11, OPP-12, OPP-15, OPP-16, OPP-18, OPP-19, OPP-20, OPP-21, OPP-22, OPP-24;
 APP-07, APP-11, APP-13;
 POST-01 (ANON/BLK cells), POST-02, POST-03, POST-04, POST-05, POST-07 (org/project denial beyond one case), POST-08, POST-09, POST-11, POST-15, POST-18;
 CMT-03, CMT-05;
