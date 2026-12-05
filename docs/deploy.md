@@ -41,6 +41,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `DATABASE_URL` | Required. Same database that migrations target (the app role; migrations may use `MIGRATION_DATABASE_URL`). |
 | `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size per process (default 10, 1 to 100) and connect, statement and idle-in-transaction timeouts. Keep (instances + workers) x pool size below the database's `max_connections`. |
 | `APP_URL` | Required: public `https://` base URL used in emails and links. Plain `http://` is refused except on localhost. |
+| `SITE_INDEXABLE` | Optional (default `true`). Set `false` on staging and preview environments so search engines never index them (`robots.txt` disallows everything, empty sitemap, `X-Robots-Tag: noindex`). |
 | `TRUSTED_PROXY_HOPS` | Required: number of proxies that append `X-Forwarded-For`, or `0`. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Required with more than one instance; a stable 16, 24 or 32-byte base64 key (`openssl rand -base64 32`), passed at **build** time as the `server_actions_key` build secret. A placeholder or malformed key is refused. |
 | `CRON_SECRET` | Bearer token for the cron endpoints (`POST /api/cron/run-jobs` for hosts without a worker). Empty disables them; when set, at least 32 characters and not a placeholder. |

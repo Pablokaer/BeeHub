@@ -406,6 +406,8 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status only) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
+| EP-05 | `GET /sitemap.xml` (the same public list for every viewer: PUBLIC searchable ACTIVE members, PUBLIC ACTIVE projects, ACTIVE orgs, publicly listed opportunities; a team member's private project stays out) | A | A | `src/server/seo.ts (listSitemapEntries)`; route `src/app/sitemap.ts` (public by design) |
+| EP-06 | `GET /p/<slug>/opengraph-image`, `/opportunities/<id>/opengraph-image` (share card of a public project or listed opportunity; the generic site card for anything else, whoever asks) | A | A | `src/server/seo.ts (getPublicProjectCard, getPublicOpportunityCard)`; routes `src/app/(app)/p/[slug]/opengraph-image.tsx`, `src/app/(app)/opportunities/[id]/opengraph-image.tsx` |
 
 ---
 

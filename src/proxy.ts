@@ -3,6 +3,7 @@ import { buildCsp, createNonce, cspHeaderName } from "@/lib/csp";
 import { REQUEST_ID_HEADER, requestIdFrom } from "@/lib/request-id";
 import { gatedEntityFor, isEntityVisible } from "@/server/entity-gate";
 import { logger } from "@/server/logger";
+import { siteIndexable } from "@/server/seo";
 
 /**
  * Request ids: every page and server action request gets an `x-request-id` (the incoming one when it
@@ -12,6 +13,8 @@ import { logger } from "@/server/logger";
  * Per-request Content Security Policy: a fresh nonce goes into the CSP header on both the
  * request (Next.js reads it from there and stamps it on its inline scripts while rendering)
  * and the response (the browser enforces it). See `src/lib/csp.ts`.
+ *
+ * Search engines: SITE_INDEXABLE=false (staging) adds `X-Robots-Tag: noindex` to every response.
  *
  * Optimistic auth gate: signed-out visitors hitting member-only pages are redirected
  * to /login before rendering. The real check (session lookup) still happens on the
@@ -80,6 +83,9 @@ export async function proxy(req: NextRequest) {
   }
   res.headers.set(header, csp);
   res.headers.set(REQUEST_ID_HEADER, requestId);
+  // Staging and previews (SITE_INDEXABLE=false): keep every page out of search results, even
+  // ones reached through links that robots.txt can't stop.
+  if (!siteIndexable()) res.headers.set("X-Robots-Tag", "noindex, nofollow");
   return res;
 }
 

@@ -50,5 +50,5 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 6. Run the worker (`npm run worker`) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
 7. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
 8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
-9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
+9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests. Leave `SITE_INDEXABLE` unset (indexable) in production; set `SITE_INDEXABLE=false` on staging and previews.
 10. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
