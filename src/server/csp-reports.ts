@@ -47,7 +47,8 @@ const BLOCKED_KEYWORDS = new Set(["inline", "eval", "wasm-eval", "trusted-types-
  * when a page adds a static segment missing here.
  */
 export const STATIC_SEGMENTS = new Set([
-  "analytics", "applications", "blocked", "confirm-email-change", "connections", "data", "dev", "discover", "edit",
+  "admin", "analytics", "applications", "blocked", "confirm-email-change", "connections", "data", "dev", "discover",
+  "e2e-auth-error", "e2e-error", "edit", "funnel", "staff",
   "feed", "forgot-password", "gallery", "invitations", "login", "mailbox", "manage", "members", "messages",
   "moderation", "my-projects", "network", "new", "notifications", "o", "opportunities", "orgs", "p", "partners", "posts",
   "privacy", "profile", "projects", "received", "requests", "reset-password", "restore-account", "revert-email-change",
