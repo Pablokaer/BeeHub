@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Merge queue runs (see ci.yml). Required checks: CONTRIBUTING.md.
+  merge_group:
   schedule:
     # Weekly, so advisories published against unchanged dependencies still surface.
     - cron: "23 5 * * 1"
@@ -48,7 +50,7 @@ jobs:
 
   codeql:
     name: CodeQL (${{ matrix.language }})
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,6 +71,9 @@ jobs:
 
   secrets:
     name: Secret scan (gitleaks)
+    # Not run on merge_group: gitleaks-action does not support that event, and the queued PR's commits
+    # were already scanned on pull_request. A job skipped by its condition counts as passing, so this
+    # check can stay required while a merge queue is on.
     if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:

@@ -7,7 +7,7 @@ import { supportEmail } from "../env";
 import { ConflictError, ForbiddenError, ValidationError } from "../errors";
 import { randomToken, sha256 } from "../security/crypto";
 import { backoffLimit, resetRateLimit } from "../security/rate-limit";
-import { decryptSecret, encryptSecret } from "../security/secret-box";
+import { decryptSecret, encryptSecret, keyringFromEnv, secretBox } from "../security/secret-box";
 import { base32Decode, base32Encode, generateTotpSecret, otpauthUri, verifyTotp } from "../security/totp";
 import { requirePassword } from "./password";
 import { completeSignIn } from "./service";
@@ -243,4 +243,64 @@ export async function disableTwoFactor(actor: Actor, currentPassword: string, co
     db.session.updateMany({ where: { userId: actor.id }, data: { twoFactorVerifiedAt: null } }),
   ]);
   await audit({ actorId: actor.id, action: "auth.two_factor_disabled", entityType: "User", entityId: actor.id, ip: ctx.ip });
+}
+
+// ───────────── Key rotation ─────────────
+
+export type ReencryptSummary = { scanned: number; reencrypted: number; current: number; changed: number; failed: number; failedUserIds: string[] };
+
+/**
+ * Re-encrypts every stored TOTP secret that is not yet under TWO_FACTOR_ENCRYPTION_KEY (v1 rows, or v2 rows
+ * under TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS), for `npm run security:reencrypt-2fa`. Idempotent and safe while
+ * the app runs: each row is rewritten only if its secret is still the value read (`changed` counts rows a
+ * member re-enrolled or removed meanwhile; a new enrolment already uses the current key). A row that no configured key opens is
+ * left as it is and counted in `failed`. Audited once, with the counts, when anything was written.
+ */
+export async function reencryptTwoFactorSecrets({ dryRun = false, batchSize = 200, operator = null as string | null } = {}): Promise<ReencryptSummary> {
+  const box = secretBox(keyringFromEnv());
+  const summary: ReencryptSummary = { scanned: 0, reencrypted: 0, current: 0, changed: 0, failed: 0, failedUserIds: [] };
+  let cursor: string | undefined;
+  for (;;) {
+    const rows = await db.twoFactor.findMany({
+      select: { userId: true, secret: true },
+      orderBy: { userId: "asc" },
+      take: batchSize,
+      ...(cursor ? { cursor: { userId: cursor }, skip: 1 } : {}),
+    });
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1]!.userId;
+    for (const row of rows) {
+      summary.scanned++;
+      if (!box.needsReencryption(row.secret)) {
+        summary.current++;
+        continue;
+      }
+      let resealed: string;
+      try {
+        resealed = box.encrypt(box.decrypt(row.secret, secretContext(row.userId)), secretContext(row.userId));
+      } catch {
+        summary.failed++;
+        summary.failedUserIds.push(row.userId);
+        continue;
+      }
+      if (dryRun) {
+        summary.reencrypted++;
+        continue;
+      }
+      const updated = await db.twoFactor.updateMany({ where: { userId: row.userId, secret: row.secret }, data: { secret: resealed } });
+      if (updated.count === 1) summary.reencrypted++;
+      else summary.changed++;
+    }
+  }
+  if (!dryRun && summary.reencrypted > 0) {
+    await audit({
+      actorId: null,
+      action: "security.two_factor_key_rotated",
+      entityType: "TwoFactor",
+      metadata: { operator, scanned: summary.scanned, reencrypted: summary.reencrypted, failed: summary.failed },
+      requestId: null,
+      userAgent: null,
+    });
+  }
+  return summary;
 }
