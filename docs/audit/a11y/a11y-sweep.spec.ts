@@ -1,9 +1,10 @@
 import { test, type Browser } from "@playwright/test";
 import { authFile, loadFixtures, runAxe, settle, targetSizes, writeJson, type Fixtures } from "./a11y-lib";
+import { THEME_STORAGE_KEY } from "../../../src/components/shell/theme";
 
 /**
  * axe sweep across every route (src/app/**\/page.tsx), signed out and signed in,
- * light/dark, desktop 1280x800 and mobile 360x800 for the main pages.
+ * light/dark, desktop 1280x800 and mobile 360x800 for the main pages (every page with A11Y_ALL_ROUTES_360=1).
  * Records every violation (all impact levels); never fails on findings.
  */
 type Auth = "signed-out" | "ana" | "morgan";
@@ -86,11 +87,13 @@ const memberRoutes = (f: Fixtures): Route[] => [
 const moderatorRoutes = (): Route[] => [{ route: "/moderation", path: "/moderation", main: true }];
 
 type Variant = { name: string; colorScheme: "light" | "dark"; mobile: boolean; mainOnly: boolean };
+/** A11Y_ALL_ROUTES_360=1 (the nightly job) scans every route at 360 px, not only the main pages. */
+const all360 = process.env.A11Y_ALL_ROUTES_360 === "1";
 const variants: Variant[] = [
   { name: "light-desktop", colorScheme: "light", mobile: false, mainOnly: false },
   { name: "dark-desktop", colorScheme: "dark", mobile: false, mainOnly: false },
-  { name: "light-360", colorScheme: "light", mobile: true, mainOnly: true },
-  { name: "dark-360", colorScheme: "dark", mobile: true, mainOnly: true },
+  { name: "light-360", colorScheme: "light", mobile: true, mainOnly: !all360 },
+  { name: "dark-360", colorScheme: "dark", mobile: true, mainOnly: !all360 },
 ];
 
 async function sweep(browser: Browser, auth: Auth, variant: Variant, routes: Route[]) {
@@ -102,6 +105,9 @@ async function sweep(browser: Browser, auth: Auth, variant: Variant, routes: Rou
     isMobile: variant.mobile,
     hasTouch: variant.mobile,
   });
+  // The theme is a per-browser choice in localStorage (src/components/shell/theme.ts) applied to
+  // <html data-theme> before first paint; prefers-color-scheme alone does not switch it.
+  await ctx.addInitScript(([key, value]) => localStorage.setItem(key, value), [THEME_STORAGE_KEY, variant.colorScheme] as const);
   const page = await ctx.newPage();
   const out = [];
   for (const r of routes.filter((r) => !variant.mainOnly || r.main)) {

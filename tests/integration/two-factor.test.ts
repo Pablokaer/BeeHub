@@ -48,7 +48,7 @@ describe("two-factor authentication", () => {
     expect(status.pending!.secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(status.pending!.uri).toContain(`secret=${status.pending!.secret}`);
     const row = await db.twoFactor.findUniqueOrThrow({ where: { userId: u.id } });
-    expect(row.secret).toMatch(/^v1\./);
+    expect(row.secret).toMatch(/^v2\.[A-Za-z0-9_-]{8}\./);
     expect(row.secret).not.toContain(status.pending!.secret);
 
     // Not on until confirmed: sign-in still takes the password alone.

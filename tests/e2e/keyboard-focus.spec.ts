@@ -20,6 +20,23 @@ test("an invalid submit moves focus to the first invalid field", async ({ page }
   await expect(page).toHaveURL(/\/signup/);
 });
 
+test("signup without the age attestation is refused and focuses the checkbox", async ({ page }) => {
+  await query(`DELETE FROM "RateLimit" WHERE key LIKE 'signup:%'`);
+  await page.goto("/signup");
+  await L(page, "Name", { exact: true }).fill("Young Person");
+  await L(page, "Email").fill(`young-${Date.now()}@e2e.test`);
+  await L(page, "Password").fill("e2e password long enough");
+  const submit = page.getByRole("button", { name: "Create account" });
+  await hydrated(submit);
+  await submit.click();
+
+  const age = page.getByRole("checkbox", { name: /^I am at least \d+ years old$/ });
+  await expect(age).toHaveAttribute("aria-invalid", "true");
+  await expect(age).toBeFocused();
+  await expect(page.getByText(/Confirm that you are at least \d+ years old/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeHidden();
+});
+
 test("Connect, Like and Reply keep keyboard focus on the control or its replacement", async ({ page, browser }) => {
   const a = account("kbd", "Kim Keyboard");
   await signUpAndVerify(page, a);

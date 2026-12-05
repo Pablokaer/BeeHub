@@ -45,6 +45,7 @@ How long BeeHub keeps each category of data, and what deletes it. Every period b
 
 - Signing up records the current versions (the sign-up form states that creating an account accepts them).
 - When a version is bumped, or for accounts created before these records existed, signed-in members see a notice under the top bar until they accept (`auth.terms_accepted` in the audit log, with the versions).
+- Signing up also records the age attestation (LAUNCH-11): `ageConfirmedAt` (same time as the acceptance) and `ageConfirmedMinimum` (`MINIMUM_AGE` at the time). Accounts created before it have nulls.
 - Erasure clears the records along with the rest of the account.
 
 ## Open items
