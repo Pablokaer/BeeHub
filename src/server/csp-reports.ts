@@ -53,6 +53,8 @@ export const STATIC_SEGMENTS = new Set([
   "moderation", "my-projects", "network", "new", "notifications", "o", "opportunities", "orgs", "p", "partners", "posts",
   "privacy", "profile", "projects", "received", "requests", "reset-password", "restore-account", "revert-email-change",
   "saved", "security", "settings", "signup", "tags", "team", "terms", "two-factor", "u", "verify", "verify-email",
+  // File-based metadata routes (robots.ts, sitemap.ts, manifest.ts, opengraph-image / twitter-image).
+  "manifest.webmanifest", "opengraph-image", "robots.txt", "sitemap.xml", "twitter-image",
 ]);
 
 export type CspViolation = { directive: string; blockedHost: string; route: string; disposition: "enforce" | "report" };

@@ -11,8 +11,8 @@ import { ValidationError } from "@/server/errors";
 import { syntheticPortrait } from "../fixtures/portrait";
 import { createUser, resetDb } from "../helpers";
 
-// The env module caches its values; this file controls UPLOAD_QUOTA_MB through a mock.
-const settings = vi.hoisted(() => ({ UPLOAD_QUOTA_MB: 0 }));
+// The env module caches its values; this file controls the upload quotas through a mock.
+const settings = vi.hoisted(() => ({ UPLOAD_QUOTA_MB: 0, UPLOAD_QUOTA_FILES: 0 }));
 vi.mock("@/server/env", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/env")>();
   return { ...actual, env: () => ({ ...actual.env(), ...settings }) };
@@ -153,6 +153,7 @@ describe("per-member storage quota", () => {
   beforeEach(async () => {
     await resetDb();
     settings.UPLOAD_QUOTA_MB = 0;
+    settings.UPLOAD_QUOTA_FILES = 0;
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -194,6 +195,31 @@ describe("per-member storage quota", () => {
     const put = vi.spyOn(getStorage(), "put");
     await expect(upload(member)).rejects.toThrow(/image storage/);
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it("caps the number of images a member keeps", async () => {
+    const member = await createUser();
+    settings.UPLOAD_QUOTA_FILES = 2;
+    const first = await upload(member);
+    await upload(member);
+    const put = vi.spyOn(getStorage(), "put");
+    await expect(upload(member)).rejects.toThrow(/limit of 2 images/);
+    // Rejected before the image is processed or stored.
+    expect(put).not.toHaveBeenCalled();
+    expect(await db.mediaAsset.count({ where: { ownerId: member.id } })).toBe(2);
+
+    // Other members have their own count; freeing an image (as the orphan sweep does) makes room.
+    await expect(upload(await createUser())).resolves.toMatchObject({ width: 400 });
+    await db.mediaAsset.delete({ where: { key: first.key } });
+    await expect(upload(member)).resolves.toMatchObject({ width: 400 });
+  });
+
+  it("does not let concurrent uploads overshoot the image count together", async () => {
+    const member = await createUser();
+    settings.UPLOAD_QUOTA_FILES = 1;
+    const results = await Promise.allSettled([upload(member), upload(member), upload(member)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await db.mediaAsset.count({ where: { ownerId: member.id } })).toBe(1);
   });
 
   it("does not let concurrent uploads overshoot the quota together", async () => {

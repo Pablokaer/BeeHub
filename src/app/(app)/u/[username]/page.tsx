@@ -7,7 +7,7 @@ import { getViewer } from "@/server/auth/viewer";
 import { getPublicProfile, profileCompleteness } from "@/server/profiles";
 import { canMessage } from "@/server/messaging";
 import { listPostsFor } from "@/server/posts";
-import { availabilityLabels, collaborationLabels, experienceLabels, memberRoleLabels, projectCategoryLabels, projectStageLabels, workModeLabels } from "@/lib/constants";
+import { siteConfig, availabilityLabels, collaborationLabels, experienceLabels, memberRoleLabels, projectCategoryLabels, projectStageLabels, workModeLabels } from "@/lib/constants";
 import { formatDate, formatMonth } from "@/lib/format";
 import { safeUrl } from "@/lib/text";
 import { Avatar, EntityLogo, ProfileCover } from "@/components/ui/avatar";
@@ -23,10 +23,22 @@ import { PeopleYouMayKnow, RecommendedOpportunities, SavedPreview } from "@/comp
 import { BackLink } from "@/components/colmeia/back-link";
 import { ProjectThumb } from "@/components/colmeia/project-thumb";
 import type { PublicProfile } from "@/server/profiles";
+import { getProfileSeo } from "@/server/seo";
+import { entityMetadata, excerpt } from "@/lib/seo";
 
 export async function generateMetadata({ params }: PageProps<"/u/[username]">): Promise<Metadata> {
   const { username } = await params;
-  return { title: `@${username}` };
+  // As a crawler sees it, whoever is signed in: members-only profiles get no name and no indexing,
+  // and members who opted out of search (or are leaving) are not indexed either.
+  const seo = await getProfileSeo(decodeURIComponent(username));
+  if (!seo.visible) return entityMetadata({ title: `@${username}`, path: `/u/${username}`, indexable: false, openGraphType: "profile" });
+  return entityMetadata({
+    title: `${seo.displayName} (@${seo.username})`,
+    description: excerpt(seo.headline) ?? `${seo.displayName} is on ${siteConfig.name}.`,
+    path: `/u/${encodeURIComponent(seo.username)}`,
+    indexable: seo.indexable,
+    openGraphType: "profile",
+  });
 }
 
 const TABS = [

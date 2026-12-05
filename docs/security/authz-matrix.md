@@ -390,7 +390,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 
 | ID | Action | ANON | MBR | Uploader | Enforced at |
 | --- | --- | --- | --- | --- | --- |
-| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: A) | — | `src/app/api/uploads/route.ts:13-14`; `src/server/http.ts:26-35`; `uploads.ts:34-71` |
+| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: V) | — | `src/app/api/uploads/route.ts:14-16 (requireVerifiedViewer, readFormDataWithLimit)`; `src/server/http.ts`; `uploads.ts` |
 | MED-02 | Reference a key in profile/org/project/post/gallery | — | D (not own) | A | `uploads.ts:74-83`; callers `profiles.ts:125`, `organizations.ts:19,58`, `projects.ts:40,76,187`, `posts.ts:151` |
 | MED-03 | Fetch `/api/media/<key>` of an image in a PRIVATE project's gallery | N | N | A | `src/app/api/media/[...key]/route.ts:6-8` → `src/server/media-access.ts (canReadMedia)`: owner, or an image attached to something the viewer can see |
 
@@ -409,6 +409,8 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status, plus the build version on a ready answer) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
+| EP-06 | `GET /sitemap.xml` (the same public list for every viewer: PUBLIC searchable ACTIVE members, PUBLIC ACTIVE projects, ACTIVE orgs, publicly listed opportunities; a team member's private project stays out) | A | A | `src/server/seo.ts (listSitemapEntries)`; route `src/app/sitemap.ts` (public by design) |
+| EP-07 | `GET /p/<slug>/opengraph-image`, `/opportunities/<id>/opengraph-image` (share card of a public project or listed opportunity; the generic site card for anything else, whoever asks) | A | A | `src/server/seo.ts (getPublicProjectCard, getPublicOpportunityCard)`; routes `src/app/(app)/p/[slug]/opengraph-image.tsx`, `src/app/(app)/opportunities/[id]/opengraph-image.tsx` |
 | EP-08 | `POST /api/csp-report` (browser CSP violation reports; logs a scrubbed summary, increments a counter) | A | A | `src/app/api/csp-report/route.ts` → `src/server/csp-reports.ts` (public by design: no cookie read, rate-limited per client address, 16 KB body cap) |
 | EP-09 | `POST /api/webhooks/email-events` and `/api/webhooks/email-events/<provider>` (bounce and complaint suppression) | D unless the endpoint's credential: `Bearer EMAIL_WEBHOOK_SECRET`, basic-auth password `EMAIL_WEBHOOK_SECRET` (postmark) or a fresh `EMAIL_WEBHOOK_SIGNING_SECRET` signature (resend); D when unset | same | `src/app/api/webhooks/email-events/route.ts`; `src/app/api/webhooks/email-events/[provider]/route.ts` → `src/server/mail/webhook-adapters.ts` (verifiers) |
 

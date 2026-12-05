@@ -383,7 +383,7 @@ chmod 600 .env.production .env.migrate .env.postgres
 
 Fill it in with **new** secrets (never production's). Lines marked `STAGING` in the file differ from production:
 
-- `SITE_INDEXABLE=false`: Caddy sends `X-Robots-Tag: noindex, nofollow` on every response and answers `/robots.txt` with `Disallow: /`; the app reads the same switch. The staging release fails if either is missing.
+- `SITE_INDEXABLE=false`: Caddy sends `X-Robots-Tag: noindex, nofollow` on every response and answers `/robots.txt` with `Disallow: /`; the app reads the same switch for its own `robots.txt`, sitemap and header (why both: [docs/deploy.md, Staging](../deploy.md#staging)). The staging release fails if either is missing.
 - `COMPOSE_PROFILES=db,mailsandbox`: the bundled Postgres (staging data is disposable; never restore a production dump here, it would copy real people's data to a less protected server) and the Mailpit sandbox.
 - `SMTP_URL=smtp://mailpit:1025`: every e-mail stays in Mailpit and nothing is delivered. Read the inbox (verification and reset links included) through an SSH tunnel; the UI is never public:
 

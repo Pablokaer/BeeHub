@@ -48,6 +48,16 @@ export function s3SecretProblem(value: string | undefined): string | null {
   return isPlaceholderSecret(v) ? "S3_SECRET_ACCESS_KEY is a placeholder (a default or example key); use the key issued for the bucket" : null;
 }
 
+/**
+ * Why the Turnstile secret key is unusable in production, or null. Empty is fine (the bot challenge is off).
+ * Refuses placeholders, which include Cloudflare's published test secrets (`1x0000…AA` always passes).
+ */
+export function turnstileSecretProblem(value: string | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (!v) return null;
+  return isPlaceholderSecret(v) ? "TURNSTILE_SECRET_KEY is a placeholder or a Cloudflare test key; use the secret of your Turnstile widget" : null;
+}
+
 /** A 32-byte key given as 64 hex characters or base64(url), or null when it is anything else. */
 export function decodeEncryptionKey(raw: string): Buffer | null {
   const value = raw.trim();
@@ -143,6 +153,7 @@ export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: str
     secretProblem("METRICS_TOKEN", source.METRICS_TOKEN) ??
     serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) ??
     s3SecretProblem(source.S3_SECRET_ACCESS_KEY) ??
+    turnstileSecretProblem(source.TURNSTILE_SECRET_KEY) ??
     twoFactorKeyProblem(source.TWO_FACTOR_ENCRYPTION_KEY) ??
     ((source.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS ?? "").trim() ? twoFactorKeyProblem(source.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS, "TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS") : null) ??
     cspReportOnlyProblem(source.CSP_REPORT_ONLY)
