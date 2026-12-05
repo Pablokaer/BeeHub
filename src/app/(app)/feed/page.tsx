@@ -18,7 +18,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   const sp = await searchParams;
   const viewer = await requireViewerPage("/feed");
   const mode: FeedMode = sp.mode === "latest" ? "latest" : "for-you";
-  const page = Math.max(1, Number(sp.page) || 1);
+  const cursor = typeof sp.cursor === "string" ? sp.cursor : undefined;
   const identities = await listPublishIdentities(viewer.id);
   const options = [
     { value: "user", label: viewer.displayName },
@@ -48,8 +48,8 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
             { href: "/feed?mode=latest", label: "Latest from your network", active: mode === "latest" },
           ]}
         />
-        <Suspense key={`${mode}-${page}`} fallback={<ListSkeleton rows={3} />}>
-          <FeedItems viewer={viewer} mode={mode} page={page} />
+        <Suspense key={`${mode}-${cursor ?? ""}`} fallback={<ListSkeleton rows={3} />}>
+          <FeedItems viewer={viewer} mode={mode} cursor={cursor} />
         </Suspense>
       </div>
       <aside aria-label="Your profile, opportunities and people" className="cm-aside">
@@ -77,8 +77,8 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   );
 }
 
-async function FeedItems({ viewer, mode, page }: { viewer: Awaited<ReturnType<typeof requireViewerPage>>; mode: FeedMode; page: number }) {
-  const feed = await getFeed(viewer, { mode, page });
+async function FeedItems({ viewer, mode, cursor }: { viewer: Awaited<ReturnType<typeof requireViewerPage>>; mode: FeedMode; cursor?: string }) {
+  const feed = await getFeed(viewer, { mode, cursor });
   if (feed.items.length === 0) {
     return (
       <EmptyState
@@ -99,15 +99,27 @@ async function FeedItems({ viewer, mode, page }: { viewer: Awaited<ReturnType<ty
       </EmptyState>
     );
   }
-  const base = mode === "latest" ? "/feed?mode=latest&" : "/feed?";
+  // Both modes continue from a cursor, so the way back is to the first page.
+  const first = mode === "latest" ? "/feed?mode=latest" : "/feed";
+  const next = feed.nextCursor ? `${first}${mode === "latest" ? "&" : "?"}cursor=${feed.nextCursor}` : null;
   return (
     <div className="flex flex-col gap-2.5">
       {feed.items.map(({ post, reason }) => (
         <PostCard key={post.id} post={post} signedIn reason={reason} />
       ))}
       <nav aria-label="Feed pages" className="flex justify-between gap-2">
-        {page > 1 ? <ButtonLink href={`${base}page=${page - 1}`} variant="secondary" size="sm" rel="prev">← Newer</ButtonLink> : <span />}
-        {feed.hasMore && <ButtonLink href={`${base}page=${page + 1}`} variant="secondary" size="sm" rel="next">Older →</ButtonLink>}
+        {cursor ? (
+          <ButtonLink href={first} variant="secondary" size="sm">
+            First page
+          </ButtonLink>
+        ) : (
+          <span />
+        )}
+        {next && (
+          <ButtonLink href={next} variant="secondary" size="sm" rel="next">
+            {mode === "latest" ? "Older" : "More"} <span aria-hidden="true">→</span>
+          </ButtonLink>
+        )}
       </nav>
     </div>
   );

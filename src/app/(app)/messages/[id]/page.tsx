@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeft } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
-import { getConversation } from "@/server/messaging";
+import { getConversation, otherMemberName } from "@/server/messaging";
 import { isAppError } from "@/server/errors";
 import { Avatar } from "@/components/ui/avatar";
 import { ListSkeleton } from "@/components/ui/misc";
@@ -21,7 +21,9 @@ export default async function ConversationPage({ params }: PageProps<"/messages/
     throw e;
   });
   if (!conv) notFound();
-  const name = conv.other.status === "ACTIVE" ? conv.other.profile?.displayName ?? conv.other.username : "Unavailable member";
+  const other = conv.other;
+  const name = otherMemberName(other);
+  const deleted = !other || other.status === "DELETED";
   return (
     <div className="mx-auto max-w-5xl">
       <div className="panel grid h-[calc(100dvh-170px)] min-h-[420px] overflow-hidden md:grid-cols-[320px_1fr]">
@@ -35,16 +37,16 @@ export default async function ConversationPage({ params }: PageProps<"/messages/
             <Link href="/messages" className="md:hidden" aria-label="Back to conversations">
               <ArrowLeft className="size-5" />
             </Link>
-            <Avatar seed={conv.other.username} imageKey={conv.other.profile?.avatarKey} art={conv.other.profile?.avatarArt} size="sm" />
+            <Avatar seed={other?.username ?? "unavailable"} imageKey={other?.profile?.avatarKey} art={other?.profile?.avatarArt} size="sm" />
             <div className="min-w-0">
-              {conv.other.status === "ACTIVE" ? (
-                <Link href={`/u/${conv.other.username}`} className="block truncate text-sm font-semibold hover:underline">
+              {other?.status === "ACTIVE" ? (
+                <Link href={`/u/${other.username}`} className="block truncate text-sm font-semibold hover:underline">
                   {name}
                 </Link>
               ) : (
                 <span className="text-sm font-semibold">{name}</span>
               )}
-              {conv.other.profile?.headline && <p className="truncate text-xs text-muted">{conv.other.profile.headline}</p>}
+              {other?.profile?.headline && <p className="truncate text-xs text-muted">{other.profile.headline}</p>}
             </div>
           </header>
           <Thread
@@ -52,6 +54,7 @@ export default async function ConversationPage({ params }: PageProps<"/messages/
             viewerId={viewer.id}
             otherName={name}
             canSend={conv.canSend && viewer.emailVerified}
+            closedNotice={deleted ? "This account has been deleted. You can't reply to this conversation." : undefined}
             otherLastReadAt={conv.otherLastReadAt?.toISOString() ?? null}
             initial={conv.messages.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() }))}
           />

@@ -3,9 +3,10 @@ import type { ReportReason, ReportStatus, ReportTarget } from "@/generated/prism
 import { db } from "./db";
 import { audit } from "./audit";
 import { captureEvidence, captureMissingEvidence, readEvidence } from "./moderation-evidence";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
+import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
-import { isStaff, type Actor } from "./auth/types";
+import { hasRecentTwoFactor, isStaff, type Actor } from "./auth/types";
+import { lockCredentials } from "./auth/service";
 import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
 
@@ -39,40 +40,51 @@ export async function fileReport(actor: Actor, input: { targetType: ReportTarget
   return r;
 }
 
+/** Staff only, and only with a second factor entered recently in this session (SEC-09). */
 function assertStaff(actor: Actor) {
   if (!isStaff(actor)) throw new ForbiddenError();
+  if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
 }
 
-/** Loads a short preview of each reported item for the moderation queue. */
-async function preview(type: ReportTarget, id: string): Promise<{ title: string; body: string | null; href: string | null; status: string }> {
+type Preview = { title: string; body: string | null; href: string | null; status: string };
+
+/** Maps each id to a preview built from its row (or from `undefined` when the row is gone). */
+function byId<T extends { id: string }>(ids: string[], rows: T[], build: (row: T | undefined, id: string) => Preview) {
+  const rowsById = new Map(rows.map((r) => [r.id, r]));
+  return new Map(ids.map((id) => [id, build(rowsById.get(id), id)]));
+}
+
+/** Loads a short preview of the reported items of one type for the moderation queue, in one query. */
+async function previews(type: ReportTarget, ids: string[]): Promise<Map<string, Preview>> {
+  const where = { id: { in: ids } };
   switch (type) {
     case "USER": {
-      const u = await db.user.findUnique({ where: { id }, select: { username: true, status: true, profile: { select: { displayName: true, headline: true, bio: true } } } });
-      return { title: u?.profile?.displayName ?? u?.username ?? "Deleted user", body: u?.profile?.bio ?? u?.profile?.headline ?? null, href: u ? `/u/${u.username}` : null, status: u?.status ?? "DELETED" };
+      const rows = await db.user.findMany({ where, select: { id: true, username: true, status: true, profile: { select: { displayName: true, headline: true, bio: true } } } });
+      return byId(ids, rows, (u) => ({ title: u?.profile?.displayName ?? u?.username ?? "Deleted user", body: u?.profile?.bio ?? u?.profile?.headline ?? null, href: u ? `/u/${u.username}` : null, status: u?.status ?? "DELETED" }));
     }
     case "POST": {
-      const p = await db.post.findUnique({ where: { id }, select: { body: true, status: true, author: { select: { username: true } } } });
-      return { title: `Post by @${p?.author.username ?? "unknown"}`, body: p?.body ?? null, href: `/posts/${id}`, status: p?.status ?? "DELETED" };
+      const rows = await db.post.findMany({ where, select: { id: true, body: true, status: true, author: { select: { username: true } } } });
+      return byId(ids, rows, (p, id) => ({ title: `Post by @${p?.author.username ?? "unknown"}`, body: p?.body ?? null, href: `/posts/${id}`, status: p?.status ?? "DELETED" }));
     }
     case "COMMENT": {
-      const c = await db.comment.findUnique({ where: { id }, select: { body: true, status: true, postId: true, author: { select: { username: true } } } });
-      return { title: `Comment by @${c?.author.username ?? "unknown"}`, body: c?.body ?? null, href: c ? `/posts/${c.postId}#c-${id}` : null, status: c?.status ?? "DELETED" };
+      const rows = await db.comment.findMany({ where, select: { id: true, body: true, status: true, postId: true, author: { select: { username: true } } } });
+      return byId(ids, rows, (c, id) => ({ title: `Comment by @${c?.author.username ?? "unknown"}`, body: c?.body ?? null, href: c ? `/posts/${c.postId}#c-${id}` : null, status: c?.status ?? "DELETED" }));
     }
     case "PROJECT": {
-      const p = await db.project.findUnique({ where: { id }, select: { name: true, summary: true, slug: true, status: true } });
-      return { title: p?.name ?? "Deleted project", body: p?.summary ?? null, href: p ? `/p/${p.slug}` : null, status: p?.status ?? "DELETED" };
+      const rows = await db.project.findMany({ where, select: { id: true, name: true, summary: true, slug: true, status: true } });
+      return byId(ids, rows, (p) => ({ title: p?.name ?? "Deleted project", body: p?.summary ?? null, href: p ? `/p/${p.slug}` : null, status: p?.status ?? "DELETED" }));
     }
     case "ORGANIZATION": {
-      const o = await db.organization.findUnique({ where: { id }, select: { name: true, tagline: true, slug: true, status: true } });
-      return { title: o?.name ?? "Deleted organization", body: o?.tagline ?? null, href: o ? `/o/${o.slug}` : null, status: o?.status ?? "DELETED" };
+      const rows = await db.organization.findMany({ where, select: { id: true, name: true, tagline: true, slug: true, status: true } });
+      return byId(ids, rows, (o) => ({ title: o?.name ?? "Deleted organization", body: o?.tagline ?? null, href: o ? `/o/${o.slug}` : null, status: o?.status ?? "DELETED" }));
     }
     case "OPPORTUNITY": {
-      const o = await db.opportunity.findUnique({ where: { id }, select: { title: true, description: true, status: true } });
-      return { title: o?.title ?? "Deleted opportunity", body: o?.description?.slice(0, 400) ?? null, href: `/opportunities/${id}`, status: o?.status ?? "DELETED" };
+      const rows = await db.opportunity.findMany({ where, select: { id: true, title: true, description: true, status: true } });
+      return byId(ids, rows, (o, id) => ({ title: o?.title ?? "Deleted opportunity", body: o?.description?.slice(0, 400) ?? null, href: `/opportunities/${id}`, status: o?.status ?? "DELETED" }));
     }
     case "MESSAGE": {
-      const m = await db.message.findUnique({ where: { id }, select: { body: true, sender: { select: { username: true } } } });
-      return { title: `Message from @${m?.sender.username ?? "unknown"}`, body: m?.body ?? null, href: null, status: m ? "PUBLISHED" : "DELETED" };
+      const rows = await db.message.findMany({ where, select: { id: true, body: true, sender: { select: { username: true } } } });
+      return byId(ids, rows, (m) => ({ title: `Message from @${m?.sender.username ?? "unknown"}`, body: m?.body ?? null, href: null, status: m ? "PUBLISHED" : "DELETED" }));
     }
   }
 }
@@ -88,15 +100,20 @@ export async function listReports(actor: Actor, status: ReportStatus = "OPEN") {
       resolvedBy: { select: { username: true } },
     },
   });
-  return Promise.all(
-    reports.map(async (r) => {
-      const target = await preview(r.targetType, r.targetId);
-      const evidence = readEvidence(r.evidence);
-      // Content that is gone (deleted, erased or a removed message) is shown from the report's evidence.
-      if (target.status === "DELETED" && evidence) return { ...r, evidence, target: { ...target, title: evidence.title ?? target.title, body: evidence.body, fromEvidence: true } };
-      return { ...r, evidence, target: { ...target, fromEvidence: false } };
-    }),
-  );
+  // One query per target type (not per report): group the distinct ids, load them together, map back.
+  const idsByType = new Map<ReportTarget, Set<string>>();
+  for (const r of reports) {
+    const ids = idsByType.get(r.targetType) ?? new Set<string>();
+    idsByType.set(r.targetType, ids.add(r.targetId));
+  }
+  const loaded = new Map(await Promise.all([...idsByType].map(async ([type, ids]) => [type, await previews(type, [...ids])] as const)));
+  return reports.map((r) => {
+    const target = loaded.get(r.targetType)!.get(r.targetId)!;
+    const evidence = readEvidence(r.evidence);
+    // Content that is gone (deleted, erased or a removed message) is shown from the report's evidence.
+    if (target.status === "DELETED" && evidence) return { ...r, evidence, target: { ...target, title: evidence.title ?? target.title, body: evidence.body, fromEvidence: true } };
+    return { ...r, evidence, target: { ...target, fromEvidence: false } };
+  });
 }
 
 export type ModerationAction = "dismiss" | "remove_content" | "suspend_user" | "restore";
@@ -151,10 +168,18 @@ export async function setUserSuspended(actor: Actor, userId: string, suspended: 
   const target = await db.user.findUnique({ where: { id: userId }, select: { role: true, status: true } });
   if (!target || target.status === "DELETED") throw new NotFoundError();
   if (target.role === "ADMIN" || (target.role === "MODERATOR" && actor.role !== "ADMIN")) throw new ForbiddenError("You can't suspend this account.");
-  await db.$transaction([
-    db.user.update({ where: { id: userId }, data: { status: suspended ? "SUSPENDED" : "ACTIVE" } }),
-    ...(suspended ? [db.session.deleteMany({ where: { userId } })] : []),
-  ]);
+  // Under the account's lock, like sign-in, restore and erasure, so none of them interleaves with this change.
+  await db.$transaction(async (tx) => {
+    await lockCredentials(tx, userId);
+    if (suspended) {
+      await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" } }, data: { status: "SUSPENDED" } });
+      await tx.session.deleteMany({ where: { userId } });
+      return;
+    }
+    // An account whose deletion is pending goes back to DEACTIVATED: it stays hidden until it is erased or its owner restores it.
+    await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" }, deletionScheduledFor: null }, data: { status: "ACTIVE" } });
+    await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" }, deletionScheduledFor: { not: null } }, data: { status: "DEACTIVATED" } });
+  });
   await audit({ actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId });
 }
 

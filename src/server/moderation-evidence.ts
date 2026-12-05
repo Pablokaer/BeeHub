@@ -2,7 +2,6 @@ import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import type { ReportTarget } from "@/generated/prisma/enums";
 import { db } from "./db";
-import { logger } from "./logger";
 
 /**
  * Moderation evidence (MOD-02). When a report is filed, a copy of the reported content is stored
@@ -10,16 +9,11 @@ import { logger } from "./logger";
  * deleted by its author, erased with the account or removed by a moderator (a removed private
  * message is still deleted: participants never see it again, and the copy lives only here).
  * Evidence is visible to staff only, through the moderation queue, and is cleared
- * `REPORT_EVIDENCE_RETENTION_DAYS` after the report is resolved; open reports keep it.
+ * `REPORT_EVIDENCE_RETENTION_DAYS` after the report is resolved by the `purge-report-evidence` task
+ * (`purgeReportEvidence` in src/server/retention.ts); open reports keep it.
  */
-
-/** Evidence is kept this long after its report is resolved (dismissed or actioned). */
-export const REPORT_EVIDENCE_RETENTION_DAYS = 180;
 /** Longest text kept per field; longer bodies are cut. */
 export const EVIDENCE_TEXT_MAX = 10_000;
-/** Reports cleared per statement. */
-const PURGE_BATCH_SIZE = 1000;
-const DAY_MS = 86_400_000;
 
 export type ReportEvidence = {
   /** When the copy was taken (ISO). */
@@ -107,22 +101,4 @@ export function readEvidence(value: unknown): ReportEvidence | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const e = value as Partial<ReportEvidence>;
   return typeof e.capturedAt === "string" ? (e as ReportEvidence) : null;
-}
-
-/**
- * Clears the evidence of reports resolved more than `days` ago (the report itself, its reason and
- * decision stay). Open reports are never touched. Idempotent; clears in batches of `batchSize`.
- */
-export async function purgeReportEvidence({ now = new Date(), days = REPORT_EVIDENCE_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: { now?: Date; days?: number; batchSize?: number } = {}) {
-  const before = new Date(now.getTime() - days * DAY_MS);
-  let cleared = 0;
-  for (;;) {
-    const count = await db.$executeRaw`
-      UPDATE "Report" SET evidence = NULL WHERE id IN (
-        SELECT id FROM "Report" WHERE evidence IS NOT NULL AND status <> 'OPEN' AND "resolvedAt" < ${before} LIMIT ${batchSize})`;
-    cleared += count;
-    if (count < batchSize) break;
-  }
-  logger.info("retention.purged", { table: "Report", column: "evidence", days, cleared });
-  return { cleared };
 }

@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { Prisma } from "@/generated/prisma/client";
-import { deleteAccount } from "@/server/auth/service";
+import { eraseDueAccounts, requestAccountDeletion } from "@/server/auth/service";
 import { getConversation, sendMessage, startConversation } from "@/server/messaging";
 import { fileReport, listReports, resolveReport } from "@/server/moderation";
-import { EVIDENCE_TEXT_MAX, purgeReportEvidence, readEvidence, REPORT_EVIDENCE_RETENTION_DAYS } from "@/server/moderation-evidence";
+import { EVIDENCE_TEXT_MAX, readEvidence } from "@/server/moderation-evidence";
+import { purgeReportEvidence, REPORT_EVIDENCE_RETENTION_DAYS, RESOLVED_REPORT_RETENTION_DAYS } from "@/server/retention";
 import { SCHEDULE } from "@/server/jobs/schedule";
 import { createPost, deletePost } from "@/server/posts";
-import { createUser, resetDb } from "../helpers";
+import { createUser, resetDb, withRecentTwoFactor } from "../helpers";
 
 const DAY = 86_400_000;
 const post = (body: string) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [] });
@@ -18,7 +19,7 @@ describe("moderation evidence (MOD-02)", () => {
   it("keeps a removed private message as staff-only evidence on the report", async () => {
     const sender = await createUser();
     const reporter = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const conv = await startConversation(sender, reporter.id);
     const msg = await sendMessage(sender, conv, "Send me your password or else.");
 
@@ -46,11 +47,12 @@ describe("moderation evidence (MOD-02)", () => {
   it("keeps the content as reported after the author deletes it and erases their account", async () => {
     const author = await createUser();
     const reporter = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const p = await createPost(author, post("buy cheap followers at spam.example"));
     const r = await fileReport(reporter, { targetType: "POST", targetId: p.id, reason: "SPAM" });
     await deletePost(author, p.id);
-    await deleteAccount(author, "correct horse battery");
+    const { scheduledFor } = await requestAccountDeletion(author, "correct horse battery");
+    expect(await eraseDueAccounts(new Date(scheduledFor.getTime() + 1))).toEqual({ erased: 1 });
     expect(await db.post.count({ where: { id: p.id } })).toBe(0);
     expect(readEvidence((await db.report.findUniqueOrThrow({ where: { id: r.id } })).evidence)?.body).toBe("buy cheap followers at spam.example");
 
@@ -62,7 +64,7 @@ describe("moderation evidence (MOD-02)", () => {
   it("shows live content while it exists, and caps long bodies", async () => {
     const author = await createUser();
     const reporter = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const conv = await startConversation(author, reporter.id);
     const msg = await sendMessage(author, conv, "x".repeat(EVIDENCE_TEXT_MAX + 50));
     const r = await fileReport(reporter, { targetType: "MESSAGE", targetId: msg.id, reason: "SPAM" });
@@ -75,7 +77,7 @@ describe("moderation evidence (MOD-02)", () => {
   it("never splits an emoji at the length cap (jsonb rejects lone surrogates)", async () => {
     const author = await createUser();
     const reporter = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const conv = await startConversation(author, reporter.id);
     // The emoji's two UTF-16 units sit at positions 9,999 and 10,000.
     const msg = await sendMessage(author, conv, "x".repeat(EVIDENCE_TEXT_MAX - 1) + "\u{1F600}tail");
@@ -92,7 +94,7 @@ describe("moderation evidence (MOD-02)", () => {
   it("captures evidence at decision time for reports filed without it", async () => {
     const sender = await createUser();
     const reporter = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const conv = await startConversation(sender, reporter.id);
     const msg = await sendMessage(sender, conv, "legacy report target");
     const r = await fileReport(reporter, { targetType: "MESSAGE", targetId: msg.id, reason: "SPAM" });
@@ -107,7 +109,7 @@ describe("moderation evidence (MOD-02)", () => {
     const author = await createUser();
     const reporter = await createUser();
     const other = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const now = new Date("2026-12-04T00:00:00.000Z");
     const old = await fileReport(reporter, { targetType: "POST", targetId: (await createPost(author, post("old"))).id, reason: "SPAM" });
     const recent = await fileReport(reporter, { targetType: "POST", targetId: (await createPost(author, post("recent"))).id, reason: "SPAM" });
@@ -126,6 +128,9 @@ describe("moderation evidence (MOD-02)", () => {
     expect(readEvidence(byId.get(open.id)!.evidence)?.body).toBe("open");
     // Idempotent.
     expect(await purgeReportEvidence({ now })).toEqual({ cleared: 0 });
-    expect(SCHEDULE.map((t) => t.name)).toContain("purge-report-evidence");
+    expect(SCHEDULE.map((t) => t.name)).toEqual(expect.arrayContaining(["purge-report-evidence", "purge-resolved-reports"]));
+    // Evidence never outlives its report.
+    expect(REPORT_EVIDENCE_RETENTION_DAYS).toBeLessThan(RESOLVED_REPORT_RETENTION_DAYS);
+    await expect(purgeReportEvidence({ now, days: RESOLVED_REPORT_RETENTION_DAYS + 1 })).rejects.toThrow();
   });
 });

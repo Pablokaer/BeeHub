@@ -53,3 +53,6 @@ next-env.d.ts
 
 # test configuration (no secrets) is versioned
 !.env.test
+
+# database backups taken locally (scripts/db/backup.sh)
+/backups/
