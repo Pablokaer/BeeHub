@@ -1,8 +1,9 @@
 name: Deploy
 
-# Provider-agnostic pipeline: build image -> push to GHCR -> migrate -> deploy hook -> smoke check.
+# Provider-agnostic pipeline: build the web, worker and migrate images -> push to GHCR -> migrate -> deploy
+# (a VPS over SSH running scripts/deploy/deploy.sh, and/or a PaaS deploy hook) -> smoke check.
 # Every provider-specific step is gated on a secret/variable, so the workflow is safe before setup.
-# See docs/deploy.md.
+# See docs/deploy.md and docs/deploy/vps.md.
 
 on:
   workflow_run:
@@ -29,6 +30,8 @@ jobs:
     outputs:
       sha: ${{ steps.meta.outputs.sha }}
       image: ${{ steps.meta.outputs.image }}
+      worker_image: ${{ steps.meta.outputs.worker_image }}
+      migrate_image: ${{ steps.meta.outputs.migrate_image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,18 +41,25 @@ jobs:
           FULL_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           echo "sha=${FULL_SHA::7}" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/beehub" >> "$GITHUB_OUTPUT"
+          base="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/beehub"
+          echo "image=$base" >> "$GITHUB_OUTPUT"
+          echo "worker_image=$base-worker" >> "$GITHUB_OUTPUT"
+          echo "migrate_image=$base-migrate" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      # Three images from one Dockerfile, all tagged with the same immutable sha tag; :latest is moved by
+      # the deploy job for all of them, only after migrate succeeds. The source label links each new GHCR
+      # package to this repository, so GITHUB_TOKEN can push it.
+      - name: Build and push the web image
+        uses: docker/build-push-action@v7
         with:
           context: .
+          target: runner
           push: true
-          # Only the immutable sha tag here; :latest is moved by the deploy job after migrate succeeds.
           tags: ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
           # Served as `version` by /api/health/ready; the smoke check below waits for it.
           build-args: GIT_SHA=${{ steps.meta.outputs.sha }}
@@ -57,9 +67,35 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # Scans the exact image this run pushed (and is about to deploy). Report-only, like the Trivy job in
+      - name: Build and push the worker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: worker
+          push: true
+          tags: ${{ steps.meta.outputs.worker_image }}:sha-${{ steps.meta.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: |
+            type=gha
+            type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max
+      - name: Build and push the migrate image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: migrate
+          push: true
+          tags: ${{ steps.meta.outputs.migrate_image }}:sha-${{ steps.meta.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: |
+            type=gha
+            type=gha,scope=migrate
+          cache-to: type=gha,scope=migrate,mode=max
+      # Scans the exact images this run pushed (and is about to deploy). Report-only, like the Trivy job in
       # security.yml, which scans the same Dockerfile on pull requests; see docs/security/supply-chain.md.
-      - name: Trivy scan of the pushed image (report-only)
+      - name: Trivy scan of the pushed web image (report-only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_USERNAME: ${{ github.repository_owner }}
@@ -70,42 +106,78 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "0"
+      - name: Trivy scan of the pushed worker image (report-only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.repository_owner }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.meta.outputs.worker_image }}:sha-${{ steps.meta.outputs.sha }}
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          skip-setup-trivy: true
+      - name: Trivy scan of the pushed migrate image (report-only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.repository_owner }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.meta.outputs.migrate_image }}:sha-${{ steps.meta.outputs.sha }}
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          skip-setup-trivy: true
 
   migrate:
     needs: image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     environment: production
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # The migration role (DDL rights). Falls back to DATABASE_URL, which with the documented role split is
+      # the app role and cannot change the schema (README "Database connections, roles and shutdown").
+      MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
       DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
       MIGRATIONS: ${{ vars.MIGRATIONS }}
+      # A VPS deploy runs the migrate image on the server (scripts/deploy/deploy.sh), like MIGRATIONS=host.
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      MIGRATE_IMAGE: ${{ needs.image.outputs.migrate_image }}:sha-${{ needs.image.outputs.sha }}
     steps:
-      - name: Check DATABASE_URL
+      - name: Check the database secrets
         id: gate
         run: |
-          if [ "$MIGRATIONS" = "host" ]; then
-            echo "::notice::MIGRATIONS=host: skipping the runner migration on purpose; the host must run prisma migrate deploy."
-          elif [ -n "$DATABASE_URL" ]; then
+          if [ -n "$VPS_HOST" ]; then
+            echo "::notice::VPS_HOST is set: the VPS deploy runs the migrate image ($MIGRATE_IMAGE) on the server; skipping the runner migration."
+          elif [ "$MIGRATIONS" = "host" ]; then
+            echo "::notice::MIGRATIONS=host: skipping the runner migration on purpose; the host must run the migrate image ($MIGRATE_IMAGE)."
+          elif [ -n "$MIGRATION_DATABASE_URL" ] || [ -n "$DATABASE_URL" ]; then
+            if [ -z "$MIGRATION_DATABASE_URL" ]; then
+              echo "::warning::MIGRATION_DATABASE_URL is not set; migrating with DATABASE_URL, which must then have DDL rights."
+            fi
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           elif [ -n "$DEPLOY_HOOK_URL" ]; then
-            echo "::error::DEPLOY_HOOK_URL is set but DATABASE_URL is not: refusing to deploy without migrating. Set DATABASE_URL, or set the repository variable MIGRATIONS=host if the host runs migrations itself."
+            echo "::error::DEPLOY_HOOK_URL is set but neither MIGRATION_DATABASE_URL nor DATABASE_URL is: refusing to deploy without migrating. Set them, or set the repository variable MIGRATIONS=host if the host runs migrations itself."
             exit 1
           else
-            echo "::notice::DATABASE_URL secret is not set and no deploy hook is configured; skipping prisma migrate deploy."
+            echo "::notice::No database secret is set and no deploy hook is configured; skipping prisma migrate deploy."
           fi
-      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
         if: steps.gate.outputs.enabled == 'true'
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - uses: actions/setup-node@v6
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Runs the migrate image this run published, so the runner and the host migrate with the same artifact.
+      # prisma.config.ts uses MIGRATION_DATABASE_URL when it is set (non-empty), else DATABASE_URL.
+      - name: prisma migrate deploy (migrate image)
         if: steps.gate.outputs.enabled == 'true'
-        with:
-          node-version: 22
-          cache: npm
-      - if: steps.gate.outputs.enabled == 'true'
-        run: npm ci
-      - if: steps.gate.outputs.enabled == 'true'
-        run: npx prisma migrate deploy
+        run: docker run --rm -e DATABASE_URL -e MIGRATION_DATABASE_URL "$MIGRATE_IMAGE"
 
   deploy:
     needs: [image, migrate]
@@ -121,16 +193,15 @@ jobs:
       PUBLIC_URL: ${{ vars.PUBLIC_URL }}
       IMAGE_REF: ${{ needs.image.outputs.image }}:sha-${{ needs.image.outputs.sha }}
       EXPECTED_VERSION: ${{ needs.image.outputs.sha }}
+      SHA_TAG: sha-${{ needs.image.outputs.sha }}
+      IMAGES: ${{ needs.image.outputs.image }} ${{ needs.image.outputs.worker_image }} ${{ needs.image.outputs.migrate_image }}
     steps:
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      # The deploy files of this exact commit are shipped to the VPS with the release.
+      - uses: actions/checkout@v7
         with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Move latest to this image (only after migrate succeeded)
-        run: docker buildx imagetools create --tag "${{ needs.image.outputs.image }}:latest" "$IMAGE_REF"
-      # The build the site serves before this deploy: the rollback target if the smoke check fails.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      # The build the site serves before this deploy (read before the VPS deploy or hook changes it): the
+      # rollback target named if the smoke check fails.
       - name: Record the version served before the deploy
         id: previous
         run: |
@@ -139,21 +210,84 @@ jobs:
             if [[ "$version" =~ ^[0-9a-f]{7,40}$ ]]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
             echo "Currently served version: ${version:-unknown}"
           fi
+      # VPS with Docker Compose (docs/deploy/vps.md). Plain ssh, no third-party action: the server's host key
+      # must be in VPS_KNOWN_HOSTS (StrictHostKeyChecking=yes), so a spoofed host is refused. No-op until
+      # VPS_HOST is set. deploy.sh pulls, migrates, starts with health checks, checks the readiness version and
+      # rolls back to the previous tag on failure (then this step fails and latest is not moved).
+      - name: Deploy to the VPS over SSH
+        id: vps
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR || '/opt/beehub' }}
+          # Short-lived (expires with this job): lets the server pull the private GHCR packages for this deploy only.
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          if [ -z "$VPS_HOST" ]; then
+            echo "::notice::VPS_HOST secret is not set; skipping the VPS deploy."
+            exit 0
+          fi
+          for name in VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::VPS_HOST is set but the $name secret is not (docs/deploy/vps.md, GitHub setup)."
+              exit 1
+            fi
+          done
+          if ! [[ "$VPS_DEPLOY_DIR" =~ ^/[A-Za-z0-9._/-]+$ && "$VPS_PORT" =~ ^[0-9]+$ ]]; then
+            echo "::error::VPS_DEPLOY_DIR must be an absolute path of [A-Za-z0-9._/-] and VPS_PORT a number."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          (umask 077 && printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key && printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/vps_known_hosts)
+          ssh_opts=(-i ~/.ssh/deploy_key -p "$VPS_PORT" -o IdentitiesOnly=yes -o BatchMode=yes
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/vps_known_hosts"
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)
+          target="$VPS_USER@$VPS_HOST"
+          # 1. The compose file, Caddyfile, init script, examples and scripts of this commit (never the .env files);
+          #    prisma/migrations lets scripts/db/verify-restore.sh check a restore drill on the server.
+          tar -czf - deploy/docker-compose.prod.yml deploy/Caddyfile deploy/postgres deploy/.env.*.example \
+              scripts/deploy scripts/db prisma/migrations \
+            | ssh "${ssh_opts[@]}" "$target" "mkdir -p '$VPS_DEPLOY_DIR' && tar -xzf - -C '$VPS_DEPLOY_DIR'"
+          # 2. Deploy; the registry token goes through stdin, never on a command line.
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_opts[@]}" "$target" \
+            "GHCR_USER='$GHCR_USER' bash '$VPS_DEPLOY_DIR/scripts/deploy/deploy.sh' --registry-token-stdin '$SHA_TAG'"
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+      - name: Remove the SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/vps_known_hosts
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # With a VPS, only after the server runs the release and reports ready.
+      - name: Move latest to these images (only after migrate succeeded)
+        run: |
+          for image in $IMAGES; do
+            docker buildx imagetools create --tag "$image:latest" "$image:$SHA_TAG"
+          done
       - name: Trigger deploy hook
         id: hook
         run: |
           if [ -z "$DEPLOY_HOOK_URL" ]; then
-            echo "::notice::DEPLOY_HOOK_URL secret is not set; image $IMAGE_REF is pushed, deploy it on your host manually."
+            echo "::notice::DEPLOY_HOOK_URL secret is not set; no deploy hook to trigger."
             exit 0
           fi
           # --retry can re-POST the hook, so keep it small; hooks should be idempotent.
           curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 5 -X POST "$DEPLOY_HOOK_URL" > /dev/null
           echo "triggered=true" >> "$GITHUB_OUTPUT"
           echo "Deploy hook triggered for $IMAGE_REF."
+      # Checks the public URL end to end (DNS, TLS, Caddy), after deploy.sh already checked inside the server.
       - name: Smoke check
-        if: steps.hook.outputs.triggered == 'true'
+        if: steps.hook.outputs.triggered == 'true' || steps.vps.outputs.deployed == 'true'
         env:
           PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
+          VPS_DEPLOYED: ${{ steps.vps.outputs.deployed }}
         run: |
           if [ -z "$PUBLIC_URL" ]; then
             echo "::notice::PUBLIC_URL variable is not set; skipping smoke check."
@@ -162,8 +296,10 @@ jobs:
           base="${PUBLIC_URL%/}"
           image="${IMAGE_REF%:*}"
           rollback_hint() {
-            if [ -n "$PREVIOUS_VERSION" ] && [ "$PREVIOUS_VERSION" != "$EXPECTED_VERSION" ]; then
-              echo "::error::Rollback hint: the site served sha-$PREVIOUS_VERSION before this deploy. Move latest back with \`docker buildx imagetools create --tag $image:latest $image:sha-$PREVIOUS_VERSION\`, pin the host to $image:sha-$PREVIOUS_VERSION and restart it (docs/deploy.md, Rollback)."
+            if [ "$VPS_DEPLOYED" = "true" ]; then
+              echo "::error::Rollback hint: on the VPS run \`bash <VPS_DEPLOY_DIR>/scripts/deploy/deploy.sh --rollback\` (back to the previously deployed tag, no migration), then move latest back for $IMAGES (docs/deploy/vps.md)."
+            elif [ -n "$PREVIOUS_VERSION" ] && [ "$PREVIOUS_VERSION" != "$EXPECTED_VERSION" ]; then
+              echo "::error::Rollback hint: the site served sha-$PREVIOUS_VERSION before this deploy. Move latest back with \`docker buildx imagetools create --tag $image:latest $image:sha-$PREVIOUS_VERSION\` (and the same for the -worker and -migrate images), pin the host to $image:sha-$PREVIOUS_VERSION and restart it (docs/deploy.md, Rollback)."
             else
               echo "::error::Rollback hint: pin the host to the previous good sha- tag of $image (see the last successful Deploy run) and move latest back to it (docs/deploy.md, Rollback)."
             fi
