@@ -39,7 +39,7 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/no
           {items.map((n) => {
             return (
               <li key={n.id} className={n.readAt ? "" : "bg-accent-soft/40"}>
-                <NotificationLink action={markNotificationReadAction} id={n.id} href={n.href} unread={!n.readAt}>
+                <NotificationLink action={markNotificationReadAction} id={n.id} unread={!n.readAt}>
                   <Avatar seed={n.actor?.username ?? "beehub"} imageKey={n.actor?.profile?.avatarKey} art={n.actor?.profile?.avatarArt} size="md" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm text-ink">{n.text}</span>

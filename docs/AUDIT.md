@@ -170,7 +170,7 @@ Plans are in `docs/audit/evidence/explain-before/` (`INDEX.md` lists them). They
 | OPS-04 | P2 | Errors are logged with full message and stack, and Prisma errors can include values (PII). No scrubbing. | S |
 | OPS-05 | P2 | CI has no dependency, secret or image scanning and no SBOM. npm 11 now blocks dependency install scripts by default (`prisma`, `@prisma/engines`, `esbuild` were skipped locally and things still work). Make an explicit `allowScripts` decision. | S |
 | OPS-07 | P2 | E2E runs `next start` against an `output: "standalone"` build, and Next warns that this is unsupported. The tests don't exercise the artifact that ships in Docker (`server.js`). | S |
-| OPS-06 | P3 | `docker-compose.yml` ships `CRON_SECRET: change-me` and a placeholder Server Actions key. Fine for local use, but fail fast if they reach production. | S |
+| OPS-06 | P3 | **Resolved (GH-49).** `docker-compose.yml` shipped `CRON_SECRET: change-me` and a placeholder Server Actions key. Secrets now come from the environment or `.env`, and production exits at start-up on an http `APP_URL` or a placeholder or short secret ([PRODUCTION.md](PRODUCTION.md)). | S |
 | OPS-09 | **P0 (process)** | **The working directory is not a git repository.** There's no history, branches, PRs or CI runs, and the commit workflow in the working rules can't be followed. | S (needs owner) |
 
 ## 6. Accessibility (summary of [audit/a11y-baseline.md](audit/a11y-baseline.md))

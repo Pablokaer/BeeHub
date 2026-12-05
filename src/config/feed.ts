@@ -11,9 +11,32 @@
 export const FEED_CONFIG = {
   /** How far back the "For you" feed looks for candidates. */
   windowDays: 21,
-  /** Max candidates scored per request. */
-  maxCandidates: 400,
+  /**
+   * "For you" ranks the union of these pools, each one an indexed query capped at its size, so the
+   * viewer's network and profile matches reach the ranker however busy the rest of the site is.
+   */
+  candidates: {
+    network: 250, // newest posts from connections, follows and the viewer's projects/orgs
+    profileTags: 150, // newest posts tagged with one of the viewer's profile tags
+    opportunities: 100, // posts of the newest open opportunities tagged with one of them
+    trending: 40, // most engaged posts site-wide in the last `trendingHours`
+    fresh: 60, // newest posts site-wide (discovery)
+  },
+  trendingHours: 72,
   pageSize: 15,
+  /**
+   * How the network's posts are read (Latest and the For you network pool), always in SQL. A network of
+   * up to this many people, projects and organizations is read source by source from the
+   * (authorId | projectId | organizationId, createdAt) indexes. A larger one walks the newest posts and
+   * keeps the network's, which stays quick because in a large network they are common.
+   */
+  networkPerSourceMax: 500,
+  /**
+   * The walk over the newest posts (large networks only) looks back at most this many days from the top
+   * of the page, so a deep page never scans the whole Post table. Latest therefore ends at the first gap
+   * of this length in a large network's posts.
+   */
+  networkScanDays: 90,
   weights: {
     // Social signal: only the strongest one counts.
     ownPost: 2,

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Serif, Pixelify_Sans } from "next/font/google";
+import { RequestHole } from "@/components/shell/request-hole";
 import { THEME_SCRIPT } from "@/components/shell/theme";
 import { siteConfig } from "@/lib/constants";
 import { ToastProvider } from "@/components/ui/toast";
@@ -30,7 +31,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" data-theme="light" className={`${plexSans.variable} ${plexMono.variable} ${plexSerif.variable} ${pixelify.variable}`} suppressHydrationWarning>
       <head>
-        {/* Applies the saved day/night choice before the first paint (no theme flash). */}
+        {/* Applies the saved day/night choice before the first paint (no theme flash). The CSP
+            allows it by hash (src/lib/csp.ts), so keep it a constant string. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body>
@@ -38,6 +40,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           Skip to content
         </a>
         <ToastProvider>{children}</ToastProvider>
+        {/* Keeps every page's inline scripts per-request so they carry the CSP nonce. */}
+        <Suspense fallback={null}>
+          <RequestHole />
+        </Suspense>
         <Suspense fallback={null}>
           <RouteFocus />
         </Suspense>
