@@ -5,44 +5,105 @@ import { sendMessageAction } from "@/app/actions/social";
 import { ActionForm, SubmitButton } from "@/components/ui/form";
 import { RichText } from "@/components/rich-text";
 import { cn } from "@/components/ui/cn";
+import { backoffDelay } from "@/lib/backoff";
+import { compareMessages, encodeMessageCursor } from "@/lib/message-cursor";
 
 type Msg = { id: string; body: string; senderId: string; createdAt: string };
 
-/** Conversation view: renders server messages, polls for new ones every few seconds. */
+/**
+ * Conversation view: renders server messages and receives new ones over server-sent events
+ * while the tab is visible. If the stream fails it falls back to a catch-up poll with
+ * exponential backoff and jitter (4 s up to 60 s), then tries the stream again. Hidden tabs
+ * hold no connection; the server marks the conversation read once per delivered batch.
+ */
 export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null }) {
-  const [polled, setPolled] = useState<Msg[]>([]);
+  const [received, setReceived] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const messages = useMemo(() => {
     const map = new Map<string, Msg>();
-    for (const m of [...initial, ...polled]) map.set(m.id, m);
-    return [...map.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  }, [initial, polled]);
-  const last = messages[messages.length - 1]?.createdAt;
+    for (const m of [...initial, ...received]) map.set(m.id, m);
+    return [...map.values()].sort(compareMessages);
+  }, [initial, received]);
+  const last = messages[messages.length - 1];
+  const cursor = useRef("");
+  const known = useRef(new Set<string>());
+  useEffect(() => {
+    // `messages` is sorted, so the cursor (its last entry) only moves forward.
+    cursor.current = last ? encodeMessageCursor(last) : "";
+    known.current = new Set(messages.map((m) => m.id));
+  }, [last, messages]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length]);
 
   useEffect(() => {
-    let stop = false;
-    const tick = async () => {
-      if (document.hidden) return;
+    let source: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let disposed = false;
+    const base = `/api/messages/${conversationId}`;
+    const after = () => `after=${encodeURIComponent(cursor.current)}`;
+    // Each read also returns a short overlap behind the cursor (late commits): keep new ids only.
+    const add = (batch: Msg[]) => {
+      const fresh = batch.filter((m) => !known.current.has(m.id));
+      for (const m of fresh) known.current.add(m.id);
+      if (fresh.length) setReceived((p) => [...p, ...fresh]);
+    };
+    const stop = () => {
+      source?.close();
+      source = null;
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    const connect = () => {
+      stop();
+      if (disposed || document.hidden) return;
+      if (typeof EventSource === "undefined") return fallBack();
+      source = new EventSource(`${base}/stream?${after()}`);
+      source.onopen = () => {
+        attempt = 0;
+      };
+      source.addEventListener("messages", (e) => {
+        try {
+          add((JSON.parse((e as MessageEvent<string>).data) as { messages: Msg[] }).messages);
+        } catch {
+          /* malformed event: the next one or the next poll catches up */
+        }
+      });
+      // Take over the browser's own reconnect so failures back off instead of hammering.
+      source.onerror = () => {
+        source?.close();
+        source = null;
+        fallBack();
+      };
+    };
+    const fallBack = () => {
+      clearTimeout(timer);
+      timer = setTimeout(poll, backoffDelay(attempt++));
+    };
+    const poll = async () => {
+      timer = undefined;
+      if (disposed || document.hidden) return;
       try {
-        const res = await fetch(`/api/messages/${conversationId}?after=${encodeURIComponent(last ?? new Date(0).toISOString())}`, { cache: "no-store" });
-        if (!res.ok || stop) return;
-        const data = (await res.json()) as { messages: Msg[] };
-        if (data.messages.length) setPolled((p) => [...p, ...data.messages]);
+        const res = await fetch(`${base}?${after()}`, { cache: "no-store" });
+        if (res.ok && !disposed) add(((await res.json()) as { messages: Msg[] }).messages);
       } catch {
-        /* offline: try again on the next tick */
+        /* offline: the next attempt backs off further */
       }
+      // Try the stream again unless the tab was hidden or reconnected meanwhile.
+      if (!disposed && !document.hidden && !source && !timer) connect();
     };
-    const id = setInterval(tick, 4000);
+    const onVisibility = () => (document.hidden ? stop() : connect());
+    connect();
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      stop = true;
-      clearInterval(id);
+      disposed = true;
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [conversationId, last]);
+  }, [conversationId]);
 
   const lastMine = [...messages].reverse().find((m) => m.senderId === viewerId);
   const seen = lastMine && otherLastReadAt && otherLastReadAt >= lastMine.createdAt;
