@@ -74,16 +74,20 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
           },
         ]
       : []),
-    {
-      label: "Followers",
-      value: p.followerCount,
-      href: `${base}/connections?tab=followers`,
-    },
-    {
-      label: "Following",
-      value: p.followingCount,
-      href: `${base}/connections?tab=following`,
-    },
+    ...(p.followerCount !== null && p.followingCount !== null
+      ? [
+          {
+            label: "Followers",
+            value: p.followerCount,
+            href: `${base}/connections?tab=followers`,
+          },
+          {
+            label: "Following",
+            value: p.followingCount,
+            href: `${base}/connections?tab=following`,
+          },
+        ]
+      : []),
   ];
   const availability = p.availability.includes("UNAVAILABLE") ? [availabilityLabels.UNAVAILABLE] : p.availability.map((a) => availabilityLabels[a]);
 
