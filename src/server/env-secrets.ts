@@ -74,6 +74,21 @@ export function twoFactorKeyProblem(value: string | undefined, name = "TWO_FACTO
   return null;
 }
 
+/** The HMAC key of a Standard Webhooks signing secret (`whsec_` + base64 of 16+ bytes), or null when malformed. */
+export function decodeSigningSecret(secret: string): Buffer | null {
+  const m = /^whsec_([A-Za-z0-9+/]+={0,2})$/.exec(secret.trim());
+  if (!m) return null;
+  const key = Buffer.from(m[1]!, "base64");
+  return key.length >= 16 ? key : null;
+}
+
+/** Why EMAIL_WEBHOOK_SIGNING_SECRET is unusable, or null. Empty disables the signed provider endpoints. */
+export function signingSecretProblem(value: string | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (!v || decodeSigningSecret(v)) return null;
+  return "EMAIL_WEBHOOK_SIGNING_SECRET must be the provider's signing secret, `whsec_` followed by base64 (copy it from the provider's webhook settings)";
+}
+
 /**
  * Why TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS is unusable in any environment, or null. Optional (empty outside a
  * rotation); when set it must be a well-formed key and differ from the current one, which must be set too
