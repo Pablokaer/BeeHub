@@ -28,6 +28,7 @@ Generate every secret with `openssl rand -base64 32` (44 characters). New secret
 
 - **Never** in `docker-compose.yml`, the Dockerfile or the repository. `.env` is git-ignored.
 - **Docker Compose** reads `${CRON_SECRET}`, `${EMAIL_WEBHOOK_SECRET}`, `${TWO_FACTOR_ENCRYPTION_KEY}` and `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` from the shell or from a `.env` file next to `docker-compose.yml`. All are optional for the local stack, except `TWO_FACTOR_ENCRYPTION_KEY`, which Compose requires (generate one and keep it in `.env`).
+- **VPS with Docker Compose** (the chosen target): git-ignored `deploy/.env.production` (app), `deploy/.env.migrate` (migration role) and `deploy/.env.postgres` (bundled Postgres) on the server, mode 600, created from the committed `*.example` files; see [deploy/vps.md](deploy/vps.md#5-configure-the-environment).
 - **Real hosts** (Kubernetes, ECS, Fly, Render, ...): use the platform's secret store and expose the values as environment variables to both the app and the worker, which share one environment.
 - **`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`** is read by `next build` and embedded in the build output, so it belongs to the **image build**, not only to the runtime. The Dockerfile takes it as an optional BuildKit secret (`id=server_actions_key`), which keeps it out of the image history:
 
@@ -52,3 +53,10 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
 9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
 10. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
+11. **(human)** First admin. Sign up through the app with the operator's address and verify it, then run the bootstrap bundled in the deployed worker image (`dist/admin-bootstrap.cjs`; the image has no sources or `tsx`, so not `npm run admin:bootstrap`), with the app's environment and `DATABASE_URL` (the app role, not the migration role). On the VPS stack ([vps.md](deploy/vps.md#9-create-the-first-admin)):
+    ```
+    cd /opt/beehub
+    IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+      run --rm --no-deps worker node --conditions=react-server dist/admin-bootstrap.cjs you@example.com
+    ```
+    It promotes that account to `ADMIN` once, while no admin exists, writes `moderation.role_changed` (actor `system`) to the audit log and signs the account out. Sign in again, enrol two-factor authentication and appoint further moderators and admins on `/moderation/staff`. Never run `npm run db:seed` against production: it creates an admin with a published password, and it refuses a non-local `DATABASE_URL` or `NODE_ENV=production`.

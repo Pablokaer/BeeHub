@@ -1206,6 +1206,11 @@ model Report {
   resolvedById   String?
   resolvedAt     DateTime?
   resolutionNote String?
+  /// Staff-only copy of the reported content, taken when the report is filed (MOD-02), so the
+  /// decision keeps its evidence after the content is edited, deleted or removed. Cleared by the
+  /// `purge-report-evidence` task 180 days after the report is resolved (src/server/retention.ts); the report
+  /// itself is deleted 365 days after resolution (`purge-resolved-reports`).
+  evidence       Json?
   createdAt      DateTime     @default(now())
   reporter       User?        @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
   resolvedBy     User?        @relation("Resolver", fields: [resolvedById], references: [id], onDelete: SetNull)

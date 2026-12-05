@@ -1,5 +1,6 @@
 import "server-only";
 import { isValidHandle } from "@/lib/slug";
+import { blockedUserIds } from "./authz";
 import { db, type Tx } from "./db";
 import { ValidationError } from "./errors";
 
@@ -37,6 +38,36 @@ export async function resolveHandles(handles: string[]): Promise<HandleTarget[]>
     else if (r.project && r.project.status === "ACTIVE" && r.project.visibility === "PUBLIC") out.push({ kind: "project", id: r.project.id, handle: r.handle, name: r.project.name });
   }
   return out;
+}
+
+export type MentionSuggestion = { handle: string; kind: "user" | "org" | "project"; name: string; imageKey: string | null };
+
+/** @mention autocomplete: active people (searchable, not blocked), organizations and public projects whose handle starts with `query`. */
+export async function suggestMentions(viewerId: string, query: string): Promise<MentionSuggestion[]> {
+  const q = query.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40);
+  if (q.length < 1) return [];
+  const blocked = await blockedUserIds(viewerId);
+  const rows = await db.handle.findMany({
+    where: { handle: { startsWith: q }, OR: [
+      { user: { status: "ACTIVE", id: { notIn: blocked }, profile: { searchable: true } } },
+      { organization: { status: "ACTIVE" } },
+      { project: { status: "ACTIVE", visibility: "PUBLIC" } },
+    ] },
+    take: 20,
+    select: {
+      handle: true,
+      user: { select: { status: true, profile: { select: { displayName: true, avatarKey: true } } } },
+      organization: { select: { status: true, name: true, logoKey: true } },
+      project: { select: { status: true, visibility: true, name: true, logoKey: true } },
+    },
+  });
+  const out: MentionSuggestion[] = [];
+  for (const r of rows) {
+    if (r.user?.status === "ACTIVE") out.push({ handle: r.handle, kind: "user", name: r.user.profile?.displayName ?? r.handle, imageKey: r.user.profile?.avatarKey ?? null });
+    else if (r.organization?.status === "ACTIVE") out.push({ handle: r.handle, kind: "org", name: r.organization.name, imageKey: r.organization.logoKey });
+    else if (r.project?.status === "ACTIVE" && r.project.visibility === "PUBLIC") out.push({ handle: r.handle, kind: "project", name: r.project.name, imageKey: r.project.logoKey });
+  }
+  return out.slice(0, 8);
 }
 
 export function hrefForHandle(t: Pick<HandleTarget, "kind" | "handle">) {
