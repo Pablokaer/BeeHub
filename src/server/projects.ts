@@ -38,9 +38,9 @@ function projectData(input: z.infer<typeof projectSchema>) {
 export async function createProject(actor: Actor, input: z.infer<typeof projectSchema>) {
   if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
   await assertHandleAvailable(input.slug, "slug");
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey]);
   try {
     const project = await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey]);
       const p = await tx.project.create({
         data: {
           ...projectData(input),
@@ -74,9 +74,9 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
     await assertProjectPermission(actor, projectId, "owner");
     if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
   }
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
   try {
     await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
       await tx.project.update({ where: { id: projectId }, data: { ...projectData(input), organizationId: input.organizationId ?? null } });
       if (slugChanged) {
         await tx.handle.deleteMany({ where: { projectId } });
@@ -195,10 +195,12 @@ export async function listMyProjects(actor: Actor) {
 
 export async function addProjectImage(actor: Actor, projectId: string, key: string, caption?: string) {
   await assertProjectPermission(actor, projectId, "edit");
-  await assertOwnedMedia(actor, [key]);
-  const count = await db.projectImage.count({ where: { projectId } });
-  if (count >= 12) throw new ValidationError("A project gallery can hold up to 12 images.");
-  await db.projectImage.create({ data: { projectId, key, caption: caption ?? null, position: count } });
+  await db.$transaction(async (tx) => {
+    await assertOwnedMedia(tx, actor, [key]);
+    const count = await tx.projectImage.count({ where: { projectId } });
+    if (count >= 12) throw new ValidationError("A project gallery can hold up to 12 images.");
+    await tx.projectImage.create({ data: { projectId, key, caption: caption ?? null, position: count } });
+  });
 }
 
 export async function removeProjectImage(actor: Actor, projectId: string, imageId: string) {

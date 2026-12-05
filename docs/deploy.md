@@ -53,8 +53,11 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `STORAGE_DRIVER` | `local` (default) or `s3`. With `s3`, set `S3_BUCKET` and `S3_REGION` (plus `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and the `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` pair as needed: both or neither, and the secret key must not be a placeholder such as `minioadmin`); see [Media storage](../README.md#media-storage). Use `s3` with more than one instance. |
 | `UPLOAD_DIR` | Used by the `local` driver. Default `/app/storage/uploads` in the image. Mount a persistent volume at `/app/storage`, otherwise uploads are lost on redeploy. |
 | `UPLOAD_MAX_MB` | Default 5, max 20. |
+| `UPLOAD_QUOTA_MB` | Image storage per member, default 200; `0` disables it. |
 | `CSP_REPORT_ONLY` | `true` for the first deploy's staged CSP rollout, then `false` or unset to enforce. Any other value is refused. |
 | `LOG_LEVEL` | `debug`, `info` (default), `warn`, `error`. |
+| `METRICS_TOKEN` | Bearer token for `GET /api/metrics`. Empty disables it; when set, at least 32 characters and not a placeholder. See [OBSERVABILITY.md](OBSERVABILITY.md). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Optional OpenTelemetry tracing; off while the endpoint is empty. |
 
 `NODE_ENV=production`, `PORT=3000` and `HOSTNAME=0.0.0.0` are set by the image. Do not set `SCRYPT_FAST` or `JOBS_INLINE` in production.
 

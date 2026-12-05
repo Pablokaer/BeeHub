@@ -68,9 +68,16 @@ describe("production configuration", () => {
   it("refuses a placeholder S3 secret key, but not a real one or the default credential chain", () => {
     const s3 = { STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1", S3_ACCESS_KEY_ID: "AKIA2EXAMPLEID" };
     expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "minioadmin" }))).toThrow(/S3_SECRET_ACCESS_KEY is a placeholder/);
-    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }))).toThrow(/S3_SECRET_ACCESS_KEY is a placeholder/);
+    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "your-s3-secret-here" }))).toThrow(/S3_SECRET_ACCESS_KEY is a placeholder/);
     expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: STRONG }))).not.toThrow();
     expect(() => parseEnv(make({ STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1" }))).not.toThrow();
+  });
+
+  it("applies the secret rules to METRICS_TOKEN", () => {
+    expect(() => parseEnv(make({ METRICS_TOKEN: "change-me" }))).toThrow(/METRICS_TOKEN is a placeholder/);
+    expect(() => parseEnv(make({ METRICS_TOKEN: "Zk4q9Lm2Wp7" }))).toThrow(/METRICS_TOKEN must be at least 32/);
+    expect(() => parseEnv(make({ METRICS_TOKEN: STRONG }))).not.toThrow();
+    expect(() => parseEnv(make({ METRICS_TOKEN: "" }))).not.toThrow();
   });
 
   it("refuses an ambiguous CSP_REPORT_ONLY", () => {

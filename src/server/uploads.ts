@@ -1,6 +1,7 @@
 import "server-only";
 import sharp, { type Metadata } from "sharp";
-import { db } from "./db";
+import { Prisma } from "@/generated/prisma/client";
+import { db, type Tx } from "./db";
 import { env } from "./env";
 import { ForbiddenError, ValidationError } from "./errors";
 import { randomToken } from "./security/crypto";
@@ -19,6 +20,8 @@ const SIZES: Record<UploadPurpose, { width: number; height?: number; fit: "cover
   post: { width: 1600, height: 1600, fit: "inside" },
 };
 
+/** Namespace of the per-member upload quota lock (`pg_advisory_xact_lock(namespace, hashtext(userId))`). */
+const UPLOAD_QUOTA_LOCK = 0x4d454431; // "MED1"
 const ALLOWED_FORMATS = new Set(["jpeg", "png", "webp", "gif"]);
 const KEY_RE = /^\d{4}\/[A-Za-z0-9_-]{20,}(?:\.px)?\.webp$/;
 
@@ -32,6 +35,8 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
   const maxBytes = env().UPLOAD_MAX_MB * 1024 * 1024;
   if (!file || typeof file.arrayBuffer !== "function" || file.size === 0) throw new ValidationError("Choose an image to upload.");
   if (file.size > maxBytes) throw new ValidationError(`Images must be smaller than ${env().UPLOAD_MAX_MB} MB.`);
+  // Checked before the image is decoded too, so a member at the limit costs no image processing.
+  await assertWithinQuota(db, actor.id, 0);
   const input = Buffer.from(await file.arrayBuffer());
 
   let meta: Metadata;
@@ -55,6 +60,9 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
     await db.$transaction(async (tx) => {
       // An account deleted meanwhile must not get a file its erasure no longer sees.
       await assertNotDeletedUnderLock(tx, actor.id);
+      // Serializes the member's uploads, so concurrent ones cannot overshoot the quota together.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${UPLOAD_QUOTA_LOCK}::int, hashtext(${actor.id}))`;
+      await assertWithinQuota(tx, actor.id, output.info.size);
       await tx.mediaAsset.create({
         data: { ownerId: actor.id, key, mimeType: "image/webp", sizeBytes: output.info.size, width: output.info.width, height: output.info.height },
       });
@@ -66,15 +74,42 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
   return { key, width: output.info.width, height: output.info.height };
 }
 
+/** Bytes of image storage the member's uploads take (attached or not), as counted by the quota. */
+async function storageUsedBytes(client: Tx, userId: string): Promise<number> {
+  const agg = await client.mediaAsset.aggregate({ where: { ownerId: userId }, _sum: { sizeBytes: true } });
+  return agg._sum.sizeBytes ?? 0;
+}
+
+/**
+ * Rejects an upload of `addBytes` that would take the member past UPLOAD_QUOTA_MB (0: no limit).
+ * Uploads that end up unused stop counting once the orphan sweep deletes them (src/server/storage/orphans.ts).
+ */
+async function assertWithinQuota(client: Tx, userId: string, addBytes: number) {
+  const quotaMb = env().UPLOAD_QUOTA_MB;
+  if (quotaMb <= 0) return;
+  const used = await storageUsedBytes(client, userId);
+  const limit = quotaMb * 1024 * 1024;
+  if (addBytes === 0 ? used >= limit : used + addBytes > limit) {
+    throw new ValidationError(`You have used your ${quotaMb} MB of image storage. Images you replaced or removed are freed within a day.`);
+  }
+}
+
 function newKey() {
   return `${new Date().getUTCFullYear()}/${randomToken(18)}.webp`;
 }
 
-/** Ensures media keys referenced by a form were uploaded by the same user. */
-export async function assertOwnedMedia(actor: Actor, keys: (string | null | undefined)[]) {
-  const list = keys.filter((k): k is string => !!k);
+/**
+ * Ensures media keys referenced by a form were uploaded by the same user. Call it inside the
+ * transaction that attaches them: it also restarts their orphan grace period (`createdAt`), with a
+ * row lock held until commit, so the orphan sweep cannot delete an image while it is being attached
+ * (the sweep's DELETE waits for the lock, then sees a fresh `createdAt`), and a key the sweep has
+ * already deleted is reported as missing.
+ */
+export async function assertOwnedMedia(tx: Tx, actor: Actor, keys: (string | null | undefined)[]) {
+  const list = [...new Set(keys.filter((k): k is string => !!k))];
   if (list.length === 0) return;
-  const rows = await db.mediaAsset.findMany({ where: { key: { in: list } }, select: { key: true, ownerId: true } });
+  const rows = await tx.$queryRaw<{ key: string; ownerId: string | null }[]>`
+    UPDATE "MediaAsset" SET "createdAt" = now() WHERE key IN (${Prisma.join(list)}) RETURNING key, "ownerId"`;
   for (const k of list) {
     const row = rows.find((r) => r.key === k);
     if (!row) throw new ValidationError("An uploaded image could not be found. Please upload it again.");

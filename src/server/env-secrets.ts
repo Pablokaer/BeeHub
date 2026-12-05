@@ -70,6 +70,7 @@ export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: str
     appUrlProblem(appUrl) ??
     secretProblem("CRON_SECRET", source.CRON_SECRET) ??
     secretProblem("EMAIL_WEBHOOK_SECRET", source.EMAIL_WEBHOOK_SECRET) ??
+    secretProblem("METRICS_TOKEN", source.METRICS_TOKEN) ??
     serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) ??
     s3SecretProblem(source.S3_SECRET_ACCESS_KEY) ??
     cspReportOnlyProblem(source.CSP_REPORT_ONLY)

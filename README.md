@@ -184,12 +184,13 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
+| `purge-orphan-media` | hour | Deletes uploads that nothing has shown for 24 hours, with their files (see [Media storage](#media-storage)) |
 
 - **Ticks.** The worker is the scheduler: every 30 seconds it releases stuck jobs and, for each task, enqueues a `scheduled-task` job for the current slot (`slot start = floor(now / interval) * interval`, aligned to UTC, so hourly tasks are due at every full hour and daily ones at 00:00 UTC). Without a worker, `POST /api/cron/run-jobs` every minute does the same tick and then runs the jobs: **it is the only cron entry a host needs**. The older `notification-emails` and `purge-rate-limits` cron routes still work but are no longer needed.
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
-- **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Alerting on these log lines and on dead jobs is OPS-01.
+- **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Failures and dead jobs are also handed to the error reporter and exposed as metrics, with alert rules in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04), orphan-upload reconciliation (#44), and alerting on failures (OPS-01).
+- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04) and orphan-upload reconciliation (#44).
 
 ### Data retention
 
@@ -205,6 +206,14 @@ Data that is no longer needed is deleted by the daily scheduled tasks above. Eac
 | Background jobs | `DONE`: 7 days; dead `scheduled-task` jobs: 30 days | `purge-jobs` |
 
 **Audit log legal floor.** The audit log is the only lasting record of access to the application (sign-ins and sign-ups, with IP address). Brazil's Marco Civil da Internet (Lei 12.965/2014, art. 15) requires application providers to keep access logs for at least 6 months, so `AUDIT_LOG_RETENTION_DAYS` must be `0` or at least 183: the app refuses to start with a shorter period. Keeping entries longer for evidence or under a legal hold (for example after a report or a court order) is not handled yet: that is MOD-02. Until then, raise the period or set `0` while a hold applies.
+
+### Observability
+- **Request ids.** The proxy gives every page and server action request an `x-request-id` (reusing a well-formed one from a load balancer) and echoes it on the response; route handlers get theirs in `handleApi`. Log lines written while handling the request carry it as `requestId` (AsyncLocalStorage, `src/server/observability/context.ts`); log lines of background jobs carry `jobId` and `jobType`.
+- **Errors.** Unhandled errors in route handlers, server actions, rendering (`onRequestError` in `src/instrumentation.ts`), jobs, scheduled tasks and the worker are logged and handed to a pluggable error reporter, scrubbed (URLs, addresses and tokens stripped; no headers, cookies or bodies). The reporter is a no-op until an error tracker is installed with `setErrorReporter`.
+- **Tracing.** Opt-in OpenTelemetry: with `OTEL_EXPORTER_OTLP_ENDPOINT` set, `src/instrumentation.ts` starts `@vercel/otel` and Next.js's spans (requests, renders, route handlers, fetches) are exported over OTLP; log lines then carry `traceId`.
+- **Metrics.** `GET /api/metrics` (Bearer `METRICS_TOKEN`) serves Prometheus text: request counts and latency, errors by source, job outcomes and durations, DB query time, and queue gauges read from the database (jobs by status, queue lag, each scheduled task's last success).
+
+See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) for the log fields, metrics, dashboards, alert rules and how to plug in an error tracker.
 
 ### Protection
 A nonce-based Content Security Policy (no inline scripts without the per-request nonce) and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
@@ -223,6 +232,7 @@ Log lines are redacted before they are written (`src/server/security/log-redact.
 | UI | **Tailwind CSS 4** with semantic design tokens; Colmeia components in `src/styles/colmeia.css`; **IBM Plex Sans** for text and **Pixelify Sans** for short headings (self-hosted with `next/font`); pixel-art SVG glyphs plus `lucide-react` icons |
 | Images | **sharp**: validation, re-encoding and metadata removal; avatars are drawn as SVG pixel art in code |
 | Email | **nodemailer** over SMTP with a database outbox |
+| Observability | JSON logs with request ids, Prometheus metrics at `/api/metrics`, opt-in **OpenTelemetry** tracing (`@vercel/otel`), pluggable error reporter |
 | Tests | **Vitest** (unit and integration against a real Postgres), **Playwright** (end-to-end, mobile, accessibility with **axe-core**) |
 | Delivery | Docker (standalone Next.js output), Docker Compose, GitHub Actions |
 
@@ -257,8 +267,11 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint. In production, at least 32 characters and not a placeholder |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
+| `UPLOAD_QUOTA_MB` | Image storage per member (default 200; `0` disables it); see [Media storage](#media-storage) |
 | `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage). In production, `S3_SECRET_ACCESS_KEY` must not be a placeholder such as `minioadmin` |
 | `LOG_LEVEL` | Structured log level |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Opt-in OpenTelemetry tracing: an OTLP collector URL turns it on; the standard `OTEL_*` variables set protocol, headers, service name and sampling. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md#tracing-opentelemetry) |
+| `METRICS_TOKEN` | Bearer token for `GET /api/metrics` (Prometheus text); empty disables the endpoint and DB query timing. In production, at least 32 characters and not a placeholder. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
 | `AUDIT_LOG_RETENTION_DAYS` | Days audit log entries are kept before the daily purge deletes them (default 365; `0` keeps them forever; otherwise 183 to 3650, the minimum being the 6-month legal floor for access logs under Marco Civil art. 15); see [Data retention](#data-retention) |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes); empty disables them. In production, at least 32 characters and not a placeholder |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Stable Server Actions key for several instances; base64 of 16, 24 or 32 bytes, read at **build** time (see [docs/PRODUCTION.md](docs/PRODUCTION.md)) |
@@ -327,6 +340,8 @@ S3 settings (production refuses to start with `STORAGE_DRIVER=s3` and no bucket 
 - **AWS S3**: `S3_REGION` is your bucket's region, no endpoint; grant the app `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on `arn:aws:s3:::<bucket>/*` **and `s3:ListBucket` on `arn:aws:s3:::<bucket>`**, and keep Block Public Access on. Without `ListBucket`, S3 answers 403 instead of 404 for missing keys: the migration then fails on every key not yet copied (even with `--dry-run`) and missing media becomes a server error instead of a 404. R2 and MinIO keys with read/write access on the bucket cover this.
 - **Cloudflare R2**: `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `S3_REGION=auto`, and an R2 API token's access key pair.
 - **MinIO**: `S3_ENDPOINT=http://minio:9000`, `S3_REGION=us-east-1`, `S3_FORCE_PATH_STYLE=true`.
+
+**Unused uploads and quota.** An image is uploaded before the form that uses it is saved, so some uploads never get attached, and replaced images stop being shown. The hourly `purge-orphan-media` task deletes every `MediaAsset` row older than 24 hours that no profile, organization, project, gallery image, post image or pixel portrait (`sourceKey`) references, then its file and its private original. Attaching an image restarts its 24 hours (and locks its row while the form is saved), so an image is never swept while it is being attached. If a file cannot be deleted, its row is put back and the next run retries it. A deleted account's uploads are not left to the sweep: the deletion erases them at once (see above), and the sweep only picks up the images it kept for an organization or project (now without an owner) once those stop showing them. Both delete a file only when no `MediaAsset` row uses it, and deleting a file that is already gone is not an error, so they never conflict. Every column that stores an upload key must be listed in `src/server/storage/orphans.ts`, or its images are swept. Each member's uploads (attached or not) count against `UPLOAD_QUOTA_MB`; an upload that would exceed it is rejected with a message, and unused images stop counting once they are swept.
 
 **Moving existing files to S3.** Set the `S3_*` variables (keep `STORAGE_DRIVER=local` for now) and run `npm run storage:migrate -- --dry-run`, then `npm run storage:migrate`. It copies every file referenced by a `MediaAsset` row from `UPLOAD_DIR` to the bucket, skips objects already there with the same size (so it is safe to re-run), and prints a summary (`copied`, `skipped`, `missing`, `failed`; exit code 1 on failures; `--verbose` lists every key). Then switch to `STORAGE_DRIVER=s3`, restart, and run it once more to pick up uploads made in between. Keep the local files until you have checked the site.
 
@@ -469,6 +484,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - For multiple instances: build the image with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (a build secret; see docs/PRODUCTION.md), configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
+- `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker image with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
 - `.github/workflows/deploy.yml` builds and pushes the image to GHCR after CI passes on `main`, runs migrations and calls a deploy hook. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
@@ -482,6 +498,7 @@ docs/                   architecture, phases, audit, security, operations and de
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
 | [docs/PRODUCTION.md](docs/PRODUCTION.md) | Production configuration: start-up checks, secrets, deployment checklist |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
-| [docs/security/](docs/security/) | Threat model, authorization matrix, security review |
+| [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | Request ids, tracing, error reporting, metrics, dashboards and alerts |
+| [docs/security/](docs/security/) | Threat model, authorization matrix, security review, supply-chain scanning |
 | [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md) | Backup and restore runbook, RPO/RTO targets, restore drills |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |
