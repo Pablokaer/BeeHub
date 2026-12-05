@@ -29,6 +29,8 @@ import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as healthLiveRoute } from "@/app/api/health/live/route";
 import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import { POST as emailEventsRoute } from "@/app/api/webhooks/email-events/route";
+import { POST as emailProviderRoute } from "@/app/api/webhooks/email-events/[provider]/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, mkOpportunity, mkOrg, mkPost, mkProject, mkUser, uniq, who, type OrgLadder, type U } from "../world";
 import { same, type ProbeTable } from "./types";
@@ -361,6 +363,34 @@ async function checkCron(k: string) {
   else expect((await routeAs(k, () => cronCall("Bearer "))).status, "secret unset").toBe(403);
 }
 
+/** Bounce/complaint webhooks: a session is no credential, and missing or forged credentials suppress nothing. */
+async function checkEmailWebhooks(k: string) {
+  const target = `${uniq("victim")}@x.test`;
+  const generic = (auth?: string) =>
+    emailEventsRoute(new NextRequest("http://localhost/api/webhooks/email-events", {
+      method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify({ events: [{ type: "complaint", email: target }] }),
+    }));
+  const native = (provider: string, body: unknown, headers: Record<string, string> = {}) =>
+    emailProviderRoute(
+      new NextRequest(`http://localhost/api/webhooks/email-events/${provider}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }),
+      { params: Promise.resolve({ provider }) },
+    );
+  const postmark = { RecordType: "SpamComplaint", Type: "SpamComplaint", Email: target };
+  const resend = { type: "email.complained", data: { to: [target] } };
+  const ts = String(Math.floor(Date.now() / 1000));
+  const denied = [
+    await routeAs(k, () => generic()),
+    await routeAs(k, () => generic("Bearer wrong-secret")),
+    await routeAs(k, () => native("postmark", postmark)),
+    await routeAs(k, () => native("postmark", postmark, { authorization: `Basic ${Buffer.from("beehub:wrong-secret").toString("base64")}` })),
+    await routeAs(k, () => native("resend", resend)),
+    await routeAs(k, () => native("resend", resend, { "svix-id": "msg_1", "svix-timestamp": ts, "svix-signature": `v1,${Buffer.alloc(32).toString("base64")}` })),
+  ];
+  for (const res of denied) expect([401, 403], "no valid credential").toContain(res.status);
+  expect((await routeAs(k, () => native("unknown", postmark))).status, "unknown provider").toBe(404);
+  expect(await db.emailSuppression.count({ where: { address: target } })).toBe(0);
+}
+
 const endpoints: ProbeTable = {
   "EP-01": { run: async (k) => ((await routeAs(k, () => tagsRoute(new NextRequest("http://localhost/api/tags?q=re")))).status === 200 ? "A" : "D") },
   "EP-02": {
@@ -373,6 +403,7 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+  "EP-09": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },
 };
 
 export const teamsModerationProbes: ProbeTable = { ...partnerships, ...invitations, ...moderation, ...media, ...endpoints };

@@ -101,6 +101,8 @@ export async function exportAccountData(actor: Actor) {
       sessions: { select: { createdAt: true, lastSeenAt: true, expiresAt: true, ip: true, userAgent: true } },
       // What the user did (sign-ins, password changes, ...), with the IP, browser and request id it came from.
       auditLogs: { orderBy: { createdAt: "asc" }, select: { action: true, entityType: true, entityId: true, ip: true, userAgent: true, requestId: true, createdAt: true } },
+      // Activation funnel (PROD-01): the first time the user reached each step.
+      funnelEvents: { orderBy: { createdAt: "asc" }, select: { type: true, createdAt: true } },
       mediaAssets: { orderBy: { createdAt: "asc" }, select: { key: true, mimeType: true, sizeBytes: true, width: true, height: true, createdAt: true } },
       // Two-factor status only: the TOTP secret and the recovery code hashes are never exported.
       twoFactor: { select: { enabledAt: true, createdAt: true } },
