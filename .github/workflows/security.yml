@@ -136,6 +136,44 @@ jobs:
         with:
           sarif_file: trivy-image.sarif
           category: trivy-image
+      # The worker and migrate images deploy.yml also pushes (Dockerfile targets `worker` and `migrate`).
+      # They reuse the build above's layers. Report-only, in the job log.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: worker
+          load: true
+          tags: beehub-worker:ci
+          cache-from: |
+            type=gha
+            type=gha,scope=worker
+      - name: Trivy worker image (table)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: beehub-worker:ci
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          skip-setup-trivy: true
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          load: true
+          tags: beehub-migrate:ci
+          cache-from: |
+            type=gha
+            type=gha,scope=migrate
+      - name: Trivy migrate image (table)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: beehub-migrate:ci
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          skip-setup-trivy: true
 
   sbom:
     name: SBOM

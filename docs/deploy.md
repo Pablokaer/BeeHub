@@ -1,23 +1,55 @@
 # Deploy and rollback runbook
 
-The pipeline in `.github/workflows/deploy.yml` is provider-agnostic. It builds the image, pushes it to GitHub Container Registry, runs database migrations, then tells your host to deploy. The hosting provider is a human decision (see the checklist); until the secrets exist the workflow only pushes the image and prints notices.
+The pipeline in `.github/workflows/deploy.yml` is provider-agnostic. It builds the release images, pushes them to GitHub Container Registry, runs database migrations, then tells your host to deploy. The hosting provider is a human decision (see the checklist); until the secrets exist the workflow only pushes the images and prints notices.
 
 ## Pipeline
 
 Triggers: a successful **CI** run on a push to `main` (`workflow_run`), or a manual run (`workflow_dispatch`). Runs are serialised (`concurrency: deploy-production`) and use the `production` GitHub environment.
 
-1. **image**: builds the `Dockerfile` and pushes `ghcr.io/<owner>/beehub:sha-<short>` (uses `GITHUB_TOKEN`, `packages: write`; the image is labelled with its source repository). Manual runs only proceed from `main`.
-2. **migrate**: runs `npx prisma migrate deploy` against `secrets.DATABASE_URL`. It **fails** when `DEPLOY_HOOK_URL` is set but `DATABASE_URL` is not, so a deploy never goes out unmigrated. Set the repository variable `MIGRATIONS=host` to skip it on purpose (see below). With neither secret set it only prints a notice.
-3. **deploy**: only after migrate succeeded, moves `:latest` to the new `sha-` image (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the hook ran and the `PUBLIC_URL` variable is set, it polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until HTTP 200 (30 attempts, about 10 minutes at most). The smoke check is skipped when the hook was skipped.
+1. **image**: builds three images from the `Dockerfile` and pushes them with the same tag `sha-<short>` (uses `GITHUB_TOKEN`, `packages: write`; each image is labelled with its source repository, which links the GHCR package to it), then scans each with Trivy (report-only). Manual runs only proceed from `main`.
+2. **migrate**: runs the migrate image it just pushed (`docker run ghcr.io/<owner>/beehub-migrate:sha-<short>`, which runs `prisma migrate deploy`) with `secrets.MIGRATION_DATABASE_URL`, falling back to `secrets.DATABASE_URL` (with a warning, because with the [role split](../README.md#database-connections-roles-and-shutdown) that is the app role, which cannot run DDL). It **fails** when `DEPLOY_HOOK_URL` is set but neither database secret is, so a deploy never goes out unmigrated. Set the repository variable `MIGRATIONS=host` to skip it on purpose (see below). With no secret set it only prints a notice.
+3. **deploy**: only after migrate succeeded, moves `:latest` of all three images to the new `sha-` tag (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the hook ran and the `PUBLIC_URL` variable is set, it polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until HTTP 200 (30 attempts, about 10 minutes at most). The smoke check is skipped when the hook was skipped.
 
-The host must be configured to **pull** `ghcr.io/<owner>/beehub` (point it at a `sha-` tag or at `latest`). Some deploy hooks rebuild from git instead, which would bypass this image, so check how your host's hook behaves.
+### Release images
+
+Every release publishes three images with the same `sha-<short>` tag. All run as the unprivileged `app` user (uid 1001) with production dependencies only. Pin all three to the same tag: the worker and the web server share the job payloads and the schema the migrate image applied.
+
+| Image | Dockerfile target | Runs | Notes |
+| --- | --- | --- | --- |
+| `ghcr.io/<owner>/beehub` | `runner` (default) | `node server.js`, the Next.js standalone server on port 3000 | Health check on `/api/health/live`. Mount the uploads volume at `/app/storage` with `STORAGE_DRIVER=local`. |
+| `ghcr.io/<owner>/beehub-worker` | `worker` | the background job worker and scheduler (`scripts/worker.ts`, bundled to `dist/worker.cjs`) | Same environment as the web server. Health check: the job loop touches `/tmp/worker-heartbeat` on every iteration; unhealthy after 5 minutes without one. Mount the same uploads volume at `/app/storage` (purge and account-deletion jobs delete files). Give it a 30 s stop grace period. Run one or more. |
+| `ghcr.io/<owner>/beehub-migrate` | `migrate` | `prisma migrate deploy`, then exits | Needs only `MIGRATION_DATABASE_URL` (the migration role; falls back to `DATABASE_URL`). Contains the Prisma CLI, the schema and the migrations, no application code. Run it before starting the new web and worker containers, and stop the release if it fails. |
+
+A production Compose file pins them like this (sketch; the `x-app-env` anchor holds the shared environment, see [Production environment variables](#production-environment-variables-set-on-the-host)):
+
+```yaml
+services:
+  migrate:
+    image: ghcr.io/<owner>/beehub-migrate:sha-<short>
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL}
+    restart: "no"
+  web:
+    image: ghcr.io/<owner>/beehub:sha-<short>
+    environment: *app-env
+    volumes: [uploads:/app/storage]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  worker:
+    image: ghcr.io/<owner>/beehub-worker:sha-<short>
+    environment: *app-env
+    volumes: [uploads:/app/storage]
+    stop_grace_period: 30s
+    depends_on: { migrate: { condition: service_completed_successfully } }
+```
+
+The local `docker-compose.yml` builds the same three targets, so `docker compose up --build` exercises the shipped artifacts. CI (`worker-image` job in `ci.yml`) builds the worker and migrate images on every pull request, migrates a throwaway Postgres with the migrate image, and checks that the worker image starts (`worker.started`), reports healthy and stops cleanly on SIGTERM.
+
+The host must be configured to **pull** these images (point it at a `sha-` tag or at `latest`). Some deploy hooks rebuild from git instead, which would bypass them, so check how your host's hook behaves.
 
 ### Where migrations run
 
-The runtime image is Next standalone and does not include the Prisma CLI.
-
-- **Preferred: a host-side release or pre-deploy command** running `npx prisma migrate deploy` in a build that has the CLI (for example a `migrate` Dockerfile stage `FROM build`; `docker-compose.yml` already uses the `build` target for this). The database can stay private. Set the repository variable `MIGRATIONS=host` so the workflow skips its own migration.
-- **Simple fallback: the workflow** runs `npm ci` + `prisma migrate deploy` on a GitHub runner using `secrets.DATABASE_URL`. This needs Postgres reachable from the public internet, because allow-listing GitHub runner IP ranges is impractical. Use TLS (`sslmode=require`), a strong password and a dedicated migration role, and accept that exposure.
+- **Preferred: on the host**, running the migrate image of the release (`docker run --rm -e MIGRATION_DATABASE_URL ghcr.io/<owner>/beehub-migrate:sha-<short>`, or a one-off Compose service as above) before the new web and worker containers start. The database can stay private. Set the repository variable `MIGRATIONS=host` so the workflow skips its own migration.
+- **Simple fallback: the workflow** runs the same migrate image on a GitHub runner using `secrets.MIGRATION_DATABASE_URL` (or `secrets.DATABASE_URL`). This needs Postgres reachable from the public internet, because allow-listing GitHub runner IP ranges is impractical. Use TLS (`sslmode=require`), a strong password and a dedicated migration role, and accept that exposure.
 
 ## Secrets and variables
 
@@ -25,12 +57,13 @@ Set these under Settings > Environments > `production`.
 
 | Name | Kind | Required | Purpose |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | secret | for migrations | Production Postgres URL (`?sslmode=require` if the host needs TLS). Without it migrations are skipped. |
+| `MIGRATION_DATABASE_URL` | secret | for runner migrations | Postgres URL of the migration role, which owns the schema (`?sslmode=require` if the host needs TLS). Used by the runner migration in preference to `DATABASE_URL`. |
+| `DATABASE_URL` | secret | fallback | Production Postgres URL of the app role. The runner migration uses it only when `MIGRATION_DATABASE_URL` is unset, which works only if this role may change the schema. Without either secret, migrations are skipped. |
 | `DEPLOY_HOOK_URL` | secret | for auto-deploy | URL the workflow POSTs to trigger the host. |
 | `PUBLIC_URL` | variable | for smoke check | Public base URL, e.g. `https://beehub.example.com`. |
-| `MIGRATIONS` | variable | optional | Set to `host` to skip the runner migration on purpose because the host runs `prisma migrate deploy` itself. Without it, a set `DEPLOY_HOOK_URL` requires `DATABASE_URL`. |
+| `MIGRATIONS` | variable | optional | Set to `host` to skip the runner migration on purpose because the host runs `prisma migrate deploy` itself. Without it, a set `DEPLOY_HOOK_URL` requires `MIGRATION_DATABASE_URL` or `DATABASE_URL`. |
 
-`GITHUB_TOKEN` is provided automatically. The GHCR package is private by default: either give the host a read token (a PAT with `read:packages`) or make the package public.
+`GITHUB_TOKEN` is provided automatically. The GHCR packages (`beehub`, `beehub-worker`, `beehub-migrate`) are private by default: either give the host a read token (a PAT with `read:packages`, which covers all three) or make the packages public.
 
 ## Production environment variables (set on the host)
 
@@ -75,7 +108,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 
 1. Disable auto-deploy: disable the Deploy workflow (Actions > Deploy > Disable workflow) or remove `DEPLOY_HOOK_URL`. Otherwise a new merge, a re-run of the workflow or a restart that pulls `latest` undoes the rollback.
 2. Find the previous good tag in the package list (`sha-<short>`; `latest` moves on every deploy).
-3. Pin the host to that tag (`ghcr.io/<owner>/beehub:sha-<short>`) and restart.
+3. Pin the host to that tag for the web and worker images (`ghcr.io/<owner>/beehub:sha-<short>` and `ghcr.io/<owner>/beehub-worker:sha-<short>`) and restart. Do not run the older migrate image: migrations are forward-only (below).
 4. Confirm `/api/health/ready` returns 200. Re-enable auto-deploy only once a fix is merged.
 
 **Migrations are forward-only.** `prisma migrate deploy` never reverts anything, so rolling back the image does not roll back the schema. Write migrations to be backward compatible (add nullable columns or new tables first, remove old ones in a later release), so the previous image keeps working against the newer schema. If a migration itself is bad, fix forward with a new migration, or as a last resort restore the database from backup into a new instance ([procedure A of the backup runbook](ops/backup-restore-runbook.md#a-point-in-time-recovery-data-loss-or-corruption-in-production); this loses data written since the restore point).
@@ -86,10 +119,10 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 - [ ] Provision Postgres with backups and PITR, and run the first restore drill ([backup runbook](ops/backup-restore-runbook.md)).
 - [ ] Create the app service, volume, env vars and health check.
 - [ ] Register the domain, configure DNS and confirm HTTPS.
-- [ ] Create the `production` environment in GitHub (optionally with required reviewers for one-click promotion) and add `DATABASE_URL`, `DEPLOY_HOOK_URL` and `PUBLIC_URL`.
+- [ ] Create the `production` environment in GitHub (optionally with required reviewers for one-click promotion) and add `MIGRATION_DATABASE_URL` (or `DATABASE_URL`), `DEPLOY_HOOK_URL` and `PUBLIC_URL`.
 - [ ] Restrict the `production` environment's deployment branches to `main`.
-- [ ] Decide where migrations run (host release command with `MIGRATIONS=host`, or the runner fallback).
-- [ ] Make the GHCR package readable by the host (read token or public).
-- [ ] Configure SMTP and run the worker (or schedule `POST /api/cron/run-jobs`).
+- [ ] Decide where migrations run (the migrate image on the host with `MIGRATIONS=host`, or the runner fallback).
+- [ ] Make the three GHCR packages readable by the host (read token or public).
+- [ ] Configure SMTP and run the worker image (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
 - [ ] Staging: the issue also asks for a staging environment; repeat this setup with a second environment and domain. It is not automated yet.
