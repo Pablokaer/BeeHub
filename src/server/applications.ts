@@ -8,6 +8,7 @@ import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
 import { assertActiveOrgPermission, blockedUserIds, isBlockedWithAny } from "./authz";
 import { notify } from "./notifications";
+import { recordFunnelEvent } from "./funnel";
 import { rateLimit } from "./security/rate-limit";
 import { canManageOpportunity, opportunityManagers } from "./opportunities";
 import { isAcceptingApplications } from "./opportunity-visibility";
@@ -75,6 +76,7 @@ export async function applyToOpportunity(actor: Actor, input: z.infer<typeof app
     await notify({ userId, type: "APPLICATION_RECEIVED", actorId: actor.id, href: `/applications/received?opportunity=${o.id}`, text: `${who} applied to “${o.title}”.` });
   }
   await audit({ actorId: actor.id, action: "application.submitted", entityType: "Application", entityId: applicationId, metadata: { opportunityId: o.id } });
+  await recordFunnelEvent(actor.id, "APPLICATION_SENT");
   return { id: applicationId };
 }
 
@@ -145,6 +147,7 @@ export async function updateApplicationStatus(
         : `Your application to “${o.title}” is now: ${applicationStatusLabels[status]}.`,
   });
   await audit({ actorId: actor.id, action: "application.status_changed", entityType: "Application", entityId: app.id, metadata: { from: app.status, to: status } });
+  if (status === "ACCEPTED") await recordFunnelEvent(app.applicantId, "APPLICATION_ACCEPTED");
 }
 
 const ownerSelect = {
