@@ -5,8 +5,8 @@ import { cancelAccountDeletion, deactivateAccount, requestAccountDeletion } from
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
 import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
 import { queueNotificationDigests } from "@/server/notification-email";
-import { createOrganization, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
-import { cancelInvitation, inviteToOrganization, inviteToProject, respondToInvitation } from "@/server/invitations";
+import { createOrganization, getOrganizationForManage, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
+import { cancelInvitation, INVITATION_EXPIRY_DAYS, inviteToOrganization, inviteToProject, listMyInvitations, respondToInvitation } from "@/server/invitations";
 import { createProject, removeProjectMember, transferProjectOwnership, updateProjectMember } from "@/server/projects";
 import { createPost } from "@/server/posts";
 import { resolveActingAs } from "@/server/authz";
@@ -327,8 +327,123 @@ describe("organizations, roles and invitations", () => {
     const invB = await inviteToOrganization(admin, org.id, { username: "kinv-b", role: "EDITOR" });
     await respondToInvitation(a, invA.id, true);
     expect((await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: org.id, userId: a.id } } }))?.role).toBe("MEMBER");
-    await removeOrgMember(owner, org.id, admin.id);
+    // Suspension doesn't cancel the invitation up front (removal does, see below): declining still works.
+    await db.user.update({ where: { id: admin.id }, data: { status: "SUSPENDED" } });
     await respondToInvitation(b, invB.id, false);
     expect((await db.invitation.findUnique({ where: { id: invB.id } }))?.status).toBe("DECLINED");
+  });
+});
+
+describe("invitation cancellation on demotion or removal (SEC-19)", () => {
+  beforeEach(resetDb);
+
+  const status = async (id: string) => (await db.invitation.findUniqueOrThrow({ where: { id } })).status;
+
+  it("cancels an org admin's pending invitations when they are demoted, and audits it", async () => {
+    const owner = await createUser();
+    const admin = await createUser();
+    const invitee = await createUser();
+    const org = await createOrganization(owner, { name: "Theta", slug: "theta-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: admin.username, role: "ADMIN" })).id, true);
+    const byAdmin = await inviteToOrganization(admin, org.id, { username: invitee.username, role: "EDITOR" });
+    const byOwner = await inviteToOrganization(owner, org.id, { username: (await createUser()).username, role: "EDITOR" });
+
+    await updateOrgMemberRole(owner, org.id, admin.id, "EDITOR");
+
+    expect(await status(byAdmin.id)).toBe("CANCELED");
+    // Only the demoted member's invitations are touched.
+    expect(await status(byOwner.id)).toBe("PENDING");
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "invitation.canceled_inviter_lost_rights" } });
+    expect(log).toMatchObject({ actorId: owner.id, entityType: "Organization", entityId: org.id, metadata: { inviterId: admin.id, invitationIds: [byAdmin.id] } });
+    await expect(respondToInvitation(invitee, byAdmin.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("cancels the invitations an org admin sent for the org's projects when they leave", async () => {
+    const owner = await createUser();
+    const admin = await createUser();
+    const invitee = await createUser();
+    const org = await createOrganization(owner, { name: "Iota", slug: "iota-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: admin.username, role: "ADMIN" })).id, true);
+    const p = await createProject(owner, { name: "Kappa", slug: "kappa-p", summary: "Org-owned project summary", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, organizationId: org.id, tech: [], topics: [] });
+    const inv = await inviteToProject(admin, p.id, { username: invitee.username, role: "EDITOR" });
+
+    await removeOrgMember(admin, org.id, admin.id);
+
+    expect(await status(inv.id)).toBe("CANCELED");
+  });
+
+  it("cancels a project admin's invitations on removal, and only the ones a former owner can no longer grant on transfer", async () => {
+    const owner = await createUser();
+    const admin = await createUser();
+    const next = await createUser();
+    const p = await createProject(owner, { name: "Lambda", slug: "lambda-p", summary: "A project to test invitations", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    await db.projectMember.createMany({ data: [{ projectId: p.id, userId: admin.id, role: "ADMIN" }, { projectId: p.id, userId: next.id, role: "EDITOR" }] });
+    const byAdmin = await inviteToProject(admin, p.id, { username: (await createUser()).username, role: "MEMBER" });
+    await removeProjectMember(owner, p.id, admin.id);
+    expect(await status(byAdmin.id)).toBe("CANCELED");
+
+    const asAdmin = await inviteToProject(owner, p.id, { username: (await createUser()).username, role: "ADMIN" });
+    const asEditor = await inviteToProject(owner, p.id, { username: (await createUser()).username, role: "EDITOR" });
+    await transferProjectOwnership(owner, p.id, next.id);
+    // Now an ADMIN, the former owner can still invite editors but not admins.
+    expect(await status(asAdmin.id)).toBe("CANCELED");
+    expect(await status(asEditor.id)).toBe("PENDING");
+  });
+
+  it("keeps the invitations of a member whose role change still lets them grant them", async () => {
+    const owner = await createUser();
+    const admin = await createUser();
+    const p = await createProject(owner, { name: "Mu", slug: "mu-p", summary: "A project to test invitations", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    await db.projectMember.create({ data: { projectId: p.id, userId: admin.id, role: "ADMIN" } });
+    const inv = await inviteToProject(admin, p.id, { username: (await createUser()).username, role: "MEMBER" });
+    await updateProjectMember(owner, p.id, admin.id, { title: "Lead" });
+    expect(await status(inv.id)).toBe("PENDING");
+  });
+});
+
+describe("invitation expiry (SEC-19)", () => {
+  beforeEach(resetDb);
+
+  it("expires invitations INVITATION_EXPIRY_DAYS after they are sent", async () => {
+    const owner = await createUser();
+    const invitee = await createUser();
+    const org = await createOrganization(owner, { name: "Nu", slug: "nu-co", type: "COMPANY", tags: [] });
+    const before = Date.now();
+    const inv = await inviteToOrganization(owner, org.id, { username: invitee.username, role: "MEMBER" });
+    const days = (inv.expiresAt.getTime() - before) / 86_400_000;
+    expect(INVITATION_EXPIRY_DAYS).toBe(14);
+    expect(days).toBeGreaterThan(13.99);
+    expect(days).toBeLessThan(14.01);
+  });
+
+  it("refuses to accept an expired invitation, lists it as expired, lets the invitee dismiss it and the team re-invite", async () => {
+    const owner = await createUser();
+    const invitee = await createUser();
+    const org = await createOrganization(owner, { name: "Xi", slug: "xi-co", type: "COMPANY", tags: [] });
+    const inv = await inviteToOrganization(owner, org.id, { username: invitee.username, role: "EDITOR" });
+    await db.invitation.update({ where: { id: inv.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await db.organizationMember.count({ where: { organizationId: org.id, userId: invitee.id } })).toBe(0);
+    expect((await listMyInvitations(invitee)).map((i) => ({ id: i.id, expired: i.expired }))).toEqual([{ id: inv.id, expired: true }]);
+    const { org: managed } = await getOrganizationForManage(owner, "xi-co");
+    expect(managed.invitations.map((i) => ({ id: i.id, expired: i.expired }))).toEqual([{ id: inv.id, expired: true }]);
+
+    // A new invitation replaces the expired one (one pending invitation per person and team).
+    const again = await inviteToOrganization(owner, org.id, { username: invitee.username, role: "EDITOR" });
+    expect((await db.invitation.findUniqueOrThrow({ where: { id: inv.id } })).status).toBe("CANCELED");
+    expect((await listMyInvitations(invitee)).map((i) => ({ id: i.id, expired: i.expired }))).toEqual([{ id: again.id, expired: false }]);
+    await respondToInvitation(invitee, again.id, true);
+    expect((await db.organizationMember.findUniqueOrThrow({ where: { organizationId_userId: { organizationId: org.id, userId: invitee.id } } })).role).toBe("EDITOR");
+  });
+
+  it("lets the invitee decline an expired invitation", async () => {
+    const owner = await createUser();
+    const invitee = await createUser();
+    const p = await createProject(owner, { name: "Omicron", slug: "omicron-p", summary: "A project to test invitations", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    const inv = await inviteToProject(owner, p.id, { username: invitee.username, role: "MEMBER" });
+    await db.invitation.update({ where: { id: inv.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    await respondToInvitation(invitee, inv.id, false);
+    expect((await db.invitation.findUniqueOrThrow({ where: { id: inv.id } })).status).toBe("DECLINED");
   });
 });

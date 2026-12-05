@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import { logger } from "@/server/logger";
 import { SCHEDULE } from "@/server/jobs/schedule";
-import { purgeAuditLog, purgeEmailOutbox, purgeReadNotifications } from "@/server/retention";
+import { purgeAuditLog, purgeEmailOutbox, purgeExpiredInvitations, purgeReadNotifications } from "@/server/retention";
 import { createUser, resetDb } from "../helpers";
 
 const DAY = 86_400_000;
@@ -128,6 +128,44 @@ describe("purgeAuditLog", () => {
     await seed();
     await expect(purgeAuditLog({ now, days: 182 })).rejects.toThrow(/at least 183 days/);
     expect(await db.auditLog.count()).toBe(3);
+  });
+});
+
+describe("purgeExpiredInvitations", () => {
+  it("deletes pending invitations expired more than 30 days ago and keeps answered ones", async () => {
+    const [inviter, invitee] = await Promise.all([createUser(), createUser()]);
+    const org = await db.organization.create({ data: { name: "Purge Co", slug: "purge-co", type: "COMPANY", createdById: inviter.id } });
+    const inv = (id: string, status: "PENDING" | "ACCEPTED" | "DECLINED" | "CANCELED", expiredDaysAgo: number) => ({
+      id, type: "ORG_MEMBER" as const, organizationId: org.id, inviteeId: invitee.id, inviterId: inviter.id, status, createdAt: ago(expiredDaysAgo + 14), expiresAt: ago(expiredDaysAgo),
+    });
+    // One PENDING invitation per person and team (partial unique index): the pending ones go to separate invitees.
+    const [b, c] = await Promise.all([createUser(), createUser()]);
+    await db.invitation.createMany({
+      data: [
+        inv("old-pending", "PENDING", 31),
+        { ...inv("recent-expired", "PENDING", 29), inviteeId: b.id },
+        { ...inv("live", "PENDING", -5), inviteeId: c.id },
+        inv("old-accepted", "ACCEPTED", 90),
+        inv("old-declined", "DECLINED", 90),
+        inv("old-canceled", "CANCELED", 90),
+      ],
+    });
+
+    const info = vi.spyOn(logger, "info");
+    expect(await purgeExpiredInvitations({ now, batchSize: 1 })).toEqual({ deleted: 1 });
+    expect(info).toHaveBeenCalledWith("retention.purged", { table: "Invitation", days: 30, deleted: 1 });
+    expect(await ids(db.invitation.findMany({ select: { id: true } }))).toEqual(["live", "old-accepted", "old-canceled", "old-declined", "recent-expired"]);
+    expect(await purgeExpiredInvitations({ now })).toEqual({ deleted: 0 });
+  });
+
+  it("runs as a daily scheduled task", async () => {
+    const task = SCHEDULE.find((t) => t.name === "purge-expired-invitations");
+    expect(task?.everyMs).toBe(DAY);
+    const [inviter, invitee] = await Promise.all([createUser(), createUser()]);
+    const org = await db.organization.create({ data: { name: "Task Co", slug: "task-co", type: "COMPANY", createdById: inviter.id } });
+    await db.invitation.create({ data: { type: "ORG_MEMBER", organizationId: org.id, inviteeId: invitee.id, inviterId: inviter.id, expiresAt: ago(60) } });
+    expect(await task?.run()).toEqual({ deleted: 1 });
+    expect(await db.invitation.count()).toBe(0);
   });
 });
 

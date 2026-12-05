@@ -3,7 +3,7 @@ import { purgeExpiredAuth } from "../auth/purge";
 import { COUNTER_RECENT_WINDOW_MS, reconcilePostCounters } from "../counters";
 import { eraseDueAccounts } from "../auth/service";
 import { queueNotificationDigests } from "../notification-email";
-import { clearAuditLogIps, purgeAuditLog, purgeEmailOutbox, purgeHandledSupportRequests, purgeReadNotifications, purgeReportEvidence, purgeResolvedReports } from "../retention";
+import { clearAuditLogIps, purgeAuditLog, purgeEmailOutbox, purgeExpiredInvitations, purgeHandledSupportRequests, purgeReadNotifications, purgeReportEvidence, purgeResolvedReports } from "../retention";
 import { purgeStaleRateLimits } from "../security/rate-limit";
 import { purgeOrphanMedia } from "../storage/orphans";
 import { reconcileTagUsage } from "../tags";
@@ -45,6 +45,7 @@ export const SCHEDULE: readonly ScheduledTask[] = [
   { name: "purge-audit-log", everyMs: DAY, description: "Delete audit log entries past AUDIT_LOG_RETENTION_DAYS", run: () => purgeAuditLog() },
   { name: "purge-resolved-reports", everyMs: DAY, description: "Delete reports resolved more than 365 days ago", run: () => purgeResolvedReports() },
   { name: "purge-handled-support-requests", everyMs: DAY, description: "Delete contact form requests handled more than 365 days ago", run: () => purgeHandledSupportRequests() },
+  { name: "purge-expired-invitations", everyMs: DAY, description: "Delete pending invitations that expired more than 30 days ago", run: () => purgeExpiredInvitations() },
   { name: "purge-report-evidence", everyMs: DAY, description: "Clear report evidence 180 days after the report is resolved", run: () => purgeReportEvidence() },
   { name: "clear-audit-log-ips", everyMs: DAY, description: "Clear the IP address of audit log entries older than 183 days", run: () => clearAuditLogIps() },
   { name: "purge-orphan-media", everyMs: HOUR, description: "Delete uploads nothing has referenced for 24 hours, and their files", run: () => purgeOrphanMedia() },

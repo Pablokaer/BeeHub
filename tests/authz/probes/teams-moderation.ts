@@ -6,7 +6,7 @@ import { db } from "@/server/db";
 import { env, originOf } from "@/server/env";
 import { cancelPartnershipRequest, endPartnership, requestPartnership, respondToPartnership, type EntityRef } from "@/server/partnerships";
 import { cancelInvitation, inviteToOrganization, listMyInvitations, respondToInvitation } from "@/server/invitations";
-import { getOrganizationForManage, getOrganizationPage } from "@/server/organizations";
+import { getOrganizationForManage, getOrganizationPage, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
 import { fileReport, listAuditLog, resolveReport, setUserSuspended } from "@/server/moderation";
 import { getPost } from "@/server/posts";
 import { getProjectPage } from "@/server/projects";
@@ -208,6 +208,41 @@ const invitations: ProbeTable = {
         if (!org.invitations.some((i) => i.id === inv.id)) throw new Error("pending invitation not listed");
       });
     }),
+  },
+  "INV-08": {
+    gate: { action: respondInvitationAction },
+    run: (k) => asInvitation(k, async (L, inv, a) => {
+      await db.invitation.update({ where: { id: inv.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+      const outcome = await act(() => respondToInvitation(a, inv.id, true));
+      if (k === "Invitee") {
+        // Refused without granting anything; the invitee can still decline it to clear it.
+        expect(await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: L.org.id, userId: a.id } } })).toBeNull();
+        expect(await act(() => respondToInvitation(a, inv.id, false))).toBe("A");
+      }
+      return outcome;
+    }),
+  },
+  "INV-09": {
+    gate: { action: respondInvitationAction },
+    run: async () => {
+      // The inviting ADMIN is demoted (one org) or removed (another) by the owner through the service.
+      const outcomes = await Promise.all(
+        [
+          (L: OrgLadder) => updateOrgMemberRole(L.OWN, L.org.id, L.ADM.id, "MEMBER"),
+          (L: OrgLadder) => removeOrgMember(L.OWN, L.org.id, L.ADM.id),
+        ].map(async (change) => {
+          const L = await mkOrg();
+          const invitee = await mkUser();
+          const inv = await inviteToOrganization(L.ADM, L.org.id, { username: invitee.username, role: "EDITOR" });
+          await change(L);
+          expect((await db.invitation.findUniqueOrThrow({ where: { id: inv.id } })).status).toBe("CANCELED");
+          const outcome = await act(() => respondToInvitation(invitee, inv.id, true));
+          expect(await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: L.org.id, userId: invitee.id } } })).toBeNull();
+          return outcome;
+        }),
+      );
+      return same(outcomes);
+    },
   },
 };
 

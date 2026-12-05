@@ -200,6 +200,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 | `purge-resolved-reports` | day | Deletes reports actioned or dismissed more than 365 days ago |
 | `purge-handled-support-requests` | day | Deletes contact form requests handled more than 365 days ago |
+| `purge-expired-invitations` | day | Deletes pending team invitations that expired (14 days after they were sent, `INVITATION_EXPIRY_DAYS`) more than 30 days ago |
 | `purge-report-evidence` | day | Clears the copy of reported content kept on a report (`Report.evidence`) 180 days after the report was resolved, ahead of `purge-resolved-reports` deleting the report itself at 365 days; open reports keep it. Account erasure clears the copies of the erased member's content (PRIV-02) |
 | `clear-audit-log-ips` | day | Clears the IP address of audit log entries older than 183 days (the entries follow `purge-audit-log`) |
 | `erase-deleted-accounts` | hour | Erases accounts whose deletion grace period (`ACCOUNT_DELETION_GRACE_DAYS`) has ended |
@@ -224,6 +225,7 @@ Data that is no longer needed is deleted by the daily scheduled tasks above (the
 | Audit log IP addresses | 183 days (the legal floor below), then cleared; the entry itself follows the row above | `clear-audit-log-ips` |
 | Reports | open: kept; actioned or dismissed: 365 days after resolution | `purge-resolved-reports` |
 | Contact form requests | open: kept; handled: 365 days after staff marked them handled | `purge-handled-support-requests` |
+| Team invitations | pending: expire 14 days after they were sent (`INVITATION_EXPIRY_DAYS`) and are deleted 30 days after that (`EXPIRED_INVITATION_RETENTION_DAYS`); accepted, declined or cancelled: kept as membership history | `purge-expired-invitations` |
 | Accounts pending deletion | `ACCOUNT_DELETION_GRACE_DAYS` (default 14) after the request, then erased (none of the purges above touches the account itself) | `erase-deleted-accounts` |
 | Background jobs | `DONE`: 7 days; dead `scheduled-task` jobs: 30 days | `purge-jobs` |
 

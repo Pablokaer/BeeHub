@@ -29,7 +29,7 @@ const partnershipFields = {
 } as const;
 const invitationFields = {
   id: true, type: true, projectId: true, organizationId: true, role: true, title: true, message: true,
-  status: true, createdAt: true, respondedAt: true,
+  status: true, createdAt: true, expiresAt: true, respondedAt: true,
 } as const;
 
 /**
