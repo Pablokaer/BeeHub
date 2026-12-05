@@ -1,9 +1,8 @@
 "use client";
 
-import { startTransition, useActionState, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { blockInConversationAction } from "@/app/actions/social";
-import type { ActionState } from "@/lib/action-state";
 import { ReportDialog } from "@/components/report-dialog";
 import { useToast } from "@/components/ui/toast";
 import { useMenu } from "@/components/ui/menu";
@@ -21,12 +20,13 @@ export function ConversationMenu({ conversationId, otherId, name, canReport, can
   const toast = useToast();
   const [reporting, setReporting] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [, block, blocking] = useActionState(async (p: ActionState, f: FormData) => {
-    const r = await blockInConversationAction(p, f);
-    if (r && !r.ok) toast(r.message, "error");
-    else if (r?.ok && r.message) toast(r.message, "success");
-    return r;
-  }, null);
+  const [result, block, blocking] = useActionState(blockInConversationAction, null);
+  // Toast once the result is committed, after the refreshed thread: pushed from inside the action's
+  // transition, a slow refresh could outlast the toast's own timer and it would never show.
+  useEffect(() => {
+    if (result && !result.ok) toast(result.message, "error");
+    else if (result?.ok && result.message) toast(result.message, "success");
+  }, [result, toast]);
   const { open, close, trigger, triggerProps, menuProps } = useMenu({ onClose: () => setConfirming(false) });
   if (!canReport && !canBlock && !reporting) return null;
   return (
