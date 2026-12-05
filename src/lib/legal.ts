@@ -34,6 +34,20 @@ export const LEGAL_DOCUMENTS = {
   privacy: { title: "Privacy Policy", version: PRIVACY_VERSION, effectiveDate: PRIVACY_EFFECTIVE_DATE },
 } as const satisfies Record<string, LegalDocumentMeta>;
 
+/**
+ * Minimum age to hold an account. [COUNSEL REVIEW] 18 is the working default (the product hosts
+ * paid-work opportunities, and 18 avoids LGPD art. 14 parental-consent rules), but the age is an open
+ * legal decision. Signup requires every new member to confirm they are at least this old, and stores
+ * the time and this number on their User row (ageConfirmedAt / ageConfirmedMinimum).
+ */
+export const MINIMUM_AGE = 18;
+
+/**
+ * Set to true once counsel has confirmed MINIMUM_AGE. Until then the age shows highlighted on the
+ * Terms and Privacy pages and counts as an unresolved placeholder (so LEGAL_REVIEWED can't be set).
+ */
+export const MINIMUM_AGE_CONFIRMED = false;
+
 /** Facts about the operator of the service (the data controller). */
 export const LEGAL_ENTITY = {
   legalName: "[COMPANY LEGAL NAME]",
@@ -45,7 +59,7 @@ export const LEGAL_ENTITY = {
   dpoEmail: "[DPO EMAIL]",
   moderationEmail: "[MODERATION / APPEALS EMAIL]",
   forum: "[FORUM CITY/STATE]",
-  minimumAge: "[MINIMUM AGE, e.g. 18]",
+  minimumAge: MINIMUM_AGE_CONFIRMED ? String(MINIMUM_AGE) : `[MINIMUM AGE: ${MINIMUM_AGE} — pending counsel review]`,
 } as const;
 
 /** Processors (operadores) that handle personal data on our behalf. Not chosen yet. */
