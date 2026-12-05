@@ -23,6 +23,7 @@ export async function createUser(opts: { name?: string; username?: string; verif
     { displayName: opts.name ?? `User ${seq}`, username, email: `${username}@example.test`, password: "correct horse battery" },
     { ip: `10.0.${seq % 250}.${(seq * 7) % 250}` },
   );
+  if (!u) throw new Error(`createUser: ${username}@example.test is already registered`);
   const updated = await db.user.update({
     where: { id: u.id },
     data: { emailVerifiedAt: opts.verified === false ? null : new Date(), role: opts.role ?? "USER" },

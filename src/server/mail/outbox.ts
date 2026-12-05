@@ -7,7 +7,14 @@ import { logger } from "../logger";
 import { randomToken, sha256 } from "../security/crypto";
 import { EmailDeliveryError, describeDeliveryError, sendEmail } from "./mailer";
 import { isSuppressed } from "./suppression";
-import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "./templates";
+import {
+  failedLoginsTemplate,
+  notificationDigestTemplate,
+  passwordChangedTemplate,
+  resetPasswordTemplate,
+  signupAttemptTemplate,
+  verifyEmailTemplate,
+} from "./templates";
 
 /**
  * Asynchronous email (outbox + `send-email` job).
@@ -26,7 +33,7 @@ import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTempla
  * even after sending); elsewhere it is stored once the email is finished, for /dev/mailbox and tests.
  */
 
-export type EmailKind = "verify-email" | "password-reset" | "password-changed" | "failed-logins" | "notification-digest";
+export type EmailKind = "verify-email" | "password-reset" | "password-changed" | "failed-logins" | "signup-attempt" | "notification-digest";
 
 /** With the backoff of src/server/jobs/runner.ts, 10 attempts span up to about 1.5 hours of provider outage. */
 export const SEND_EMAIL_MAX_ATTEMPTS = 10;
@@ -142,11 +149,13 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
     case "password-reset":
       return issueTokenAndRender(row, row.userId, "PASSWORD_RESET");
     case "password-changed":
-    case "failed-logins": {
+    case "failed-logins":
+    case "signup-attempt": {
       // Security alerts go to the address the account had when the event happened, even if it changed since.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED") return null;
-      return row.kind === "password-changed" ? passwordChangedTemplate(nameOf(user)) : failedLoginsTemplate(nameOf(user));
+      const template = row.kind === "password-changed" ? passwordChangedTemplate : row.kind === "failed-logins" ? failedLoginsTemplate : signupAttemptTemplate;
+      return template(nameOf(user));
     }
     case "notification-digest": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });

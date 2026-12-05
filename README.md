@@ -130,6 +130,7 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 ### Accounts and sessions
 - Passwords are hashed with **scrypt** (OWASP parameters); sessions are random tokens stored only as SHA-256 hashes, sent in an HTTP-only cookie.
 - Email verification and password reset use single-use, expiring tokens. Unverified members can browse but not publish, apply, connect or message.
+- Signup never reveals whether an email is registered: the answer is always "check your inbox", and no session starts. A new address gets a confirmation link (confirming it leads to sign-in, then profile setup); the holder of a registered address gets a `signup-attempt` email instead (at most one an hour). Both paths hash the password and queue an email, so they take about the same time.
 - Usernames (the `/u/…` address) are generated from the name at signup and share one namespace with organization and project handles.
 
 ### Media
@@ -322,7 +323,7 @@ To review the product with a fuller community around an existing account, run `n
 - **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access, profile images, the job queue and the scheduler.
 - **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility (axe).
 
-Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups. Integration tests run background jobs explicitly with the `drainJobs()` helper (that is also when emails are sent and their links can be read from the outbox); the e2e server sets `JOBS_INLINE=1` so notifications and emails are processed as soon as the action returns. The e2e build runs in production mode, where outbox rows keep no body, so the e2e signup helper checks that the verification email was queued and confirms the address with a token it issues itself.
+Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups. Integration tests run background jobs explicitly with the `drainJobs()` helper (that is also when emails are sent and their links can be read from the outbox); the e2e server sets `JOBS_INLINE=1` so notifications and emails are processed as soon as the action returns. The e2e build runs in production mode, where outbox rows keep no body, so the e2e signup helper checks that the verification email was queued, confirms the address with a token it issues itself, then signs in.
 
 ---
 

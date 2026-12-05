@@ -1167,7 +1167,7 @@ model EmailOutbox {
   to        String
   subject   String
   text      String
-  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest.
+  /// Template: verify-email, password-reset, password-changed, failed-logins, signup-attempt, notification-digest.
   kind      String
   /// Recipient account the template is rendered for.
   userId    String?
