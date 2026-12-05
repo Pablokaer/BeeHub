@@ -73,7 +73,7 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 2. **(human)** Choose the public hostname, terminate TLS in front of the app, and set `APP_URL=https://<hostname>`.
 3. Set `TRUSTED_PROXY_HOPS` to the number of proxies that append `X-Forwarded-For` (load balancer, CDN, nginx), or `0`.
 4. **(human)** Configure email: provider, verified domain, SPF/DKIM/DMARC, `SMTP_URL`, `MAIL_FROM` ([Production email](../README.md#production-email)). Do not set `MAIL_TRANSPORT`.
-5. Generate `EMAIL_WEBHOOK_SECRET` and point the provider's bounce and complaint notifications at `POST /api/webhooks/email-events`.
+5. Point the provider's bounce and complaint notifications at its native endpoint (`/api/webhooks/email-events/postmark` with `EMAIL_WEBHOOK_SECRET`, or `/api/webhooks/email-events/resend` with `EMAIL_WEBHOOK_SIGNING_SECRET`), or relay them to the generic `POST /api/webhooks/email-events`. README "Production email" has the step-by-step setup.
 6. Run the worker image (`ghcr.io/<owner>/beehub-worker:sha-<short>`, the same tag as the app; `npm run worker` outside Docker) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
 7. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
 8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.

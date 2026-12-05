@@ -30,6 +30,7 @@ const PROTECTED = [
   /^\/settings/,
   /^\/profile\/edit/,
   /^\/moderation/,
+  /^\/admin(?:\/|$)/,
   /^\/projects\/new/,
   /^\/projects\/[^/]+\/manage/,
   /^\/orgs\/new/,
