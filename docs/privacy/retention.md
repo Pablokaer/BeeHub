@@ -21,6 +21,7 @@ How long BeeHub keeps each category of data, and what deletes it. Every period b
 | Security log IPs | `AuditLog.ip` | 183 days (`AUDIT_LOG_IP_RETENTION_DAYS`, the 6-month floor for access logs under Marco Civil art. 15), then cleared | `clear-audit-log-ips` (daily) |
 | Security and moderation log | `AuditLog` entries | `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps them forever; otherwise at least 183); `moderation.*` entries about an account that is still suspended are kept until the suspension ends. The table is append-only: younger than 180 days, an entry can't be deleted, only redacted | `purge-audit-log` (daily) |
 | Reports | `Report` once actioned or dismissed | 365 days after resolution (`RESOLVED_REPORT_RETENTION_DAYS`); open reports until resolved | `purge-resolved-reports` (daily) |
+| Contact form requests | `SupportRequest` (name, email, message, link sent through `/contact`) | Open: until staff mark them handled; handled: 365 days after that (`HANDLED_SUPPORT_REQUEST_RETENTION_DAYS`). The copy forwarded to the team mailbox follows the mailbox's own retention | `purge-handled-support-requests` (daily) |
 | Rate-limit counters | `RateLimit` (keys may contain an IP or email) | Until their window ends | `purge-rate-limits` (hourly) |
 | Background jobs | `Job` rows (payloads reference rows by id only) | `DONE`: 7 days; dead scheduled tasks: 30 days | `purge-jobs` (hourly) |
 | Suppressed addresses | `EmailSuppression` (bounced or complaining addresses) | Indefinitely, so we never mail them again; deleted by hand on request | Manual |

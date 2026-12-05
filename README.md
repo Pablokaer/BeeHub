@@ -194,6 +194,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 | `purge-resolved-reports` | day | Deletes reports actioned or dismissed more than 365 days ago |
+| `purge-handled-support-requests` | day | Deletes contact form requests handled more than 365 days ago |
 | `clear-audit-log-ips` | day | Clears the IP address of audit log entries older than 183 days (the entries follow `purge-audit-log`) |
 | `erase-deleted-accounts` | hour | Erases accounts whose deletion grace period (`ACCOUNT_DELETION_GRACE_DAYS`) has ended |
 | `purge-orphan-media` | hour | Deletes uploads that nothing has shown for 24 hours, with their files (see [Media storage](#media-storage)) |
@@ -217,6 +218,7 @@ Data that is no longer needed is deleted by the daily scheduled tasks above (the
 | Audit log | `AUDIT_LOG_RETENTION_DAYS` days (default 365; `0` keeps it forever; otherwise 183 to 3650, see below); `moderation.*` entries about an account that is still suspended are kept while the suspension lasts | `purge-audit-log` |
 | Audit log IP addresses | 183 days (the legal floor below), then cleared; the entry itself follows the row above | `clear-audit-log-ips` |
 | Reports | open: kept; actioned or dismissed: 365 days after resolution | `purge-resolved-reports` |
+| Contact form requests | open: kept; handled: 365 days after staff marked them handled | `purge-handled-support-requests` |
 | Accounts pending deletion | `ACCOUNT_DELETION_GRACE_DAYS` (default 14) after the request, then erased (none of the purges above touches the account itself) | `erase-deleted-accounts` |
 | Background jobs | `DONE`: 7 days; dead `scheduled-task` jobs: 30 days | `purge-jobs` |
 
@@ -281,6 +283,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `TWO_FACTOR_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts TOTP secrets at rest. Required in production; development and test use a fixed public key when unset. Changing it makes existing authenticator enrolments unreadable (members must set 2FA up again) |
 | `ACCOUNT_DELETION_GRACE_DAYS` | Days (1 to 30, default 14) a deleted account can be restored before it is erased; see [docs/privacy/retention.md](docs/privacy/retention.md) |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
+| `SUPPORT_EMAIL` | Where people reach you: shown on `/contact` and in security emails, and where the contact form forwards messages. Required in production unless `MAIL_TRANSPORT=log`; must be a real address |
+| `ABUSE_EMAIL` / `PRIVACY_EMAIL` / `SECURITY_EMAIL` | Optional team addresses for abuse and takedown notices, LGPD requests and vulnerability reports; each falls back to `SUPPORT_EMAIL` |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
@@ -300,7 +304,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 
 **Rolling out the Content Security Policy** (a manual step for the first production deploy): deploy with `CSP_REPORT_ONLY=true`, browse the main routes and watch the browser console (and any error monitoring) for `[Report Only] Refused to ...` messages, fix what shows up, then remove the variable (or set it to `false`) to enforce the policy. See `docs/ARCHITECTURE.md`, *Content Security Policy*.
 
-In production (`NODE_ENV=production`) the app and the worker **exit at start-up** on a missing or unsafe setting: an http `APP_URL`, a placeholder or short secret, missing email delivery, an unset `TRUSTED_PROXY_HOPS`, `MAIL_STORE_BODIES`, incomplete S3 settings, an ambiguous `CSP_REPORT_ONLY`. [docs/PRODUCTION.md](docs/PRODUCTION.md) lists every check, where secrets belong and a deployment checklist.
+In production (`NODE_ENV=production`) the app and the worker **exit at start-up** on a missing or unsafe setting: an http `APP_URL`, a placeholder or short secret, missing email delivery or `SUPPORT_EMAIL`, an unset `TRUSTED_PROXY_HOPS`, `MAIL_STORE_BODIES`, incomplete S3 settings, an ambiguous `CSP_REPORT_ONLY`. [docs/PRODUCTION.md](docs/PRODUCTION.md) lists every check, where secrets belong and a deployment checklist.
 
 > In development, browse the app at the exact `APP_URL` (default `http://localhost:3000`). Opening it via `127.0.0.1` or a LAN IP sends a different `Origin`, so uploads fail with 403 unless that address is `APP_URL` or listed in `ALLOWED_ORIGINS` (e.g. `ALLOWED_ORIGINS=http://192.168.1.20:3000`).
 
@@ -531,4 +535,5 @@ docs/                   architecture, phases, audit, security, operations and de
 | [docs/privacy/retention.md](docs/privacy/retention.md) | Retention period of each data category, deletion grace period, terms acceptance records |
 | [docs/privacy/ropa.md](docs/privacy/ropa.md) | Record of processing activities (GDPR Art. 30), draft |
 | [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md) | Backup and restore runbook, RPO/RTO targets, restore drills |
+| [docs/ops/account-recovery.md](docs/ops/account-recovery.md) | Support requests and staff-assisted account recovery: identity verification, what staff may change, audit trail |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |

@@ -46,6 +46,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `CRON_SECRET` | Bearer token for the cron endpoints (`POST /api/cron/run-jobs` for hosts without a worker). Empty disables them; when set, at least 32 characters and not a placeholder. |
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`. Empty disables it; when set, at least 32 characters and not a placeholder. |
 | `SMTP_URL` | Required, for example `smtp://user:pass@host:587`, unless `MAIL_TRANSPORT=log` (test environments only). |
+| `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: a monitored address shown on `/contact` and in emails. Optional `ABUSE_EMAIL`, `PRIVACY_EMAIL`, `SECURITY_EMAIL` fall back to it. |
 | `MAIL_FROM` | Required: a real sender on your verified domain, for example `BeeHub <no-reply@your-domain>`; example and local domains are refused. |
 | `MAIL_STORE_BODIES` | Leave unset: production refuses to start with it. |
 | `REQUIRE_EMAIL_VERIFICATION` | Default `true`; keep it on. |

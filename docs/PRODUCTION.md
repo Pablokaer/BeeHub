@@ -13,6 +13,7 @@ With `NODE_ENV=production` (the Docker image sets it), the app server and the wo
 | `CRON_SECRET`, `EMAIL_WEBHOOK_SECRET`, `METRICS_TOKEN` | Optional: empty disables the endpoint. When set: at least 32 characters, and not a placeholder (`change-me`, `your-...`, `example`, `secret`, a repeated character, ...). |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Optional. When set: base64 for a 16, 24 or 32-byte AES key, not a placeholder. |
 | `TWO_FACTOR_ENCRYPTION_KEY` | **Required.** 32 bytes as base64 or 64 hex characters (`openssl rand -base64 32`), not a placeholder: a repeated value or base64 of readable text is refused. Keep it stable: changing it makes existing two-factor enrolments unreadable. |
+| `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: the address on `/contact` and in security emails, where the contact form forwards messages. `SUPPORT_EMAIL`, `ABUSE_EMAIL`, `PRIVACY_EMAIL` and `SECURITY_EMAIL` (the last three optional, falling back to `SUPPORT_EMAIL`) must be real addresses, not `example.com`, `*.local`, ... |
 | `SMTP_URL`, `MAIL_FROM` | Required unless `MAIL_TRANSPORT=log`. `MAIL_FROM` must be a real address, not `example.com`, `*.local`, `*.test`, ... See [Production email](../README.md#production-email). |
 | `TRUSTED_PROXY_HOPS` | Must be set explicitly (`0` when no proxy appends `X-Forwarded-For`). |
 | `MAIL_STORE_BODIES` | Must not be on: it stores live verification and reset links in the outbox (local development only). |
@@ -46,9 +47,10 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 2. **(human)** Choose the public hostname, terminate TLS in front of the app, and set `APP_URL=https://<hostname>`.
 3. Set `TRUSTED_PROXY_HOPS` to the number of proxies that append `X-Forwarded-For` (load balancer, CDN, nginx), or `0`.
 4. **(human)** Configure email: provider, verified domain, SPF/DKIM/DMARC, `SMTP_URL`, `MAIL_FROM` ([Production email](../README.md#production-email)). Do not set `MAIL_TRANSPORT`.
-5. Generate `EMAIL_WEBHOOK_SECRET` and point the provider's bounce and complaint notifications at `POST /api/webhooks/email-events`.
-6. Run the worker (`npm run worker`) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
-7. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
-8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
-9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
-10. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
+5. **(human)** Set `SUPPORT_EMAIL` (and, if they differ, `ABUSE_EMAIL`, `PRIVACY_EMAIL`, `SECURITY_EMAIL`) to monitored mailboxes, and make sure the staff who answer them know the [account recovery runbook](ops/account-recovery.md).
+6. Generate `EMAIL_WEBHOOK_SECRET` and point the provider's bounce and complaint notifications at `POST /api/webhooks/email-events`.
+7. Run the worker (`npm run worker`) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
+8. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
+9. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
+10. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
+11. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
