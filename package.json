@@ -18,6 +18,7 @@
     "db:generate": "prisma generate",
     "db:seed": "tsx --conditions=react-server prisma/seed.ts",
     "db:reset": "prisma migrate reset --force",
+    "admin:bootstrap": "tsx --conditions=react-server scripts/admin/bootstrap.ts",
     "db:placeholders": "tsx --conditions=react-server scripts/demo/populate-placeholders.ts",
     "notifications:email": "tsx --conditions=react-server scripts/send-notification-emails.ts",
     "worker": "tsx --conditions=react-server scripts/worker.ts",
