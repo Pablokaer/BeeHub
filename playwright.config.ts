@@ -1,4 +1,5 @@
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 
 /**
@@ -29,9 +30,9 @@ export default defineConfig({
   webServer: {
     // Copies public and .next/static next to server.js, then starts it (see the script).
     command: "npm run start:standalone",
-    // Only checks that the database answers (`SELECT 1`), so it is ready before
-    // globalSetup applies the migrations.
-    url: `http://localhost:${PORT}/api/health`,
+    // Liveness, not readiness: Playwright starts webServer before globalSetup, and globalSetup is what
+    // migrates the e2e database, so /api/health/ready would answer 503 until the timeout.
+    url: `http://localhost:${PORT}/api/health/live`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
@@ -41,6 +42,15 @@ export default defineConfig({
       DATABASE_URL: E2E_DATABASE_URL,
       APP_URL: `http://localhost:${PORT}`,
       RATE_LIMIT_MULTIPLIER: "100",
+      TRUSTED_PROXY_HOPS: "0",
+      // Production mode requires a generated key for TOTP secrets at rest (placeholders are refused): a fresh
+      // one per run, as nothing enrolled in the e2e database has to stay readable across runs.
+      TWO_FACTOR_ENCRYPTION_KEY: process.env.TWO_FACTOR_ENCRYPTION_KEY ?? randomBytes(32).toString("base64"),
+      // Production mode refuses to start without SMTP; e2e reads mail from the outbox instead.
+      MAIL_TRANSPORT: "log",
+      // No worker process in e2e: background jobs (mention, follower and match notifications) run
+      // in the request right after they are committed, so the next page already shows them.
+      JOBS_INLINE: "1",
       // server.js changes into .next/standalone, so a relative path would land there.
       UPLOAD_DIR: path.resolve("storage/e2e-uploads"),
       LOG_LEVEL: "warn",
