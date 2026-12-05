@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildFunnelCohorts, funnelReport, isProfileComplete, recordFunnelEvent, startOfUtcWeek } from "@/server/funnel";
 import { db } from "@/server/db";
 import { logger } from "@/server/logger";
+import { at } from "@/lib/invariant";
 
 vi.mock("@/server/db", () => ({ db: { funnelEvent: { createMany: vi.fn() }, $queryRaw: vi.fn() } }));
 const actor = (role: "USER" | "MODERATOR" | "ADMIN", twoFactorVerifiedAt: Date | null = new Date()) => ({ id: "member-a", username: "ana", role, status: "ACTIVE" as const, emailVerified: true, twoFactorVerifiedAt });
@@ -22,7 +23,7 @@ describe("recording funnel events", () => {
     await expect(recordFunnelEvent("member-a", "PROJECT_CREATED")).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledWith("funnel.record_failed", expect.objectContaining({ type: "PROJECT_CREATED" }));
     // No user identifier in the log line.
-    expect(JSON.stringify(warn.mock.calls[0][1])).not.toContain("member-a");
+    expect(JSON.stringify(at(warn.mock.calls, 0)[1])).not.toContain("member-a");
     warn.mockRestore();
   });
 });
@@ -58,12 +59,12 @@ describe("funnel report math", () => {
     const { cohorts, total } = buildFunnelCohorts(rows, new Date("2026-11-16T00:00:00Z"), 3);
     expect(cohorts.map((c) => c.week)).toEqual(["2026-11-30", "2026-11-23", "2026-11-16"]);
     const [latest, empty, oldest] = cohorts;
-    expect(latest.steps.map((s) => s.users)).toEqual([4, 3, 3, 0, 0, 1, 0]);
-    expect(latest.steps.map((s) => s.conversion)).toEqual([null, 0.75, 1, 0, null, null, 0]);
-    expect(empty.steps.every((s) => s.users === 0 && s.conversion === null)).toBe(true);
-    expect(oldest.steps.slice(0, 3).map((s) => s.conversion)).toEqual([null, 1, 0]);
+    expect(latest?.steps.map((s) => s.users)).toEqual([4, 3, 3, 0, 0, 1, 0]);
+    expect(latest?.steps.map((s) => s.conversion)).toEqual([null, 0.75, 1, 0, null, null, 0]);
+    expect(empty?.steps.every((s) => s.users === 0 && s.conversion === null)).toBe(true);
+    expect(oldest?.steps.slice(0, 3).map((s) => s.conversion)).toEqual([null, 1, 0]);
     expect(total.map((s) => s.users)).toEqual([6, 5, 3, 0, 0, 1, 0]);
-    expect(total[1].conversion).toBeCloseTo(5 / 6);
+    expect(total[1]?.conversion).toBeCloseTo(5 / 6);
   });
 
   it("queries the last 12 weeks with bound parameters", async () => {
@@ -72,7 +73,7 @@ describe("funnel report math", () => {
     expect(report.since.toISOString()).toBe("2026-09-14T00:00:00.000Z");
     expect(report.until.toISOString()).toBe("2026-12-07T00:00:00.000Z");
     expect(report.cohorts).toHaveLength(12);
-    const sql = vi.mocked(db.$queryRaw).mock.calls[0][0] as unknown as { values: unknown[] };
+    const sql = vi.mocked(db.$queryRaw).mock.calls[0]?.[0] as unknown as { values: unknown[] };
     expect(sql.values).toEqual(["2026-09-14T00:00:00.000", "2026-12-07T00:00:00.000"]);
   });
 });

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { required } from "@/lib/invariant";
 
 // Guards WCAG 2.4.7 / 1.4.11 (A11Y-10): keyboard focus is a solid 2px outline in --c-focus that stands
 // at least 3:1 off every surface, and no component swaps it for a faint ring.
@@ -16,14 +17,15 @@ const light = tokens(":root");
 const dark = { ...light, ...tokens(':root[data-theme="dark"]') };
 
 function luminance(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => {
+  const channel = (i: number) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
 }
 function ratio(a: string, b: string) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  const [la, lb] = [luminance(a), luminance(b)];
+  const [hi, lo] = la >= lb ? [la, lb] : [lb, la];
   return (hi + 0.05) / (lo + 0.05);
 }
 
@@ -45,7 +47,7 @@ describe("focus indicators", () => {
   ])("%s theme", (_theme, t) => {
     it.each(["canvas", "surface", "sunken", "input", "accent-soft"])("--c-focus is at least 3:1 on %s", (bg) => {
       expect(t[bg], bg).toBeDefined();
-      expect(ratio(t.focus, t[bg])).toBeGreaterThanOrEqual(3);
+      expect(ratio(required(t.focus, "focus"), required(t[bg], bg))).toBeGreaterThanOrEqual(3);
     });
   });
 

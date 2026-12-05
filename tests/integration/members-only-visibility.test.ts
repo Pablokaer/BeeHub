@@ -193,14 +193,14 @@ describe("redactPeople", () => {
     const at = new Date();
     const out = redactPeople(null, { at, list: [{ author: person("MEMBERS") }, { author: person("PUBLIC") }, { author: person() }] });
     expect(out.at).toBe(at);
-    expect(out.list[0].author).toEqual({
+    expect(out.list[0]?.author).toEqual({
       id: "u1",
       username: "",
       status: "ACTIVE",
       skills: [],
       profile: { displayName: HIDDEN_PERSON_NAME, headline: null, avatarKey: null, avatarArt: null, showLocation: false, availability: [], visibility: "MEMBERS" },
     });
-    expect(out.list[1].author).toEqual(person("PUBLIC"));
-    expect(out.list[2].author.username).toBe("");
+    expect(out.list[1]?.author).toEqual(person("PUBLIC"));
+    expect(out.list[2]?.author.username).toBe("");
   });
 });

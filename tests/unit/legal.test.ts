@@ -22,7 +22,7 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 describe("legal document versions", () => {
   it("exports a version and an ISO effective date for both texts", () => {
-    for (const [version, date] of [[TERMS_VERSION, TERMS_EFFECTIVE_DATE], [PRIVACY_VERSION, PRIVACY_EFFECTIVE_DATE]]) {
+    for (const [version, date] of [[TERMS_VERSION, TERMS_EFFECTIVE_DATE], [PRIVACY_VERSION, PRIVACY_EFFECTIVE_DATE]] as const) {
       expect(version).toMatch(/\S/);
       expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(Number.isNaN(Date.parse(date))).toBe(false);

@@ -33,7 +33,7 @@ async function sentMail({ where }: { where: { to: string; kind: string } }) {
 
 function tokenFrom(text: string) {
   const m = text.match(/token=([A-Za-z0-9_-]+)/);
-  if (!m) throw new Error("no token in email");
+  if (!m?.[1]) throw new Error("no token in email");
   return decodeURIComponent(m[1]);
 }
 

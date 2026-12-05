@@ -14,7 +14,7 @@ const NOW = new Date("2026-12-04T10:15:30.000Z");
 
 const testTask = (name: string, run: () => Promise<unknown> = async () => "ok"): ScheduledTask => ({ name, everyMs: HOUR, description: name, run });
 /** Queue handlers that run `scheduled-task` jobs against `schedule` instead of the real one. */
-const handlersFor = (schedule: ScheduledTask[], heartbeatMs?: number): JobHandlers => ({ ...jobHandlers, "scheduled-task": (p, ctx) => runScheduledJob(p, ctx, { schedule, heartbeatMs }) });
+const handlersFor = (schedule: ScheduledTask[], heartbeatMs?: number): JobHandlers => ({ ...jobHandlers, "scheduled-task": (p, ctx) => runScheduledJob(p, ctx, { schedule, ...(heartbeatMs === undefined ? {} : { heartbeatMs }) }) });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Advisory locks held in the test database (scheduled task locks are the only ones the app takes); other databases' are ignored. */
 async function advisoryLocks() {

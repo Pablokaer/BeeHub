@@ -14,7 +14,7 @@ const REASON = "Ticket #TEST0001: lost device and codes; replied to the address 
 
 function tokenFrom(text: string) {
   const m = text.match(/token=([A-Za-z0-9_-]+)/);
-  if (!m) throw new Error("no token in email");
+  if (!m?.[1]) throw new Error("no token in email");
   return decodeURIComponent(m[1]);
 }
 

@@ -11,6 +11,7 @@ import { updateProfile } from "@/server/profiles";
 import { getStorage } from "@/server/storage";
 import { searchPosts } from "@/server/search";
 import { createUser, deleteAccountNow, drainJobs, resetDb, type TestUser } from "../helpers";
+import { at } from "@/lib/invariant";
 
 const PASSWORD = "correct horse battery";
 const IP = "203.0.113.77";
@@ -22,7 +23,7 @@ async function upload(owner: TestUser, sourceKey?: string) {
   const key = `2026/erasure-test-${String(seq).padStart(4, "0")}-${Math.random().toString(36).slice(2, 10)}.webp`;
   await getStorage().put(key, Buffer.from(`image ${key}`), { contentType: "image/webp" });
   if (sourceKey) await getStorage().put(sourceKey, Buffer.from("original"), { contentType: "image/webp" });
-  await db.mediaAsset.create({ data: { ownerId: owner.id, key, sourceKey, mimeType: "image/webp", sizeBytes: 10 } });
+  await db.mediaAsset.create({ data: { ownerId: owner.id, key, sourceKey: sourceKey ?? null, mimeType: "image/webp", sizeBytes: 10 } });
   return key;
 }
 
@@ -44,10 +45,10 @@ async function tablesContaining(needle: string) {
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   const hits: Record<string, number> = {};
   for (const { tablename } of tables) {
-    const [{ n }] = await db.$queryRawUnsafe<{ n: number }[]>(
+    const { n } = at(await db.$queryRawUnsafe<{ n: number }[]>(
       `SELECT COUNT(*)::int AS n FROM "public"."${tablename}" t WHERE strpos(lower(t::text), lower($1)) > 0`,
       needle,
-    );
+    ), 0);
     if (n > 0) hits[tablename] = n;
   }
   return hits;
@@ -136,7 +137,7 @@ describe("account deletion erases personal data (PRIV-02)", () => {
     // Scan every column that references a user: only anonymous tombstone links may remain.
     const remaining: string[] = [];
     for (const { table, column } of await userColumns()) {
-      const [{ n }] = await db.$queryRawUnsafe<{ n: number }[]>(`SELECT COUNT(*)::int AS n FROM "public"."${table}" WHERE "${column}" = $1`, dora.id);
+      const { n } = at(await db.$queryRawUnsafe<{ n: number }[]>(`SELECT COUNT(*)::int AS n FROM "public"."${table}" WHERE "${column}" = $1`, dora.id), 0);
       if (n > 0) remaining.push(`${table}.${column}`);
     }
     // Audit entries (the security record, without IPs), the report she filed (without its text), the

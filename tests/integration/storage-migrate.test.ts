@@ -20,7 +20,7 @@ describe("media migration between storages", () => {
   afterEach(() => rm(dir, { recursive: true, force: true }));
 
   const asset = async (ownerId: string, key: string, sourceKey?: string) =>
-    db.mediaAsset.create({ data: { ownerId, key, sourceKey, mimeType: "image/webp", sizeBytes: 1 } });
+    db.mediaAsset.create({ data: { ownerId, key, sourceKey: sourceKey ?? null, mimeType: "image/webp", sizeBytes: 1 } });
 
   it("copies referenced files once, skips copies of the same size and reports missing files", async () => {
     const owner = await createUser();

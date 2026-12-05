@@ -70,14 +70,14 @@ describe("moderation", () => {
     const [queued] = await listReports(mod);
     // No page to open for a private message: the preview names both sides and the time it was sent.
     const sent = m.createdAt.toISOString().slice(0, 16).replace("T", " ");
-    expect(queued.target).toMatchObject({ title: `Private message from @msg-author to @reporter, sent ${sent} UTC`, body: "Buy cheap followers!", href: null, status: "PUBLISHED" });
+    expect(queued?.target).toMatchObject({ title: `Private message from @msg-author to @reporter, sent ${sent} UTC`, body: "Buy cheap followers!", href: null, status: "PUBLISHED" });
     await resolveReport(mod, r.id, "remove_content");
     expect(await db.message.findUnique({ where: { id: m.id } })).toBeNull();
     const [done] = await listReports(mod, "ACTIONED");
-    expect(done.target.status).toBe("DELETED");
+    expect(done?.target.status).toBe("DELETED");
     // The removed message is shown from its evidence, with the same context as before.
-    expect(done.target).toMatchObject({ title: `Private message from @msg-author to @reporter, sent ${sent} UTC`, body: "Buy cheap followers!", fromEvidence: true });
-    expect(done.resolvedBy?.username).toBe(mod.username);
+    expect(done?.target).toMatchObject({ title: `Private message from @msg-author to @reporter, sent ${sent} UTC`, body: "Buy cheap followers!", fromEvidence: true });
+    expect(done?.resolvedBy?.username).toBe(mod.username);
   });
 
   it("previews every kind of reported item and removes or restores it", async () => {
@@ -380,7 +380,7 @@ describe("MOD-01: notices and appeals", () => {
     await expect(resolveAppeal(author, appeal.id, "overturn")).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(resolveAppeal(mod, appeal.id, "overturn")).rejects.toMatchObject({ code: "FORBIDDEN" }); // made the decision
     const [listed] = await listAppeals(mod2);
-    expect(listed.decisionReason).toBe("Looks like spam");
+    expect(listed?.decisionReason).toBe("Looks like spam");
 
     await resolveAppeal(mod2, appeal.id, "uphold", "It is promotional spam.");
     expect((await db.post.findUniqueOrThrow({ where: { id: p.id } })).status).toBe("REMOVED");

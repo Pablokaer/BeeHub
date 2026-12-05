@@ -9,6 +9,7 @@ import {
 } from "@/server/security/spam";
 import { RATE_RULES } from "@/server/security/rate-limit";
 import { createUser, resetDb, withRecentTwoFactor, type TestUser } from "../helpers";
+import { at } from "@/lib/invariant";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
 const links = (n: number) => Array.from({ length: n }, (_, i) => `https://example.com/page-${i}`).join(" ");
@@ -182,8 +183,8 @@ describe("spam score and automatic reports", () => {
     const reports = await db.report.findMany();
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ targetType: "POST", targetId: first.id, automatic: true });
-    expect(reports[0].details).toContain(second.id);
-    expect(reports[0].details).toContain(third.id);
+    expect(reports[0]?.details).toContain(second.id);
+    expect(reports[0]?.details).toContain(third.id);
     // A member's report is never mistaken for an automatic one, even once its reporter is gone.
     const reporter = await createUser();
     await db.report.create({ data: { reporterId: reporter.id, targetType: "POST", targetId: first.id, reason: "SPAM", details: `${AUTO_REPORT_PREFIX} lookalike` } });
@@ -204,7 +205,7 @@ describe("spam score and automatic reports", () => {
     const reports = await db.report.findMany();
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ targetType: "USER", targetId: author.id });
-    expect(reports[0].details).toContain(spam.id);
+    expect(reports[0]?.details).toContain(spam.id);
   });
 
   it("flags the sender, not the private message, when the same text goes to many conversations", async () => {
@@ -217,9 +218,9 @@ describe("spam score and automatic reports", () => {
     const reports = await db.report.findMany();
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ targetType: "USER", targetId: sender.id, reporterId: null, automatic: true, reason: "SPAM" });
-    expect(reports[0].details).not.toContain(text);
-    expect(reports[0].evidence).toMatchObject({ authorId: sender.id });
-    expect(JSON.stringify(reports[0].evidence)).not.toContain(text);
+    expect(at(reports, 0).details).not.toContain(text);
+    expect(reports[0]?.evidence).toMatchObject({ authorId: sender.id });
+    expect(JSON.stringify(at(reports, 0).evidence)).not.toContain(text);
 
     // A further copy doesn't open a second report while the first is open.
     const conv = await startConversation(sender, (await createUser()).id);

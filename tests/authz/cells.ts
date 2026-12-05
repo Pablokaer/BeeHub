@@ -32,7 +32,7 @@ export function interpretCell(raw: string): Expectation {
   if (text.startsWith("—")) return { kind: "na" };
   const m = LEAD.exec(text);
   if (!m || CONDITIONAL.test(text)) return { kind: "custom" };
-  const token = m[1];
+  const token = m[1] ?? "";
   const rest = text.slice(token.length).replace(/UNV: (A\*|A|V)/, "");
   const known = token === "A*" || token === "NE" || token === "UI" || /A\*|\bNE\b|F-\d{2}/.test(rest);
   const u = /UNV: (A\*|A|V)/.exec(text);
@@ -40,6 +40,6 @@ export function interpretCell(raw: string): Expectation {
     kind: "code",
     code: toCode(token),
     known,
-    ...(u ? { unv: { code: toCode(u[1]), known: u[1] === "A*" } } : {}),
+    ...(u?.[1] ? { unv: { code: toCode(u[1]), known: u[1] === "A*" } } : {}),
   };
 }

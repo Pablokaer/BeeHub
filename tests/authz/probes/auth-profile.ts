@@ -2,6 +2,7 @@
 import { expect } from "vitest";
 import { NextRequest } from "next/server";
 import { db } from "@/server/db";
+import { required } from "@/lib/invariant";
 import {
   authenticate, changeEmail, changePassword, createSession, deactivateAccount, listSessions, requestAccountDeletion, requestPasswordReset,
   resendVerification, resetPassword, revokeOtherSessions, revokeSession, signup, verifyEmail, viewerFromSessionToken,
@@ -198,7 +199,7 @@ const auth: ProbeTable = {
     },
   },
 };
-for (const id of ["AUTH-10", "AUTH-11", "AUTH-14", "AUTH-15", "AUTH-16", "AUTH-17", "AUTH-18", "AUTH-19", "AUTH-21"]) auth[id].subjects = { [SELF]: ["SELF"] };
+for (const id of ["AUTH-10", "AUTH-11", "AUTH-14", "AUTH-15", "AUTH-16", "AUTH-17", "AUTH-18", "AUTH-19", "AUTH-21"]) required(auth[id], id).subjects = { [SELF]: ["SELF"] };
 
 // ───────────── §2 PROF ─────────────
 
@@ -363,7 +364,7 @@ const profile: ProbeTable = {
         expect(await inPeopleSearch("ANON", { searchable: false })).toBe(false);
         expect(await inPeopleSearch("ANON", { visibility: "MEMBERS" })).toBe(false);
       },
-      ...Object.fromEntries([["MBR", ["MBR"]], ["SELF", ["SELF"]], ["STAFF", ["MOD", "ADMIN"]]].map(([col, keys]) => [col as string, async () => {
+      ...Object.fromEntries(([["MBR", ["MBR"]], ["SELF", ["SELF"]], ["STAFF", ["MOD", "ADMIN"]]] as [string, string[]][]).map(([col, keys]) => [col, async () => {
         for (const k of keys) {
           expect(await inPeopleSearch(k, { visibility: "MEMBERS" }), k).toBe(true);
           expect(await inPeopleSearch(k, { searchable: false }), k).toBe(false);

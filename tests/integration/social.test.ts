@@ -14,6 +14,7 @@ import { getPublicProfile } from "@/server/profiles";
 import { fileReport, listReports, resolveReport } from "@/server/moderation";
 import { createUser, drainJobs, resetDb, setSkills, viewerOf, withRecentTwoFactor } from "../helpers";
 import { createOpportunity } from "@/server/opportunities";
+import { required } from "@/lib/invariant";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
 
@@ -26,7 +27,7 @@ describe("Scenario D: connections and follows", () => {
     const c = await createUser({ username: "cleo" });
     await sendConnectionRequest(a, b.id, "Hi Ben!");
     await expect(sendConnectionRequest(a, b.id)).rejects.toMatchObject({ code: "CONFLICT" });
-    expect((await listConnectionRequests(b)).incoming[0].user.username).toBe("anna");
+    expect((await listConnectionRequests(b)).incoming[0]?.user.username).toBe("anna");
     expect(await db.notification.count({ where: { userId: b.id, type: "CONNECTION_REQUEST" } })).toBe(1);
     await expect(respondToConnectionRequest(a, b.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" }); // requester can't accept
     await respondToConnectionRequest(b, a.id, true);
@@ -98,7 +99,7 @@ describe("network lists", () => {
       others.push(u);
     }
     // Inactive members and pending requests are not listed.
-    await db.user.update({ where: { id: others[6].id }, data: { status: "SUSPENDED" } });
+    await db.user.update({ where: { id: required(others[6], "seventh connection").id }, data: { status: "SUSPENDED" } });
     const pending = await createUser({ name: "Aaron" });
     await db.connection.create({ data: { ...pair(owner.id, pending.id), requesterId: pending.id } });
 
@@ -111,22 +112,26 @@ describe("network lists", () => {
     const seen: string[] = [];
     let after: string | undefined;
     for (let i = 0; i < 5; i++) {
-      const page = await listConnections(owner, owner.id, { after, take: 2 });
+      const page = await listConnections(owner, owner.id, { take: 2, ...(after === undefined ? {} : { after }) });
       expect(page).not.toBeNull();
-      seen.push(...page!.items.map((u) => u.id));
-      if (!page!.nextCursor) break;
-      after = page!.nextCursor;
+      if (!page) throw new Error("connections should be listed");
+      seen.push(...page.items.map((u) => u.id));
+      if (!page.nextCursor) break;
+      after = page.nextCursor;
     }
     expect(seen).toEqual(expected);
     expect(await connectionCount(owner.id)).toBe(6); // matches the listed members: no pending or inactive ones
 
     // A garbled cursor starts from the top instead of failing.
     const first = await listConnections(owner, owner.id, { after: "not-a-cursor", take: 2 });
-    expect(first!.items.map((u) => u.id)).toEqual(expected.slice(0, 2));
+    expect(first?.items.map((u) => u.id)).toEqual(expected.slice(0, 2));
   });
 
   it("computes mutual connections in SQL", async () => {
-    const [a, b, m1, m2, m3, onlyA] = await Promise.all(["A", "B", "Mia", "Leo", "Kai", "Solo"].map((name) => createUser({ name })));
+    const [a, b, m1, m2, m3, onlyA] = await Promise.all([
+      createUser({ name: "A" }), createUser({ name: "B" }), createUser({ name: "Mia" }),
+      createUser({ name: "Leo" }), createUser({ name: "Kai" }), createUser({ name: "Solo" }),
+    ]);
     for (const m of [m1, m2, m3]) {
       await connect(a, m);
       await connect(b, m);
@@ -252,7 +257,7 @@ describe("Scenario F: posts and interactions", () => {
     expect(nested.parentId).toBe(c1.id); // one-level threading
     const thread = await listComments(viewerOf(owner), update.id);
     expect(thread).toHaveLength(1);
-    expect(thread[0].replies).toHaveLength(2);
+    expect(thread[0]?.replies).toHaveLength(2);
     expect(await db.notification.count({ where: { userId: ana.id, type: "COMMENT_REPLY" } })).toBe(2);
 
     // Share and quote.
@@ -279,8 +284,8 @@ describe("Scenario F: posts and interactions", () => {
     await createPost(stranger, post("Random thoughts from a stranger"));
     const fp = await createPost(friend, post("Update from my friend"));
     const feed = await getFeed(viewerOf(me));
-    expect(feed.items[0].post.id).toBe(fp.id);
-    expect(feed.items[0].reason).toBe("From your network");
+    expect(feed.items[0]?.post.id).toBe(fp.id);
+    expect(feed.items[0]?.reason).toBe("From your network");
     expect(feed.items).toHaveLength(2);
     const latest = await getFeed(viewerOf(me), { mode: "latest" });
     expect(latest.items.map((i) => i.post.id)).toEqual([fp.id]);
@@ -439,7 +444,7 @@ describe("Scenario F: posts and interactions", () => {
         // Later pages continue after the last post shown, so a new post neither shifts nor repeats them.
         expect(seen).toEqual(expected);
         expect(seen).not.toContain(later.id);
-        expect((await getFeed(viewerOf(me), { mode: "latest" })).items[0].post.id).toBe(later.id);
+        expect((await getFeed(viewerOf(me), { mode: "latest" })).items[0]?.post.id).toBe(later.id);
       } finally {
         config.networkPerSourceMax = saved;
       }
@@ -540,12 +545,13 @@ describe("Scenario F: posts and interactions", () => {
     const author = await createUser({ name: "Ada Author", username: "ada" });
     const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const posts = await Promise.all(["one", "two", "three"].map((b) => createPost(author, post(`post ${b}`))));
-    const comment = await addComment(author, { postId: posts[0].id, body: "a comment" });
+    const [p0, p1] = [required(posts[0], "first post"), required(posts[1], "second post")];
+    const comment = await addComment(author, { postId: p0.id, body: "a comment" });
     const report = (targetType: "USER" | "POST" | "COMMENT" | "MESSAGE", targetId: string) =>
       db.report.create({ data: { targetType, targetId, reason: "SPAM" } });
     // Several reports per type, including two on the same post and one on a message that no longer exists.
     for (const p of posts) await report("POST", p.id);
-    await report("POST", posts[0].id);
+    await report("POST", p0.id);
     await report("COMMENT", comment.id);
     await report("USER", author.id);
     await report("MESSAGE", "gone");
@@ -565,16 +571,16 @@ describe("Scenario F: posts and interactions", () => {
       expect(calls.messageFindMany).toHaveBeenCalledTimes(1);
       for (const k of ["postFindUnique", "commentFindUnique", "userFindUnique", "messageFindUnique"] as const) expect(calls[k]).not.toHaveBeenCalled();
       // Duplicate targets are loaded once.
-      expect(calls.postFindMany.mock.calls[0][0]!.where!.id).toEqual({ in: posts.map((p) => p.id) });
+      expect(calls.postFindMany.mock.calls[0]?.[0]?.where?.id).toEqual({ in: posts.map((p) => p.id) });
     } finally {
       vi.restoreAllMocks();
     }
 
     expect(reports).toHaveLength(7);
-    const target = (type: string, id: string) => reports.find((r) => r.targetType === type && r.targetId === id)!.target;
-    expect(target("POST", posts[1].id)).toEqual({ title: "Post by @ada", body: "post two", href: `/posts/${posts[1].id}`, status: "PUBLISHED", fromEvidence: false });
-    expect(reports.filter((r) => r.targetId === posts[0].id).map((r) => r.target.body)).toEqual(["post one", "post one"]);
-    expect(target("COMMENT", comment.id)).toEqual({ title: "Comment by @ada", body: "a comment", href: `/posts/${posts[0].id}#c-${comment.id}`, status: "PUBLISHED", fromEvidence: false });
+    const target = (type: string, id: string) => required(reports.find((r) => r.targetType === type && r.targetId === id), `${type} ${id} report`).target;
+    expect(target("POST", p1.id)).toEqual({ title: "Post by @ada", body: "post two", href: `/posts/${p1.id}`, status: "PUBLISHED", fromEvidence: false });
+    expect(reports.filter((r) => r.targetId === p0.id).map((r) => r.target.body)).toEqual(["post one", "post one"]);
+    expect(target("COMMENT", comment.id)).toEqual({ title: "Comment by @ada", body: "a comment", href: `/posts/${p0.id}#c-${comment.id}`, status: "PUBLISHED", fromEvidence: false });
     expect(target("USER", author.id)).toEqual({ title: "Ada Author", body: null, href: "/u/ada", status: "ACTIVE", fromEvidence: false });
     expect(target("MESSAGE", "gone")).toEqual({ title: "Deleted message", body: null, href: null, status: "DELETED", fromEvidence: false });
   });
