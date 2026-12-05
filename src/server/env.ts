@@ -23,6 +23,17 @@ export function originOf(url: string): string | null {
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
+  // Whether search engines may index this deployment. Set it to false on staging and previews: robots.txt
+  // then disallows everything, the sitemap is empty and every page answers `X-Robots-Tag: noindex`.
+  // Parsed exactly like deploy/Caddyfile and the compose default read it, so the app and Caddy never disagree:
+  // unset or empty means true, the literal `false` means false, and anything else fails at startup.
+  SITE_INDEXABLE: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z
+      .enum(["true", "false"], { message: "must be true or false (lower case, as deploy/Caddyfile matches it)" })
+      .optional()
+      .transform((v) => v !== "false"),
+  ),
   // Extra origins (comma-separated, e.g. preview deployments) accepted by the CSRF origin check besides APP_URL.
   ALLOWED_ORIGINS: z
     .string()

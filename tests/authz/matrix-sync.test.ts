@@ -16,8 +16,8 @@ describe("authorization matrix data", () => {
   it("has every row of §1–§19 with unique ids", () => {
     const ids = MATRIX.map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(218); // 214 at the baseline audit, + MOD-13..15 (#169), + EP-09 (#183)
-    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBe(1233);
+    expect(ids.length).toBe(220); // 214 at the baseline audit, + MOD-13..15 (#169), + EP-06..07 (#180), + EP-09 (#183)
+    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBe(1237);
   });
 
   it("links every referenced finding to a tracking issue", () => {

@@ -29,6 +29,8 @@ import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as healthLiveRoute } from "@/app/api/health/live/route";
 import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import sitemap from "@/app/sitemap";
+import { getPublicOpportunityCard, getPublicProjectCard } from "@/server/seo";
 import { POST as emailEventsRoute } from "@/app/api/webhooks/email-events/route";
 import { POST as emailProviderRoute } from "@/app/api/webhooks/email-events/[provider]/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
@@ -403,6 +405,38 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+  // Public by design, and the same for everyone: "A" when the public project is listed and the private one
+  // is not, even for the private project's own owner.
+  "EP-06": {
+    run: async (k) => {
+      const pub = await mkProject();
+      const priv = await mkProject({ visibility: "PRIVATE" });
+      await signIn(k === "ANON" ? null : priv.OWN);
+      try {
+        const urls = (await sitemap()).map((e) => e.url);
+        const has = (slug: string) => urls.some((u) => u.endsWith(`/p/${slug}`));
+        return has(pub.project.slug) && !has(priv.project.slug) ? "A" : "D";
+      } finally {
+        jar.clear();
+      }
+    },
+  },
+  "EP-07": {
+    run: async (k) => {
+      const pub = await mkProject();
+      const priv = await mkProject({ visibility: "PRIVATE" });
+      const open = await mkOpportunity({ createdById: pub.OWN.id, projectId: pub.project.id });
+      const hidden = await mkOpportunity({ createdById: priv.OWN.id, projectId: priv.project.id });
+      await signIn(k === "ANON" ? null : priv.OWN);
+      try {
+        const shown = !!(await getPublicProjectCard(pub.project.slug)) && !!(await getPublicOpportunityCard(open.id));
+        const leaked = !!(await getPublicProjectCard(priv.project.slug)) || !!(await getPublicOpportunityCard(hidden.id));
+        return shown && !leaked ? "A" : "D";
+      } finally {
+        jar.clear();
+      }
+    },
+  },
   "EP-09": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },
 };
 
