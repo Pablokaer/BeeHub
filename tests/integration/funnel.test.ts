@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
+import { logger } from "@/server/logger";
 import { signup, verifyEmail } from "@/server/auth/service";
 import { createProject } from "@/server/projects";
 import { createOpportunity, setOpportunityStatus } from "@/server/opportunities";
@@ -101,11 +102,12 @@ describe("activation funnel events", () => {
 
   it("never fails the user's action when recording fails", async () => {
     const owner = await createUser();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // Spy on the logger, not console: the test env sets LOG_LEVEL=error, which drops warn lines.
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     vi.spyOn(db.funnelEvent, "createMany").mockRejectedValue(new Error("boom"));
     const project = await createProject(owner, projectInput("still-works"));
     expect(project.slug).toBe("still-works");
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("funnel.record_failed"));
+    expect(warn).toHaveBeenCalledWith("funnel.record_failed", expect.objectContaining({ type: "PROJECT_CREATED" }));
     expect(await db.project.count({ where: { slug: "still-works" } })).toBe(1);
   });
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildFunnelCohorts, funnelReport, isProfileComplete, recordFunnelEvent, startOfUtcWeek } from "@/server/funnel";
 import { db } from "@/server/db";
+import { logger } from "@/server/logger";
 
 vi.mock("@/server/db", () => ({ db: { funnelEvent: { createMany: vi.fn() }, $queryRaw: vi.fn() } }));
 const actor = (role: "USER" | "MODERATOR" | "ADMIN", twoFactorVerifiedAt: Date | null = new Date()) => ({ id: "member-a", username: "ana", role, status: "ACTIVE" as const, emailVerified: true, twoFactorVerifiedAt });
@@ -15,12 +16,13 @@ describe("recording funnel events", () => {
   });
 
   it("logs a warning instead of failing when the insert fails", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // Spy on the logger, not console: the test env sets LOG_LEVEL=error, which drops warn lines.
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     vi.mocked(db.funnelEvent.createMany).mockRejectedValue(new Error("db down"));
     await expect(recordFunnelEvent("member-a", "PROJECT_CREATED")).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("funnel.record_failed"));
+    expect(warn).toHaveBeenCalledWith("funnel.record_failed", expect.objectContaining({ type: "PROJECT_CREATED" }));
     // No user identifier in the log line.
-    expect(warn.mock.calls[0][0]).not.toContain("member-a");
+    expect(JSON.stringify(warn.mock.calls[0][1])).not.toContain("member-a");
     warn.mockRestore();
   });
 });
