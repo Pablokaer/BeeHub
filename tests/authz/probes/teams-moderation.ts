@@ -29,6 +29,9 @@ import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as healthLiveRoute } from "@/app/api/health/live/route";
 import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import { POST as cspReportRoute } from "@/app/api/csp-report/route";
+import sitemap from "@/app/sitemap";
+import { getPublicOpportunityCard, getPublicProjectCard } from "@/server/seo";
 import { POST as emailEventsRoute } from "@/app/api/webhooks/email-events/route";
 import { POST as emailProviderRoute } from "@/app/api/webhooks/email-events/[provider]/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
@@ -241,19 +244,22 @@ const moderation: ProbeTable = {
     },
   },
   "MOD-05": {
-    // "suspend_user" on a POST report removes the post and leaves its author active;
-    // "restore" on an owner-archived project makes it ACTIVE.
+    // "suspend_user" on a POST report is refused and changes nothing; "restore" never
+    // reactivates an owner-archived project (MOD-01).
     run: async (k) => {
       const a = await staffOrMember(k);
       const author = await mkUser();
       const p = await mkPost({ authorId: author.id });
-      await resolveReport(a, (await openReport("POST", p.id)).id, "suspend_user");
-      const postRemoved = (await db.post.findUniqueOrThrow({ where: { id: p.id } })).status === "REMOVED";
+      const postReport = await openReport("POST", p.id);
+      const wrongType = await act(() => resolveReport(a, postReport.id, "suspend_user"));
+      const postLive = (await db.post.findUniqueOrThrow({ where: { id: p.id } })).status === "PUBLISHED";
       const authorActive = (await db.user.findUniqueOrThrow({ where: { id: author.id } })).status === "ACTIVE";
       const L = await mkProject({ status: "ARCHIVED" });
-      await resolveReport(a, (await openReport("PROJECT", L.project.id, true)).id, "restore");
-      const reactivated = (await db.project.findUniqueOrThrow({ where: { id: L.project.id } })).status === "ACTIVE";
-      return postRemoved && authorActive && reactivated ? "A" : "N";
+      const r = await openReport("PROJECT", L.project.id, true);
+      await db.report.update({ where: { id: r.id }, data: { status: "ACTIONED" } });
+      const archivedRestore = await act(() => resolveReport(a, r.id, "restore"));
+      const stillArchived = (await db.project.findUniqueOrThrow({ where: { id: L.project.id } })).status === "ARCHIVED";
+      return wrongType === "D" && archivedRestore === "D" && postLive && authorActive && stillArchived ? "A" : "N";
     },
   },
   ...Object.fromEntries(([["MOD-06", "USER"], ["MOD-07", "MODERATOR"], ["MOD-08", "ADMIN"]] as const).map(([id, role]) => [id, {
@@ -276,8 +282,8 @@ const moderation: ProbeTable = {
     run: async (k) => {
       const a = await staffOrMember(k);
       const t = await mkUser({ status: "DEACTIVATED" });
-      await setUserSuspended(a, t.id, false);
-      return (await db.user.findUniqueOrThrow({ where: { id: t.id } })).status === "ACTIVE" ? "A" : "N";
+      const outcome = await act(() => setUserSuspended(a, t.id, false));
+      return (await db.user.findUniqueOrThrow({ where: { id: t.id } })).status === "ACTIVE" ? "A" : outcome;
     },
   },
   "MOD-11": { gate: { page: () => ModerationPage(pageProps()) }, run: async (k) => act(async () => listAuditLog(await staffOrMember(k))) },
@@ -400,6 +406,49 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+  // Public by design, and the same for everyone: "A" when the public project is listed and the private one
+  // is not, even for the private project's own owner.
+  "EP-06": {
+    run: async (k) => {
+      const pub = await mkProject();
+      const priv = await mkProject({ visibility: "PRIVATE" });
+      await signIn(k === "ANON" ? null : priv.OWN);
+      try {
+        const urls = (await sitemap()).map((e) => e.url);
+        const has = (slug: string) => urls.some((u) => u.endsWith(`/p/${slug}`));
+        return has(pub.project.slug) && !has(priv.project.slug) ? "A" : "D";
+      } finally {
+        jar.clear();
+      }
+    },
+  },
+  "EP-07": {
+    run: async (k) => {
+      const pub = await mkProject();
+      const priv = await mkProject({ visibility: "PRIVATE" });
+      const open = await mkOpportunity({ createdById: pub.OWN.id, projectId: pub.project.id });
+      const hidden = await mkOpportunity({ createdById: priv.OWN.id, projectId: priv.project.id });
+      await signIn(k === "ANON" ? null : priv.OWN);
+      try {
+        const shown = !!(await getPublicProjectCard(pub.project.slug)) && !!(await getPublicOpportunityCard(open.id));
+        const leaked = !!(await getPublicProjectCard(priv.project.slug)) || !!(await getPublicOpportunityCard(hidden.id));
+        return shown && !leaked ? "A" : "D";
+      } finally {
+        jar.clear();
+      }
+    },
+  },
+  "EP-08": {
+    run: async (k) => {
+      await db.rateLimit.deleteMany({ where: { key: { startsWith: "cspReport" } } });
+      const req = new NextRequest("http://localhost/api/csp-report", {
+        method: "POST",
+        headers: { "content-type": "application/csp-report" },
+        body: JSON.stringify({ "csp-report": { "document-uri": "http://localhost/feed", "blocked-uri": "inline", "violated-directive": "script-src" } }),
+      });
+      return (await routeAs(k, () => cspReportRoute(req))).status === 204 ? "A" : "D";
+    },
+  },
   "EP-09": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },
 };
 

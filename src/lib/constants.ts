@@ -222,7 +222,11 @@ export const notificationTypeLabels: Labels<NotificationType> = {
   PARTNERSHIP_REQUEST: "Partnership requests",
   PARTNERSHIP_ACCEPTED: "Accepted partnerships",
   ENTITY_UPDATE: "Updates from projects and organizations you follow",
+  MODERATION_NOTICE: "Moderation decisions about your account or content",
 };
+
+/** Moderation notices are always delivered, so members can't switch them off. */
+export const configurableNotificationTypes = (Object.keys(notificationTypeLabels) as NotificationType[]).filter((t) => t !== "MODERATION_NOTICE");
 
 export const PAGE_SIZE = 20;
 

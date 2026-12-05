@@ -19,6 +19,7 @@ With `NODE_ENV=production` (the Docker image sets it), the app server and the wo
 | `MAIL_STORE_BODIES` | Must not be on: it stores live verification and reset links in the outbox (local development only). |
 | `STORAGE_DRIVER=s3` | Needs `S3_BUCKET` and `S3_REGION`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` both set or both empty (the AWS SDK default credential chain). |
 | `S3_SECRET_ACCESS_KEY` | When set: not a placeholder (`minioadmin`, `your-...`, an example key, ...). No length rule, because providers issue keys of different lengths. |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Both set (bot challenge on) or both empty (off). The secret must not be a placeholder or one of Cloudflare's published test keys (`1x0000…AA` always passes). |
 | `CSP_REPORT_ONLY` | `true`, `false` or empty. Anything else is refused, because only `true` switches to report-only and a typo would silently change the policy mode. `true` is allowed for the staged rollout. |
 | `DATABASE_URL` | Always required. |
 | `DATABASE_POOL_MAX`, `DATABASE_*_TIMEOUT_MS` | Checked in every environment: pool size 1 to 100, timeouts whole milliseconds (0 leaves the server default). |
@@ -76,7 +77,7 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 6. Run the worker image (`ghcr.io/<owner>/beehub-worker:sha-<short>`, the same tag as the app; `npm run worker` outside Docker) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
 7. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
 8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
-9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
+9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests. Leave `SITE_INDEXABLE` unset (indexable) in production; set `SITE_INDEXABLE=false` on staging and previews.
 10. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
 11. **(human)** First admin. Sign up through the app with the operator's address and verify it, then run the bootstrap bundled in the deployed worker image (`dist/admin-bootstrap.cjs`; the image has no sources or `tsx`, so not `npm run admin:bootstrap`), with the app's environment and `DATABASE_URL` (the app role, not the migration role). On the VPS stack ([vps.md](deploy/vps.md#9-create-the-first-admin)):
     ```

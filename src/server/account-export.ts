@@ -46,7 +46,7 @@ export async function exportAccountData(actor: Actor) {
       id: true, email: true, pendingEmail: true, username: true, role: true, status: true,
       createdAt: true, updatedAt: true, emailVerifiedAt: true, lastLoginAt: true,
       termsVersion: true, termsAcceptedAt: true, privacyVersion: true, privacyAcceptedAt: true, ageConfirmedAt: true, ageConfirmedMinimum: true,
-      deletionScheduledFor: true,
+      deletionScheduledFor: true, suspendedAt: true, suspensionReason: true,
       handle: { select: { handle: true } },
       profile: true,
       skills: { select: { kind: true, tag: { select: { name: true } } } },
@@ -96,6 +96,8 @@ export async function exportAccountData(actor: Actor) {
       },
       notifications: { select: { id: true, type: true, text: true, href: true, readAt: true, emailStatus: true, createdAt: true } },
       reportsFiled: { select: { id: true, targetType: true, targetId: true, reason: true, details: true, status: true, createdAt: true, resolvedAt: true } },
+      // The user's appeals of moderation decisions, with the reviewer's note but not who reviewed them.
+      appeals: { select: { id: true, targetType: true, targetId: true, message: true, status: true, createdAt: true, resolvedAt: true, resolutionNote: true } },
       sessions: { select: { createdAt: true, lastSeenAt: true, expiresAt: true, ip: true, userAgent: true } },
       // What the user did (sign-ins, password changes, ...), with the IP, browser and request id it came from.
       auditLogs: { orderBy: { createdAt: "asc" }, select: { action: true, entityType: true, entityId: true, ip: true, userAgent: true, requestId: true, createdAt: true } },

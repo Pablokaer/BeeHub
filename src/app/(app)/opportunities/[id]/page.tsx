@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 import { CalendarClock, Pencil, Users } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
-import { getOpportunity } from "@/server/opportunities";
+import { getOpportunity, isOpportunityVisibleToOutsider } from "@/server/opportunities";
 import { suggestCandidatesFor } from "@/server/matching";
 import { listPublishIdentities } from "@/server/authz";
 import { canMessage } from "@/server/messaging";
@@ -26,6 +26,7 @@ import { ownerOf } from "@/components/opportunity-card";
 import { MaybeLink } from "@/components/person-link";
 import { ReportButton } from "@/components/report-dialog";
 import { ApplyForm } from "./apply-form";
+import { entityMetadata, excerpt, NOINDEX } from "@/lib/seo";
 
 // Shared by generateMetadata and the page, so the opportunity loads once per request.
 const loadOpportunity = cache(getOpportunity);
@@ -33,7 +34,17 @@ const loadOpportunity = cache(getOpportunity);
 export async function generateMetadata({ params }: PageProps<"/opportunities/[id]">): Promise<Metadata> {
   const { id } = await params;
   const data = await loadOpportunity(await getViewer(), id);
-  return { title: data?.opportunity.title ?? "Opportunity" };
+  if (!data) return { title: "Opportunity", robots: NOINDEX };
+  const { opportunity: o, accepting } = data;
+  return entityMetadata({
+    title: o.title,
+    description: excerpt(o.description),
+    path: `/opportunities/${o.id}`,
+    // Indexed while an anonymous visitor can see it and it still takes applications: drafts, removed,
+    // closed and expired opportunities, and those of private or inactive owners, are not.
+    indexable: accepting && (await isOpportunityVisibleToOutsider(null, o)),
+    image: "segment",
+  });
 }
 
 export default async function OpportunityPage({ params }: PageProps<"/opportunities/[id]">) {

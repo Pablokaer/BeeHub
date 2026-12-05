@@ -1,5 +1,6 @@
 import "server-only";
 import type { ReportReason, ReportStatus, ReportTarget, SiteRole } from "@/generated/prisma/enums";
+import { reportReasonLabels } from "@/lib/constants";
 import { db } from "./db";
 import { audit } from "./audit";
 import { captureEvidence, captureMissingEvidence, privateMessageTitle, readEvidence } from "./moderation-evidence";
@@ -7,6 +8,8 @@ import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, Vali
 import { rateLimit } from "./security/rate-limit";
 import { hasRecentTwoFactor, isStaff, type Actor, type RequestContext } from "./auth/types";
 import { lockCredentials, revokeOtherSessions } from "./auth/service";
+import { cancelQueuedEmails, queueEmail } from "./mail/outbox";
+import { flushInlineJobs } from "./jobs/queue";
 import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
 import { getOrgRole, getProjectRole } from "./authz";
@@ -80,7 +83,7 @@ export async function fileReport(actor: Actor, input: { targetType: ReportTarget
 }
 
 /** Staff only, and only with a second factor entered recently in this session (SEC-09). */
-function assertStaff(actor: Actor) {
+export function assertStaff(actor: Actor) {
   if (!isStaff(actor)) throw new ForbiddenError();
   if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
 }
@@ -173,69 +176,232 @@ export async function listReports(actor: Actor, status: ReportStatus = "OPEN") {
 
 export type ModerationAction = "dismiss" | "remove_content" | "suspend_user" | "restore";
 
-/** Applies a moderation decision; the reported content becomes inaccessible publicly. */
+/**
+ * Applies a moderation decision. Removing or suspending closes every open report about the
+ * target; restoring reopens nothing, so new reports about the restored item stay queued.
+ */
 export async function resolveReport(actor: Actor, reportId: string, action: ModerationAction, note?: string) {
   assertStaff(actor);
   const r = await db.report.findUnique({ where: { id: reportId } });
   if (!r) throw new NotFoundError();
+  if (action === "restore" ? r.status !== "ACTIONED" : r.status !== "OPEN") {
+    throw new ConflictError(action === "restore" ? "Only actioned reports can be restored." : "This report was already resolved.");
+  }
+  await assertNotInvolved(actor, r.targetType, r.targetId, r.reporterId);
   if (action !== "dismiss") {
     // Reports filed before evidence was kept get a copy before the content changes or is deleted.
     await captureMissingEvidence(r.targetType, r.targetId);
-    await applyAction(actor, r.targetType, r.targetId, action);
+    await applyAction(actor, r.targetType, r.targetId, action, note ?? reportReasonLabels[r.reason]);
   }
-  await db.report.updateMany({
-    where: { targetType: r.targetType, targetId: r.targetId, status: "OPEN" },
-    data: { status: action === "dismiss" ? "DISMISSED" : "ACTIONED", resolvedById: actor.id, resolvedAt: new Date(), resolutionNote: note ?? null },
-  });
+  if (action !== "restore") {
+    await db.report.updateMany({
+      where: { targetType: r.targetType, targetId: r.targetId, status: "OPEN" },
+      data: { status: action === "dismiss" ? "DISMISSED" : "ACTIONED", resolvedById: actor.id, resolvedAt: new Date(), resolutionNote: note ?? null },
+    });
+  }
   await audit({ actorId: actor.id, action: `moderation.${action}`, entityType: r.targetType, entityId: r.targetId, metadata: { reportId, note: note ?? null } });
 }
 
-async function applyAction(actor: Actor, type: ReportTarget, id: string, action: ModerationAction) {
-  const restore = action === "restore";
+// ───────────── Decisions, notices and rank ─────────────
+
+const RANK: Record<SiteRole, number> = { USER: 0, MODERATOR: 1, ADMIN: 2 };
+
+/** The targets each action may be applied to; the moderation console offers the same choices. */
+const ACTION_TARGETS: Record<Exclude<ModerationAction, "dismiss">, readonly ReportTarget[]> = {
+  remove_content: ["POST", "COMMENT", "PROJECT", "ORGANIZATION", "OPPORTUNITY", "MESSAGE"],
+  suspend_user: ["USER"],
+  restore: ["USER", "POST", "COMMENT", "PROJECT", "ORGANIZATION", "OPPORTUNITY"],
+};
+
+const DEFAULT_REASON = "A violation of our community guidelines";
+
+/** Ends a moderator's reason with exactly one full stop, so notices never read "spam..". */
+const asSentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+
+export type TargetInfo = { ownerId: string | null; status: string; noun: string; href: string };
+
+/** The member a decision about this target affects (the account itself, or the author/owner) and where it lives. */
+export async function targetInfo(type: ReportTarget, id: string): Promise<TargetInfo | null> {
   switch (type) {
-    case "POST":
-      await db.post.updateMany({ where: { id, status: { not: "DELETED" } }, data: { status: restore ? "PUBLISHED" : "REMOVED" } });
-      return;
-    case "COMMENT":
-      await db.comment.updateMany({ where: { id, status: { not: "DELETED" } }, data: { status: restore ? "PUBLISHED" : "REMOVED" } });
-      return;
-    case "PROJECT":
-      await db.project.update({ where: { id }, data: { status: restore ? "ACTIVE" : "REMOVED" } });
-      if (!restore) await db.opportunity.updateMany({ where: { projectId: id, status: "OPEN" }, data: { status: "CLOSED", closedAt: new Date() } });
-      return;
-    case "ORGANIZATION":
-      await db.organization.update({ where: { id }, data: { status: restore ? "ACTIVE" : "REMOVED" } });
-      return;
-    case "OPPORTUNITY":
-      await db.opportunity.update({ where: { id }, data: { status: restore ? "CLOSED" : "REMOVED" } });
-      return;
-    case "MESSAGE":
-      if (!restore) await db.message.delete({ where: { id } }).catch(() => undefined);
-      return;
-    case "USER":
-      await setUserSuspended(actor, id, !restore);
-      return;
+    case "USER": {
+      const u = await db.user.findUnique({ where: { id }, select: { status: true } });
+      return u && { ownerId: id, status: u.status, noun: "account", href: "/feed" };
+    }
+    case "POST": {
+      const p = await db.post.findUnique({ where: { id }, select: { authorId: true, status: true } });
+      return p && { ownerId: p.authorId, status: p.status, noun: "post", href: `/posts/${id}` };
+    }
+    case "COMMENT": {
+      const c = await db.comment.findUnique({ where: { id }, select: { authorId: true, status: true, postId: true } });
+      return c && { ownerId: c.authorId, status: c.status, noun: "comment", href: `/posts/${c.postId}#c-${id}` };
+    }
+    case "PROJECT": {
+      const p = await db.project.findUnique({ where: { id }, select: { createdById: true, status: true, slug: true } });
+      return p && { ownerId: p.createdById, status: p.status, noun: "project", href: `/p/${p.slug}` };
+    }
+    case "ORGANIZATION": {
+      const o = await db.organization.findUnique({ where: { id }, select: { createdById: true, status: true, slug: true } });
+      return o && { ownerId: o.createdById, status: o.status, noun: "organization", href: `/o/${o.slug}` };
+    }
+    case "OPPORTUNITY": {
+      const o = await db.opportunity.findUnique({ where: { id }, select: { createdById: true, status: true } });
+      return o && { ownerId: o.createdById, status: o.status, noun: "opportunity", href: `/opportunities/${id}` };
+    }
+    case "MESSAGE": {
+      const m = await db.message.findUnique({ where: { id }, select: { senderId: true, conversationId: true } });
+      return m && { ownerId: m.senderId, status: "PUBLISHED", noun: "message", href: `/messages/${m.conversationId}` };
+    }
   }
 }
 
-export async function setUserSuspended(actor: Actor, userId: string, suspended: boolean) {
+/**
+ * Staff can't decide about themselves: reports they filed, their own account or content, projects
+ * and organizations they belong to, or conversations they take part in. Another moderator must.
+ */
+export async function assertNotInvolved(actor: Actor, type: ReportTarget, id: string, reporterId?: string | null) {
+  if (reporterId && reporterId === actor.id) throw new ForbiddenError("You filed this report, so another moderator has to handle it.");
+  const info = await targetInfo(type, id);
+  let involved = info?.ownerId === actor.id;
+  if (!involved && type === "PROJECT") {
+    involved = !!(await db.projectMember.findUnique({ where: { projectId_userId: { projectId: id, userId: actor.id } }, select: { userId: true } }));
+  }
+  if (!involved && type === "ORGANIZATION") {
+    involved = !!(await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: id, userId: actor.id } }, select: { userId: true } }));
+  }
+  if (!involved && type === "MESSAGE") {
+    const m = await db.message.findUnique({ where: { id }, select: { conversation: { select: { participants: { where: { userId: actor.id }, select: { userId: true } } } } } });
+    involved = !!m?.conversation.participants.length;
+  }
+  if (involved) throw new ForbiddenError("This involves you or your content, so another moderator has to handle it.");
+}
+
+/**
+ * Tells a member about a decision that affects them. Always delivered (members can't opt out)
+ * and queued for the email digest; the moderator stays anonymous.
+ */
+export async function moderationNotice(userId: string, text: string, href: string) {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { status: true } });
+  if (!user || user.status === "DELETED") return;
+  await db.notification.create({ data: { userId, type: "MODERATION_NOTICE", href, text: text.slice(0, 280), emailStatus: "QUEUED" } });
+}
+
+export const appealHref = (type: ReportTarget, id: string) => `/appeal?type=${type}&id=${encodeURIComponent(id)}`;
+
+/** Appeals still waiting about a target are settled once it has been restored. */
+async function closeOpenAppeals(actor: Actor, type: ReportTarget, id: string) {
+  await db.appeal.updateMany({
+    where: { targetType: type, targetId: id, status: "OPEN" },
+    data: { status: "OVERTURNED", resolvedById: actor.id, resolvedAt: new Date(), resolutionNote: "Restored by a moderator." },
+  });
+}
+
+/**
+ * Changes the target exactly as the action says, after checking that the action fits the target
+ * type and its current status, then notifies the affected member.
+ */
+export async function applyAction(actor: Actor, type: ReportTarget, id: string, action: Exclude<ModerationAction, "dismiss">, reason: string | null) {
   assertStaff(actor);
-  const target = await db.user.findUnique({ where: { id: userId }, select: { role: true, status: true } });
+  if (!ACTION_TARGETS[action].includes(type)) throw new ValidationError("That action doesn't apply to this kind of report.");
+  if (type === "USER") return setUserSuspended(actor, id, action === "suspend_user", reason ?? undefined);
+  const restore = action === "restore";
+  const info = await targetInfo(type, id);
+  if (!info) throw new NotFoundError();
+  const why = asSentence(reason ?? DEFAULT_REASON);
+  if (type === "MESSAGE") {
+    // Messages are deleted outright, so there is nothing left to appeal.
+    const { count } = await db.message.deleteMany({ where: { id } });
+    if (count !== 1) throw new ConflictError("This message was already removed.");
+    if (info.ownerId) await moderationNotice(info.ownerId, `A message you sent was removed by our moderators. Reason: ${why}`, "/messages");
+    return;
+  }
+  if (!(await changeStatus(type, id, restore))) {
+    throw new ConflictError(restore ? "Only removed content can be restored." : "This content was already removed or deleted.");
+  }
+  if (restore) await closeOpenAppeals(actor, type, id);
+  if (!info.ownerId) return;
+  if (restore) await moderationNotice(info.ownerId, `Your ${info.noun} was restored after a moderation review.`, info.href);
+  else await moderationNotice(info.ownerId, `Your ${info.noun} was removed by our moderators. Reason: ${why} Open this notice to appeal.`, appealHref(type, id));
+}
+
+/** Moves content between its live status and REMOVED, only from the expected prior status. */
+async function changeStatus(type: Exclude<ReportTarget, "USER" | "MESSAGE">, id: string, restore: boolean) {
+  switch (type) {
+    case "POST":
+      return (await db.post.updateMany({ where: { id, status: restore ? "REMOVED" : "PUBLISHED" }, data: { status: restore ? "PUBLISHED" : "REMOVED" } })).count === 1;
+    case "COMMENT":
+      return (await db.comment.updateMany({ where: { id, status: restore ? "REMOVED" : "PUBLISHED" }, data: { status: restore ? "PUBLISHED" : "REMOVED" } })).count === 1;
+    case "PROJECT": {
+      const { count } = await db.project.updateMany({ where: { id, status: restore ? "REMOVED" : { in: ["ACTIVE", "ARCHIVED"] } }, data: { status: restore ? "ACTIVE" : "REMOVED" } });
+      if (count === 1 && !restore) await db.opportunity.updateMany({ where: { projectId: id, status: "OPEN" }, data: { status: "CLOSED", closedAt: new Date() } });
+      return count === 1;
+    }
+    case "ORGANIZATION":
+      return (await db.organization.updateMany({ where: { id, status: restore ? "REMOVED" : { in: ["ACTIVE", "ARCHIVED"] } }, data: { status: restore ? "ACTIVE" : "REMOVED" } })).count === 1;
+    case "OPPORTUNITY":
+      return (await db.opportunity.updateMany({ where: { id, status: restore ? "REMOVED" : { not: "REMOVED" } }, data: { status: restore ? "CLOSED" : "REMOVED" } })).count === 1;
+  }
+}
+
+/**
+ * Suspends or reinstates an account. A suspension records who imposed it and their role, and
+ * only the same or a higher rank can lift it. Only ACTIVE accounts (or ones whose deletion is
+ * pending) can be suspended, and lifting returns them to ACTIVE (or to DEACTIVATED while a
+ * deletion is pending), so a self-deactivated account is never reactivated here. The member is
+ * emailed an appeal link, since a suspended account can't sign in.
+ */
+export async function setUserSuspended(actor: Actor, userId: string, suspended: boolean, reason?: string) {
+  assertStaff(actor);
+  if (userId === actor.id) throw new ForbiddenError("You can't change your own account status.");
+  const target = await db.user.findUnique({
+    where: { id: userId },
+    select: { role: true, status: true, email: true, suspendedByRole: true, deletionScheduledFor: true },
+  });
   if (!target || target.status === "DELETED") throw new NotFoundError();
   if (target.role === "ADMIN" || (target.role === "MODERATOR" && actor.role !== "ADMIN")) throw new ForbiddenError("You can't suspend this account.");
-  // Under the account's lock, like sign-in, restore and erasure, so none of them interleaves with this change.
-  await db.$transaction(async (tx) => {
-    await lockCredentials(tx, userId);
-    if (suspended) {
-      await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" } }, data: { status: "SUSPENDED" } });
+  if (suspended) {
+    // A self-deactivated account has nothing to suspend, unless its deletion is pending: its owner could still sign in to cancel it.
+    if (target.status === "DEACTIVATED" && !target.deletionScheduledFor) throw new ConflictError("This account is deactivated, so there's nothing to suspend.");
+    // Under the account's lock, like sign-in, restore and erasure, so none of them interleaves with this change.
+    const done = await db.$transaction(async (tx) => {
+      await lockCredentials(tx, userId);
+      const { count } = await tx.user.updateMany({
+        where: { id: userId, OR: [{ status: "ACTIVE" }, { status: "DEACTIVATED", deletionScheduledFor: { not: null } }] },
+        data: { status: "SUSPENDED", suspendedById: actor.id, suspendedByRole: actor.role, suspendedAt: new Date(), suspensionReason: reason ?? null },
+      });
+      if (count !== 1) return false;
       await tx.session.deleteMany({ where: { userId } });
-      return;
+      await tx.authToken.deleteMany({ where: { userId, type: "APPEAL" } });
+      // The notice carries a one-time appeal link (APPEAL token), issued when the email is sent.
+      await queueEmail(tx, { kind: "suspension-notice", to: target.email, userId });
+      return true;
+    });
+    if (!done) throw new ConflictError("This account is already suspended.");
+    await flushInlineJobs();
+  } else {
+    if (target.status !== "SUSPENDED") throw new ConflictError("This account isn't suspended.");
+    // Suspensions from before roles were recorded count as an administrator's.
+    if (RANK[actor.role] < RANK[target.suspendedByRole ?? "ADMIN"]) {
+      throw new ForbiddenError("An administrator suspended this account, so only an administrator can lift the suspension.");
     }
-    // An account whose deletion is pending goes back to DEACTIVATED: it stays hidden until it is erased or its owner restores it.
-    await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" }, deletionScheduledFor: null }, data: { status: "ACTIVE" } });
-    await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" }, deletionScheduledFor: { not: null } }, data: { status: "DEACTIVATED" } });
+    const lifted = { suspendedById: null, suspendedByRole: null, suspendedAt: null, suspensionReason: null };
+    const done = await db.$transaction(async (tx) => {
+      await lockCredentials(tx, userId);
+      // An account whose deletion is pending goes back to DEACTIVATED: it stays hidden until it is erased or its owner restores it.
+      const active = await tx.user.updateMany({ where: { id: userId, status: "SUSPENDED", deletionScheduledFor: null }, data: { status: "ACTIVE", ...lifted } });
+      const pending = await tx.user.updateMany({ where: { id: userId, status: "SUSPENDED", deletionScheduledFor: { not: null } }, data: { status: "DEACTIVATED", ...lifted } });
+      if (active.count + pending.count !== 1) return false;
+      await tx.authToken.deleteMany({ where: { userId, type: "APPEAL" } });
+      await cancelQueuedEmails(tx, userId, ["suspension-notice", "appeal-upheld"]);
+      return true;
+    });
+    if (!done) throw new ConflictError("This account isn't suspended.");
+    await closeOpenAppeals(actor, "USER", userId);
+    await moderationNotice(userId, "Your account was reinstated after a moderation review.", "/feed");
+  }
+  await audit({
+    actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId,
+    metadata: { reason: reason ?? null, role: actor.role },
   });
-  await audit({ actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId });
 }
 
 /**
