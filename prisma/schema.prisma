@@ -556,6 +556,7 @@ model Profile {
 
   @@index([displayName])
   @@index([searchVector], type: Gin)
+  @@index([updatedAt, userId])
 }
 
 model Experience {
@@ -701,6 +702,7 @@ model Organization {
 
   @@index([status])
   @@index([type])
+  @@index([updatedAt, id])
 }
 
 model OrganizationMember {
@@ -760,6 +762,7 @@ model Project {
   @@index([stage])
   @@index([organizationId])
   @@index([createdAt])
+  @@index([updatedAt, id])
 }
 
 model ProjectMember {

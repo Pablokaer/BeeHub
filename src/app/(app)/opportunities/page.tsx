@@ -4,7 +4,7 @@ import { getViewer } from "@/server/auth/viewer";
 import { searchOpportunities } from "@/server/search";
 import { resultCountLabel } from "@/lib/pagination";
 import { collaborationLabels, enumKeys, experienceLabels, opportunityCategoryLabels, workModeLabels } from "@/lib/constants";
-import { bool, enumList, list, page, str, type SP } from "@/lib/search-params";
+import { bool, cursor, enumList, list, page, str, type SP } from "@/lib/search-params";
 import { OpportunityCard } from "@/components/opportunity-card";
 import { FilterCheck, FilterGroup, FilterPanel, FilterRadio, FilterText } from "@/components/filters";
 import { PositionPicker } from "@/components/position-picker";
@@ -29,6 +29,8 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
     owner: (["project", "org", "person"] as const).find((o) => o === str(sp, "owner")),
     location: str(sp, "location"),
     sort: (["recent", "deadline", "match"] as const).find((s) => s === str(sp, "sort")) ?? "recent",
+    // Keyset cursor for "recent"/"deadline"; the in-memory "match" sort still pages by number.
+    cursor: cursor(sp),
     page: page(sp),
   };
   const results = await searchOpportunities(viewer, { ...f, sort: f.sort === "match" && !viewer ? "recent" : f.sort });
@@ -93,7 +95,7 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
         <section aria-label="Results" className="min-w-0">
           <form action="/opportunities" className="mb-3 flex flex-wrap items-center gap-2" role="search">
             {Object.entries(sp).map(([k, v]) =>
-              k === "q" || k === "sort" || k === "page" ? null : (Array.isArray(v) ? v : [v]).map((x, i) => (x ? <input key={`${k}-${i}`} type="hidden" name={k} value={x} /> : null)),
+              k === "q" || k === "sort" || k === "page" || k === "cursor" ? null : (Array.isArray(v) ? v : [v]).map((x, i) => (x ? <input key={`${k}-${i}`} type="hidden" name={k} value={x} /> : null)),
             )}
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
@@ -128,7 +130,7 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
               ))}
             </div>
           )}
-          <Pagination page={results.page} hasMore={results.hasMore} baseHref="/opportunities" params={sp} />
+          <Pagination page={results.page} hasMore={results.hasMore} nextCursor={results.nextCursor} baseHref="/opportunities" params={sp} />
         </section>
       </div>
     </div>
