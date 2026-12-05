@@ -2,7 +2,7 @@ import "server-only";
 import type { MemberRole } from "@/generated/prisma/enums";
 import { db, type Tx } from "./db";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
-import { isStaff, type Actor } from "./auth/types";
+import { hasStaffAccess, type Actor } from "./auth/types";
 
 /**
  * Centralized authorization. Every service mutation goes through these checks, so
@@ -98,7 +98,7 @@ export async function assertProjectPermission(actor: Actor, projectId: string, p
   if (!project || project.status === "REMOVED") throw new NotFoundError("Project not found.");
   const role = await getProjectRole(actor.id, projectId, tx);
   if (perm === "view") {
-    if (project.visibility === "PUBLIC" || role || isStaff(actor)) return role;
+    if (project.visibility === "PUBLIC" || role || hasStaffAccess(actor)) return role;
     throw new NotFoundError("Project not found.");
   }
   if (!hasRank(role, PROJECT_MIN[perm])) {

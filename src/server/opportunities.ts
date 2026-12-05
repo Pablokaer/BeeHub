@@ -9,11 +9,12 @@ import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, projectRoleHolders, resolveActingAs, isBlockedEitherWay } from "./authz";
 import { setOpportunityTags } from "./tags";
-import { explainMatch, notifyMatchingMembers } from "./matching";
-import { logger } from "./logger";
-import { opportunityCardSelect } from "./selects";
+import { explainMatch } from "./matching";
+import { enqueue, flushInlineJobs } from "./jobs/queue";
+import { opportunityCardSelect, personSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -97,6 +98,7 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
     });
     await setOpportunityTags(o.id, "SKILL", input.skills, tx);
     await setOpportunityTags(o.id, "TOPIC", input.topics, tx);
+    if (status === "OPEN") await enqueueMatching(tx, o.id, actor.id);
     return o;
   });
   await audit({ actorId: actor.id, action: "opportunity.created", entityType: "Opportunity", entityId: opp.id, metadata: { status } });
@@ -104,6 +106,12 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
   return opp;
 }
 
+/** Queues the match notifications in the transaction that publishes the opportunity (once per opportunity). */
+function enqueueMatching(tx: Tx, opportunityId: string, actorId: string) {
+  return enqueue("notify-matching-members", { opportunityId, actorId }, { tx, dedupeKey: `matching:${opportunityId}` });
+}
+
+/** After the first publish: the feed announcement, then the queued match notifications when jobs run inline. */
 async function afterPublish(actor: Actor, opportunityId: string, announce: boolean) {
   const o = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, select: { title: true, collaborationType: true, projectId: true, organizationId: true } });
   if (announce) {
@@ -118,12 +126,7 @@ async function afterPublish(actor: Actor, opportunityId: string, announce: boole
       },
     });
   }
-  try {
-    await notifyMatchingMembers(opportunityId, actor.id);
-  } catch (err) {
-    // Matching notifications are best-effort and must never block publishing.
-    logger.error("matching.notify_failed", { err, opportunityId });
-  }
+  await flushInlineJobs();
 }
 
 export async function updateOpportunity(actor: Actor, opportunityId: string, input: OpportunityInput) {
@@ -142,6 +145,7 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
     });
     await setOpportunityTags(opportunityId, "SKILL", input.skills, tx);
     await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx);
+    if (publishNow) await enqueueMatching(tx, opportunityId, actor.id);
   });
   await audit({ actorId: actor.id, action: "opportunity.updated", entityType: "Opportunity", entityId: opportunityId });
   if (publishNow) await afterPublish(actor, opportunityId, true);
@@ -165,16 +169,39 @@ export async function setOpportunityStatus(actor: Actor, opportunityId: string, 
     if (p.visibility === "PRIVATE" || p.status !== "ACTIVE") throw new ValidationError("The project must be public and active to reopen this opportunity.");
   }
   const firstPublish = o.status === "DRAFT" && status === "OPEN";
-  await db.opportunity.update({
-    where: { id: opportunityId },
-    data: {
-      status,
-      ...(status === "OPEN" ? { closedAt: null, ...(firstPublish ? { publishedAt: new Date() } : {}) } : {}),
-      ...(status === "CLOSED" || status === "FILLED" ? { closedAt: new Date() } : {}),
-    },
+  await db.$transaction(async (tx) => {
+    await tx.opportunity.update({
+      where: { id: opportunityId },
+      data: {
+        status,
+        ...(status === "OPEN" ? { closedAt: null, ...(firstPublish ? { publishedAt: new Date() } : {}) } : {}),
+        ...(status === "CLOSED" || status === "FILLED" ? { closedAt: new Date() } : {}),
+      },
+    });
+    if (firstPublish) await enqueueMatching(tx, opportunityId, actor.id);
   });
   await audit({ actorId: actor.id, action: "opportunity.status_changed", entityType: "Opportunity", entityId: opportunityId, metadata: { from: o.status, to: status } });
   if (firstPublish) await afterPublish(actor, opportunityId, true);
+}
+
+type OpportunityVisibilityRef = OpportunityOwnerRef & {
+  status: OpportunityStatus;
+  project: { visibility: string; status: string } | null;
+  organization: { status: string } | null;
+  createdBy: { status: string } | null;
+};
+
+/**
+ * Whether a non-manager, non-staff viewer may open an opportunity: published, owner visible,
+ * author not blocked. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export async function isOpportunityVisibleToOutsider(viewer: Pick<Viewer, "id"> | null, o: OpportunityVisibilityRef) {
+  if (o.status === "REMOVED" || o.status === "DRAFT") return false;
+  if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return false;
+  if (o.organization && o.organization.status !== "ACTIVE") return false;
+  if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return false;
+  if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return false;
+  return true;
 }
 
 /** Detail view. Non-managers only see published opportunities of visible owners. */
@@ -192,23 +219,17 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
       filledById: true,
       project: { select: { id: true, slug: true, name: true, logoKey: true, summary: true, stage: true, visibility: true, status: true } },
       organization: { select: { id: true, slug: true, name: true, logoKey: true, tagline: true, status: true } },
-      createdBy: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } } } },
+      createdBy: { select: personSelect },
     },
   });
   if (!o || o.status === "REMOVED") return null;
   const canManage = await canManageOpportunity(viewer, o);
-  if (!canManage && !isStaff(viewer)) {
-    if (o.status === "DRAFT") return null;
-    if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return null;
-    if (o.organization && o.organization.status !== "ACTIVE") return null;
-    if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return null;
-    if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return null;
-  }
+  if (!canManage && !hasStaffAccess(viewer) && !(await isOpportunityVisibleToOutsider(viewer, o))) return null;
   const [myApplication, match] = await Promise.all([
     viewer ? db.application.findUnique({ where: { opportunityId_applicantId: { opportunityId, applicantId: viewer.id } }, select: { id: true, status: true, createdAt: true } }) : null,
     viewer && !canManage ? explainMatch(viewer.id, opportunityId) : null,
   ]);
-  return { opportunity: o, canManage, accepting: isAcceptingApplications(o), myApplication, match };
+  return redactPeople(viewer, { opportunity: o, canManage, accepting: isAcceptingApplications(o), myApplication, match });
 }
 
 /** Opportunities the actor can manage: personal ones plus those of projects/orgs where they're editor+. */
@@ -248,8 +269,9 @@ export async function getOpportunityForEdit(actor: Actor, opportunityId: string)
   });
 }
 
-export async function latestOpportunities(take = 6) {
-  return db.opportunity.findMany({ where: publicOpportunityWhere(), orderBy: { publishedAt: "desc" }, take, select: opportunityCardSelect });
+export async function latestOpportunities(viewer: Viewer | null, take = 6) {
+  const rows = await db.opportunity.findMany({ where: publicOpportunityWhere(), orderBy: { publishedAt: "desc" }, take, select: opportunityCardSelect });
+  return redactPeople(viewer, rows);
 }
 
 export { assertOrgPermission, assertProjectPermission };

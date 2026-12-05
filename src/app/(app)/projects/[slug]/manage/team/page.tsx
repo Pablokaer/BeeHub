@@ -46,7 +46,7 @@ export default async function ProjectTeamPage({ params }: PageProps<"/projects/[
                     {m.opportunity && (
                       <>
                         {" · via "}
-                        <Link href={`/opportunities/${m.opportunity.id}`} className="hover:underline">
+                        <Link href={`/opportunities/${m.opportunity.id}`} className="link-subtle">
                           {m.opportunity.title}
                         </Link>
                       </>
