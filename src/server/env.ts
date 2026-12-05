@@ -22,6 +22,8 @@ const schema = z.object({
   DATABASE_IDLE_TX_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // Days a deleted account can still be restored (cancel link, or signing in) before it is erased.
+  ACCOUNT_DELETION_GRACE_DAYS: z.coerce.number().int().min(1).max(30).default(14),
   SMTP_URL: z.string().optional().default(""),
   MAIL_FROM: z.string().default("BeeHub <no-reply@collabhub.local>"),
   // "log" records emails in the outbox without sending (development and test environments).

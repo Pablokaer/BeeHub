@@ -34,6 +34,8 @@ enum SiteRole {
 enum AuthTokenType {
   EMAIL_VERIFY
   PASSWORD_RESET
+  /// Cancels a pending account deletion (link in the deletion email); expires with the grace period.
+  ACCOUNT_RESTORE
   /// Sent to the requested new address; confirming it applies the email change.
   EMAIL_CHANGE
   /// Sent to the previous address with an email-change notice; undoes the change and secures the account.
@@ -371,6 +373,14 @@ model User {
   status          UserStatus @default(ACTIVE)
   role            SiteRole   @default(USER)
   lastLoginAt     DateTime?
+  /// Versions of the Terms and Privacy Policy (src/lib/legal.ts) the member last accepted, and when.
+  termsVersion      String?
+  termsAcceptedAt   DateTime?
+  privacyVersion    String?
+  privacyAcceptedAt DateTime?
+  /// Deletion requested and pending: the account is DEACTIVATED until then, and erased by the
+  /// `erase-deleted-accounts` task once this time passes, unless the member cancels.
+  deletionScheduledFor DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
@@ -418,6 +428,7 @@ model User {
 
   @@index([status])
   @@index([createdAt])
+  @@index([deletionScheduledFor])
 }
 
 model Session {
@@ -1191,7 +1202,8 @@ model EmailOutbox {
   subject   String
   text      String
   /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest,
-  /// email-change-confirm, email-change-notice, email-in-use, email-change-reverted.
+  /// email-change-confirm, email-change-notice, email-in-use, email-change-reverted,
+  /// account-deletion, deletion-cancelled.
   kind      String
   /// Recipient account the template is rendered for.
   userId    String?
