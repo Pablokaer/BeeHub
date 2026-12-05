@@ -43,3 +43,8 @@ export async function sendEmail(email: OutgoingEmail) {
     });
   }
 }
+
+/** Most recent outbox rows, newest first (read by the development-only /dev/mailbox page). */
+export async function recentOutbox(take = 30) {
+  return db.emailOutbox.findMany({ orderBy: { createdAt: "desc" }, take });
+}

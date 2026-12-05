@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { db } from "@/server/db";
 import { getViewer } from "@/server/auth/viewer";
 import { env } from "@/server/env";
+import { recentOutbox } from "@/server/mail/mailer";
 import { timeAgo } from "@/lib/format";
 import { RichText } from "@/components/rich-text";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
@@ -16,7 +16,7 @@ export default async function DevMailboxPage() {
   if (env().NODE_ENV === "production") notFound();
   const viewer = await getViewer();
   if (!viewer || viewer.role !== "ADMIN") notFound();
-  const emails = await db.emailOutbox.findMany({ orderBy: { createdAt: "desc" }, take: 30 });
+  const emails = await recentOutbox();
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader eyebrow="Development only" title="Mailbox" description="Emails are stored here when no SMTP server is configured (SMTP_URL)." />

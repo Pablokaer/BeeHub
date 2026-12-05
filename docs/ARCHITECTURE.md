@@ -17,7 +17,7 @@ Browser ──► Next.js (App Router)
 
 **Rules of the codebase**
 
-- Pages, actions and route handlers never touch Prisma directly for writes; they call services in `src/server`.
+- Pages, actions and route handlers never touch Prisma directly; they call services in `src/server`. ESLint enforces it: under `src/app`, runtime imports of `@/server/db`, `@/generated/prisma/client` or `@prisma/client` are errors (type-only imports and the Prisma enums are allowed).
 - Services receive the acting user explicitly (`Actor`) instead of reading cookies, so they are testable without HTTP and authorization is always explicit.
 - Every service mutation checks permissions itself (`src/server/authz.ts`), regardless of what the UI shows.
 - Inputs are validated with zod schemas in `src/lib/validation.ts`, shared by forms and services.
