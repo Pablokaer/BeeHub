@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { tokenize } from "@/lib/text";
 import { db } from "../db";
 import { audit } from "../audit";
+import { captureEvidence } from "../moderation-evidence";
 import { logger } from "../logger";
 import { ConflictError, RateLimitError, ValidationError } from "../errors";
 import { isStaff, type Actor } from "../auth/types";
@@ -173,6 +174,7 @@ const MAX_AUTO_DETAILS = 2000;
  * Files an automatic SPAM report (`automatic: true`, no reporter) when the score reaches the threshold.
  * The queue holds at most one open automatic report per author: while one is open on their account or
  * any of their posts, a new hit on another target is appended to its details instead.
+ * A new report keeps a copy of the flagged content as evidence, like a member's report.
  * Never throws: a failed flag must not lose the user's content.
  */
 export async function flagIfSpam(target: { type: "POST" | "USER"; id: string }, authorId: string, input: SpamInput) {
@@ -194,8 +196,10 @@ export async function flagIfSpam(target: { type: "POST" | "USER"; id: string }, 
       }
       return { id: open.id };
     }
+    // Same staff-only copy of the content as a member's report keeps (MOD-02).
+    const evidence = await captureEvidence(target.type, target.id);
     const r = await db.report.create({
-      data: { reporterId: null, automatic: true, targetType: target.type, targetId: target.id, reason: "SPAM", details: `${AUTO_REPORT_PREFIX} ${line}` },
+      data: { reporterId: null, automatic: true, targetType: target.type, targetId: target.id, reason: "SPAM", details: `${AUTO_REPORT_PREFIX} ${line}`, evidence: evidence ?? undefined },
     });
     await audit({ actorId: null, action: "report.auto_filed", entityType: "Report", entityId: r.id, metadata: { targetType: target.type, targetId: target.id, score, reasons } });
     return r;

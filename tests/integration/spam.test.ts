@@ -168,6 +168,8 @@ describe("spam score and automatic reports", () => {
     const report = await db.report.findFirstOrThrow({ where: { targetType: "POST", targetId: spam.id } });
     expect(report).toMatchObject({ reporterId: null, automatic: true, reason: "SPAM", status: "OPEN" });
     expect(report.details).toMatch(new RegExp(`^${AUTO_REPORT_PREFIX}`));
+    // Like a member's report, the automatic one keeps a copy of the post as evidence.
+    expect(report.evidence).toMatchObject({ authorId: author.id, body: expect.stringContaining("Buy now") });
     expect(await db.auditLog.count({ where: { action: "report.auto_filed", entityId: report.id } })).toBe(1);
     expect((await listReports(mod)).map((r) => r.id)).toContain(report.id);
   });
@@ -216,6 +218,8 @@ describe("spam score and automatic reports", () => {
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ targetType: "USER", targetId: sender.id, reporterId: null, automatic: true, reason: "SPAM" });
     expect(reports[0].details).not.toContain(text);
+    expect(reports[0].evidence).toMatchObject({ authorId: sender.id });
+    expect(JSON.stringify(reports[0].evidence)).not.toContain(text);
 
     // A further copy doesn't open a second report while the first is open.
     const conv = await startConversation(sender, (await createUser()).id);

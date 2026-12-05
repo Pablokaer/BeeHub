@@ -7,6 +7,8 @@ import { haveApplicationRelation } from "./applications";
 import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
 import { accountTrust, assertContentCaps, contentHash, contentSignals, duplicateMessageCount, flagIfSpam, limitedAccountRateLimit } from "./security/spam";
+import { publishNewMessage } from "./realtime/message-hub";
+import type { MessageCursor } from "@/lib/message-cursor";
 import type { Actor } from "./auth/types";
 import type { UserStatus } from "@/generated/prisma/enums";
 
@@ -132,6 +134,8 @@ export async function sendMessage(actor: Actor, conversationId: string, body: st
   });
   // Private messages stay private: a suspected spammer is flagged as an account, not by message.
   await flagIfSpam({ type: "USER", id: actor.id }, actor.id, { ...signals, duplicates, trust });
+  // Committed: wake the open streams of this conversation (the payload is only the id).
+  await publishNewMessage(conversationId);
   // One unread notification per conversation is enough. It never quotes the message: notification
   // text is shown outside the conversation and mailed in digests, so private content stays here.
   const href = `/messages/${conversationId}`;
@@ -205,17 +209,48 @@ export async function markConversationRead(actor: Actor, conversationId: string)
   await db.notification.updateMany({ where: { userId: actor.id, type: "NEW_MESSAGE", href: `/messages/${conversationId}`, readAt: null }, data: { readAt: now } });
 }
 
-/** Messages newer than `after` (used by the conversation view's polling). */
-export async function messagesSince(actor: Actor, conversationId: string, after: Date) {
+export const MESSAGES_PAGE = 100;
+/**
+ * `createdAt` is stamped before the insert commits, so a message stamped earlier can commit
+ * after a later one the reader already passed. Each read therefore also re-reads this window
+ * behind the cursor; callers drop ids they already have.
+ */
+export const MESSAGES_OVERLAP_MS = 2_000;
+
+/**
+ * Messages after the (createdAt, id) cursor, oldest first (used by the conversation view's
+ * stream and polling), plus any in the overlap window behind it. A bare Date, or a cursor
+ * without an id, compares on createdAt only. Only messages past the cursor mark it read.
+ */
+export async function messagesSince(actor: Actor, conversationId: string, after: Date | MessageCursor) {
   await participantOrThrow(actor, conversationId);
-  const messages = await db.message.findMany({
-    where: { conversationId, createdAt: { gt: after } },
-    orderBy: { createdAt: "asc" },
-    take: 100,
-    select: { id: true, body: true, senderId: true, createdAt: true },
-  });
-  if (messages.some((m) => m.senderId !== actor.id)) await markConversationRead(actor, conversationId);
-  return messages;
+  const c = after instanceof Date ? { createdAt: after, id: null } : after;
+  const select = { id: true, body: true, senderId: true, createdAt: true } as const;
+  const orderBy = [{ createdAt: "asc" as const }, { id: "asc" as const }];
+  const [overlap, fresh] = await Promise.all([
+    c.createdAt.getTime() > 0
+      ? db.message.findMany({
+          where: {
+            conversationId,
+            createdAt: { gte: new Date(c.createdAt.getTime() - MESSAGES_OVERLAP_MS), lte: c.createdAt },
+            ...(c.id ? { NOT: { createdAt: c.createdAt, id: { gt: c.id } } } : {}),
+          },
+          orderBy,
+          take: MESSAGES_PAGE,
+          select,
+        })
+      : [],
+    db.message.findMany({
+      where: c.id
+        ? { conversationId, OR: [{ createdAt: { gt: c.createdAt } }, { createdAt: c.createdAt, id: { gt: c.id } }] }
+        : { conversationId, createdAt: { gt: c.createdAt } },
+      orderBy,
+      take: MESSAGES_PAGE,
+      select,
+    }),
+  ]);
+  if (fresh.some((m) => m.senderId !== actor.id)) await markConversationRead(actor, conversationId);
+  return [...overlap, ...fresh];
 }
 
 export async function unreadConversationCount(userId: string) {
