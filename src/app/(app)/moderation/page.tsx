@@ -3,9 +3,10 @@ import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 import { requireStaffPage } from "@/server/auth/viewer";
 import { backgroundJobsOverview, listAuditLog, listReports, moderationStats } from "@/server/moderation";
+import { listAppeals } from "@/server/appeals";
 import { reportReasonLabels } from "@/lib/constants";
 import { timeAgo } from "@/lib/format";
-import { resolveReportAction, revealAuditNetworkAction } from "@/app/actions/social";
+import { resolveAppealAction, resolveReportAction, revealAuditNetworkAction } from "@/app/actions/social";
 import { AuditNetwork } from "./audit-network";
 import { AUDIT_LOG_IP_RETENTION_DAYS } from "@/server/retention";
 import { ActionButton } from "@/components/ui/action-button";
@@ -19,7 +20,7 @@ const isAutoReport = (r: { automatic: boolean }) => r.automatic;
 
 export default async function ModerationPage({ searchParams }: PageProps<"/moderation">) {
   const sp = await searchParams;
-  const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : "open";
+  const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : sp.tab === "appeals" ? "appeals" : "open";
   // Staff only, with two-factor on and a code entered in the last few minutes (SEC-09).
   const viewer = await requireStaffPage(tab === "open" ? "/moderation" : `/moderation?tab=${tab}`);
   const stats = await moderationStats(viewer);
@@ -31,6 +32,7 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
         items={[
           { href: "/moderation", label: "Open reports", active: tab === "open", count: stats.open },
           { href: "/moderation?tab=resolved", label: "Resolved", active: tab === "resolved" },
+          { href: "/moderation?tab=appeals", label: "Appeals", active: tab === "appeals" },
           { href: "/moderation?tab=audit", label: "Audit log", active: tab === "audit" },
           { href: "/moderation?tab=jobs", label: "Background jobs", active: tab === "jobs" },
           ...(viewer.role === "ADMIN" ? [{ href: "/moderation/staff", label: "Staff" }] : []),
@@ -38,6 +40,8 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
       />
       {tab === "audit" ? (
         <Audit viewerPromise={viewer} />
+      ) : tab === "appeals" ? (
+        <Appeals viewer={viewer} />
       ) : tab === "jobs" ? (
         <BackgroundJobs viewer={viewer} />
       ) : (
@@ -107,6 +111,35 @@ async function Reports({ viewer, status }: { viewer: Parameters<typeof listRepor
               ) : null}
             </p>
           )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+async function Appeals({ viewer }: { viewer: Parameters<typeof listAppeals>[0] }) {
+  const appeals = await listAppeals(viewer);
+  if (appeals.length === 0) return <EmptyState icon={<ShieldCheck />} title="No appeals to review" />;
+  return (
+    <ul className="flex flex-col gap-3">
+      {appeals.map((a) => (
+        <li key={a.id} className="panel p-4">
+          <p className="text-sm font-semibold">
+            {a.targetType === "USER" ? "Account suspension" : `Removed ${a.target?.noun ?? "content"}`} · appeal by @{a.user.username}
+          </p>
+          <p className="text-xs text-muted">
+            {timeAgo(a.createdAt)} · current status {a.target?.status ?? "DELETED"}
+            {a.decisionReason ? ` · original reason: ${a.decisionReason}` : ""}
+          </p>
+          <p className="prose-plain mt-2 rounded-md bg-sunken p-2.5 text-[13px] text-ink-2">{a.message}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <ActionButton action={resolveAppealAction} fields={{ appealId: a.id, decision: "overturn" }} confirm="Reverse the decision?">
+              {a.targetType === "USER" ? "Lift suspension" : "Restore content"}
+            </ActionButton>
+            <ActionButton action={resolveAppealAction} fields={{ appealId: a.id, decision: "uphold" }}>
+              Keep decision
+            </ActionButton>
+          </div>
         </li>
       ))}
     </ul>
