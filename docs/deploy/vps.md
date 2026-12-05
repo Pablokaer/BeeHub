@@ -203,7 +203,7 @@ Fill in every value; the comments in each file say what it needs. The essentials
 
 - `IMAGE_REPO=ghcr.io/<owner>/beehub` (lower case), `DOMAIN`, `ACME_EMAIL`, and `APP_URL=https://<DOMAIN>`.
 - `DATABASE_URL` uses the **app** role; `.env.migrate` holds `MIGRATION_DATABASE_URL` for the **migration** role. Bundled: host `db`, port `5432`, database `collab_hub`, with the passwords from `.env.postgres`.
-- `TRUSTED_PROXY_HOPS=1` (Caddy). `TWO_FACTOR_ENCRYPTION_KEY`: keep a copy in your password manager; losing it voids every 2FA enrolment.
+- `TRUSTED_PROXY_HOPS=1` (Caddy). `TWO_FACTOR_ENCRYPTION_KEY`: keep a copy in your password manager; losing it voids every 2FA enrolment. Leave `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` empty; it is only for [rotating the key](../PRODUCTION.md#rotating-two_factor_encryption_key).
 - `SMTP_URL` and `MAIL_FROM` from your e-mail provider ([Production email](../../README.md#production-email)).
 - `CSP_REPORT_ONLY=true` for the first deploy only ([README](../../README.md#environment-variables), "Rolling out the Content Security Policy").
 - Never quote values and never put a `$` in one (URL-encode it as `%24`): Compose and `docker run --env-file` read the same file differently otherwise.
