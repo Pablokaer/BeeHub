@@ -7,6 +7,7 @@ import { isArtId } from "@/lib/art-catalog";
 import { ART_CONFLICT_MESSAGE } from "@/lib/validation";
 import { isBlockedEitherWay } from "./authz";
 import { setUserTags, TagUsageChanges } from "./tags";
+import { isProfileComplete, recordFunnelEvent } from "./funnel";
 import { invalidateUserMatchScores } from "./match-scores";
 import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
@@ -206,6 +207,7 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
     await invalidateUserMatchScores(actor.id, tx);
   });
   await tagUsage.apply();
+  if (isProfileComplete({ ...input, availability })) await recordFunnelEvent(actor.id, "PROFILE_COMPLETED");
 }
 
 export async function updatePrivacy(actor: Actor, input: z.infer<typeof privacySchema>) {
