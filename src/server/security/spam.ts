@@ -199,7 +199,7 @@ export async function flagIfSpam(target: { type: "POST" | "USER"; id: string }, 
     // Same staff-only copy of the content as a member's report keeps (MOD-02).
     const evidence = await captureEvidence(target.type, target.id);
     const r = await db.report.create({
-      data: { reporterId: null, automatic: true, targetType: target.type, targetId: target.id, reason: "SPAM", details: `${AUTO_REPORT_PREFIX} ${line}`, evidence: evidence ?? undefined },
+      data: { reporterId: null, automatic: true, targetType: target.type, targetId: target.id, reason: "SPAM", details: `${AUTO_REPORT_PREFIX} ${line}`, ...(evidence && { evidence }) },
     });
     await audit({ actorId: null, action: "report.auto_filed", entityType: "Report", entityId: r.id, metadata: { targetType: target.type, targetId: target.id, score, reasons } });
     return r;

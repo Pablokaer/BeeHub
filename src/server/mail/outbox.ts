@@ -25,6 +25,7 @@ import {
   suspensionNoticeTemplate,
   verifyEmailTemplate,
 } from "./templates";
+import { required } from "@/lib/invariant";
 
 /**
  * Asynchronous email (outbox + `send-email` job).
@@ -270,8 +271,9 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       if (items.length === 0) return null;
       // Bulk mail: one-click unsubscribe from every notification email (header and body), plus a link
       // per category in the body. Transactional kinds above get none of this.
-      const all = createUnsubscribeToken(row.userId, "ALL");
-      const categories = [...new Set(items.map((i) => i.type))].map((type) => ({ type, url: unsubscribePageUrl(createUnsubscribeToken(row.userId!, type)) }));
+      const userId = row.userId;
+      const all = createUnsubscribeToken(userId, "ALL");
+      const categories = [...new Set(items.map((i) => i.type))].map((type) => ({ type, url: unsubscribePageUrl(createUnsubscribeToken(userId, type)) }));
       const tpl = notificationDigestTemplate(nameOf(user), items, { all: unsubscribePageUrl(all), categories });
       return { ...tpl, headers: listUnsubscribeHeaders(all) };
     }
@@ -329,7 +331,7 @@ async function issueTokenAndRender(row: OutboxRow, userId: string, type: Emailed
     const user = await tx.user.findUnique({ where: { id: userId }, select: { ...userSelect, deletionScheduledFor: true, suspensionReason: true } });
     const target = user && tokenTarget(type, user, row.to);
     if (!user || !target) return null;
-    const expiresAt = type === "ACCOUNT_RESTORE" ? user.deletionScheduledFor! : new Date(Date.now() + TOKEN_TTL_MS[type]);
+    const expiresAt = type === "ACCOUNT_RESTORE" ? required(user.deletionScheduledFor, "account restore needs a scheduled deletion") : new Date(Date.now() + TOKEN_TTL_MS[type]);
     await tx.authToken.create({ data: { userId, type, tokenHash, email: target.email, expiresAt } });
     return { name: nameOf(user), newEmail: target.newEmail, expiresAt, reason: user.suspensionReason };
   });

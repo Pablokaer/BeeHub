@@ -4,6 +4,7 @@ import { db } from "../db";
 import { logger } from "../logger";
 import { getStorage } from "./index";
 import { InvalidStorageKeyError, type Storage } from "./types";
+import { at } from "@/lib/invariant";
 
 /**
  * An upload is only swept once it is this old, so a form that is still being filled in (the image is
@@ -64,7 +65,7 @@ export async function purgeOrphanMedia(options: { now?: Date; graceMs?: number; 
       WHERE m.id > ${after} AND m."createdAt" < ${cutoff} AND ${UNREFERENCED}
       ORDER BY m.id LIMIT ${batchSize}`;
     if (page.length === 0) break;
-    after = page[page.length - 1]!.id;
+    after = at(page, page.length - 1).id;
     // Re-checked in the DELETE itself, so an image attached since the SELECT is kept.
     const rows = await db.$queryRaw<SweptRow[]>`
       DELETE FROM "MediaAsset" m

@@ -4,6 +4,7 @@ import { db } from "./db";
 import { flushInlineJobs } from "./jobs/queue";
 import { queueEmail } from "./mail/outbox";
 import { logger } from "./logger";
+import { at } from "@/lib/invariant";
 
 export type DigestOptions = {
   /** Notifications read per batch; each batch is one short transaction. */
@@ -65,10 +66,14 @@ async function queueDigestBatch(cursor: Cursor | null, batchSize: number) {
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED`;
       if (head.length === 0) return null;
-      const last = head[head.length - 1]!;
+      const last = at(head, head.length - 1);
 
       const byUser = new Map<string, string[]>();
-      for (const n of head) (byUser.get(n.userId) ?? byUser.set(n.userId, []).get(n.userId)!).push(n.id);
+      for (const n of head) {
+        const ids = byUser.get(n.userId) ?? [];
+        byUser.set(n.userId, ids);
+        ids.push(n.id);
+      }
       // The rest of these users' unclaimed notifications, before or after this batch, join the same
       // digest: the oldest REST_PER_USER per user, so one huge backlog cannot build a giant claim.
       // Edge case: rows skipped here (over the cap, or locked by another transaction that then leaves
@@ -85,7 +90,7 @@ async function queueDigestBatch(cursor: Cursor | null, batchSize: number) {
           LIMIT ${REST_PER_USER}
           FOR UPDATE SKIP LOCKED
         ) n`;
-      for (const n of rest) byUser.get(n.userId)!.push(n.id);
+      for (const n of rest) byUser.get(n.userId)?.push(n.id);
 
       const users = await tx.user.findMany({
         where: { id: { in: [...byUser.keys()] } },

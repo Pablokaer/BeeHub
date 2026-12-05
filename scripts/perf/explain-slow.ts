@@ -17,7 +17,8 @@ import { PrismaClient } from "../../src/generated/prisma/client";
 const args = new Map(process.argv.slice(2).map((a): [string, string | undefined] => { const [k = "", v] = a.replace(/^--/, "").split("="); return [k, v]; }));
 const OUT = args.get("out") ?? "docs/audit/evidence/explain";
 const MIN_MS = Number(args.get("min-ms") ?? 50);
-const url = process.env.DATABASE_URL!;
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is required");
 
 type Captured = { label: string; sql: string; params: unknown[]; ms: number };
 const captured: Captured[] = [];
@@ -52,8 +53,8 @@ async function main() {
   await run("feed-latest-heavy", () => getFeed(heavy, { mode: "latest" }));
   currentLabel = "feed-latest-p20-walk";
   let latestP20: string | undefined;
-  for (let p = 1; p < 20; p++) latestP20 = (await getFeed(median, { mode: "latest", cursor: latestP20 })).nextCursor ?? undefined;
-  await run("feed-latest-p20", () => getFeed(median, { mode: "latest", cursor: latestP20 }));
+  for (let p = 1; p < 20; p++) latestP20 = (await getFeed(median, { mode: "latest", ...(latestP20 !== undefined && { cursor: latestP20 }) })).nextCursor ?? undefined;
+  await run("feed-latest-p20", () => getFeed(median, { mode: "latest", ...(latestP20 !== undefined && { cursor: latestP20 }) }));
   await run("feed-for-you-heavy", () => getFeed(heavy, { mode: "for-you" }));
   await run("search-posts-q", () => search.searchPosts(median, { q: "react" }));
   await run("search-posts-tag", () => search.searchPosts(median, { tag: "react" }));

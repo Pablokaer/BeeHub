@@ -2,18 +2,19 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MODELS, USER_FIELDS } from "@/server/account-export-policy";
+import { required } from "@/lib/invariant";
 
 /** Model name -> field names, read straight from the Prisma schema. */
 function schemaModels(): Map<string, string[]> {
   const schema = readFileSync(path.resolve(import.meta.dirname, "../../prisma/schema.prisma"), "utf8");
   const models = new Map<string, string[]>();
   for (const [, name, body] of schema.matchAll(/^model (\w+) \{([\s\S]*?)^\}/gm)) {
-    const fields = body
+    const fields = required(body, "model body")
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line && !line.startsWith("//") && !line.startsWith("@@"))
-      .map((line) => line.split(/\s+/)[0]);
-    models.set(name, fields);
+      .map((line) => required(line.split(/\s+/)[0], "field name"));
+    models.set(required(name, "model name"), fields);
   }
   return models;
 }

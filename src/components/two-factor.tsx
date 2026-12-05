@@ -9,7 +9,7 @@ import { Button } from "./ui/button";
 type Action = (prev: ActionState, formData: FormData) => Promise<ActionState>;
 
 /** Code field for authenticator apps: numeric keypad and one-time-code autofill (SMS-style suggestions). */
-export function OneTimeCodeInput({ recovery = false, autoFocus = false }: { recovery?: boolean; autoFocus?: boolean }) {
+export function OneTimeCodeInput({ recovery = false, autoFocus = false }: { recovery?: boolean | undefined; autoFocus?: boolean | undefined }) {
   return recovery ? (
     <Input name="code" type="text" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} required autoFocus={autoFocus} maxLength={40} className="font-mono" />
   ) : (
@@ -86,7 +86,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
 }
 
 /** Field wrapper for a code input, with the label and hint wired to it. */
-export function CodeField({ label, hint, recovery, autoFocus }: { label: string; hint?: ReactNode; recovery?: boolean; autoFocus?: boolean }) {
+export function CodeField({ label, hint, recovery, autoFocus }: { label: string; hint?: ReactNode; recovery?: boolean | undefined; autoFocus?: boolean | undefined }) {
   return (
     <Field label={label} name="code" hint={hint}>
       <OneTimeCodeInput recovery={recovery} autoFocus={autoFocus} />

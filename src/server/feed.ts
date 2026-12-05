@@ -23,10 +23,7 @@ export type FeedContext = {
   now: Date;
 };
 
-type CandidateRow = Omit<PostRow, "opportunity"> & {
-  tags: { tagId: string; tag: { name: string } }[];
-  opportunity: (Omit<NonNullable<PostRow["opportunity"]>, "tags"> & { tags: { tagId: string; kind: string; tag: { slug: string; name: string } }[] }) | null;
-};
+type CandidateRow = Prisma.PostGetPayload<{ select: typeof candidateSelect }>;
 export type Candidate = CandidateRow;
 
 export interface FeedRanker {
@@ -63,7 +60,7 @@ function profileMatch(p: Candidate, ctx: FeedContext): { score: number; reason: 
   const openOpportunity = p.opportunity?.status === "OPEN";
   const total = matches.reduce((n, m) => n + m.value, 0);
   const score = Math.min(total, cfg.cap) + (openOpportunity ? cfg.openOpportunity : 0);
-  const best = SOURCE_RANK.find((src) => matches.some((m) => m.source === src))!;
+  const best = SOURCE_RANK.find((src) => matches.some((m) => m.source === src)) ?? "skill";
   const names = matches
     .filter((m) => m.source === best)
     .sort((a, b) => b.value - a.value)
@@ -184,7 +181,7 @@ const networkOrgs = (v: string) => Prisma.sql`
   SELECT "organizationId" AS id FROM "Follow" WHERE "followerId" = ${v} AND status = 'ACTIVE' AND "organizationId" IS NOT NULL
   UNION SELECT "organizationId" FROM "OrganizationMember" WHERE "userId" = ${v}`;
 
-type Bounds = { since?: Date; until?: Date; before?: PostKey };
+type Bounds = { since?: Date | undefined; until?: Date | undefined; before?: PostKey | undefined };
 
 /** The author of `authorCol` is active and neither blocks nor is blocked by the viewer (see visiblePostWhere). */
 const visibleAuthorSql = (v: string, authorCol: Prisma.Sql) => Prisma.sql`
@@ -212,7 +209,7 @@ const visiblePostSql = (v: string, bounds: Bounds) => Prisma.sql`${publishedInSq
  */
 async function networkPostIds(viewerId: string, take: number, bounds: Bounds = {}) {
   const max = FEED_CONFIG.networkPerSourceMax;
-  const [{ n }] = await db.$queryRaw<{ n: number }[]>`
+  const [counted] = await db.$queryRaw<{ n: number }[]>`
     SELECT count(*)::int AS n FROM (
       (${networkPeople(viewerId)}) UNION ALL (${networkProjects(viewerId)}) UNION ALL (${networkOrgs(viewerId)}) LIMIT ${max + 1}
     ) s`;
@@ -227,7 +224,7 @@ async function networkPostIds(viewerId: string, take: number, bounds: Bounds = {
   // too would make each source read all its posts, and the plan cost would turn on JIT compilation.
   const perSource = Prisma.sql`ORDER BY p."createdAt" DESC FETCH FIRST (${take}) ROWS WITH TIES`;
   const rows =
-    n <= max
+    (counted?.n ?? 0) <= max
       ? await db.$queryRaw<{ id: string }[]>`
           SELECT x.id FROM (
             SELECT p.* FROM (${networkPeople(viewerId)}) s CROSS JOIN LATERAL (
@@ -347,10 +344,10 @@ async function getForYouFeed(viewer: Viewer, ctx: FeedContext, blocked: string[]
   ctx.now = at;
 
   const ids = await forYouCandidateIds(viewer.id, ctx, blocked, at);
-  const rows = (await db.post.findMany({
+  const rows: CandidateRow[] = await db.post.findMany({
     where: { AND: [{ id: { in: ids } }, visiblePostWhere(blocked)] },
     select: candidateSelect,
-  })) as unknown as CandidateRow[];
+  });
   await addAuthorTies(ctx, [...new Set(rows.map((r) => r.authorId))]);
 
   const scored = rows.map((r): Scored => ({ row: r, ...ranker.score(r, ctx) })).sort((a, b) => byRank(rankKey(a), rankKey(b)));
@@ -371,7 +368,7 @@ async function getForYouFeed(viewer: Viewer, ctx: FeedContext, blocked: string[]
   });
   const hydrated = await hydratePosts(viewer, posts);
   return {
-    items: hydrated.map((p, i) => ({ post: p, reason: slice[i].reason })),
+    items: hydrated.map((p, i) => ({ post: p, reason: slice[i]?.reason ?? null })),
     hasMore,
     nextCursor: hasMore && last ? encodeCursor({ at: at.getTime(), ...rankKey(last) }) : null,
     mode: "for-you" as FeedMode,
@@ -422,7 +419,7 @@ async function getLatestFeed(viewer: Viewer, rawCursor: string | undefined) {
  * "For you" (see getForYouFeed) or "Latest" (see getLatestFeed). Both continue from an opaque cursor:
  * pass back `nextCursor` as `cursor` for the next page. A malformed cursor starts from the first page.
  */
-export async function getFeed(viewer: Viewer, opts: { mode?: FeedMode; cursor?: string } = {}, ranker: FeedRanker = new RuleBasedRanker()) {
+export async function getFeed(viewer: Viewer, opts: { mode?: FeedMode | undefined; cursor?: string | undefined } = {}, ranker: FeedRanker = new RuleBasedRanker()) {
   if ((opts.mode ?? "for-you") === "latest") return getLatestFeed(viewer, opts.cursor);
   const [ctx, blocked] = await Promise.all([buildContext(viewer.id), blockedUserIds(viewer.id)]);
   return getForYouFeed(viewer, ctx, blocked, opts.cursor, ranker);

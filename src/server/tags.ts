@@ -34,13 +34,16 @@ export async function upsertTags(names: string[], tx: Tx = db): Promise<TagRef[]
   const missing = slugs.filter((s) => !have.has(s));
   if (missing.length) {
     await tx.tag.createMany({
-      data: missing.map((slug) => ({ slug, name: bySlug.get(slug)!, category: guessCategory(slug) })),
+      data: missing.flatMap((slug) => {
+        const name = bySlug.get(slug);
+        return name === undefined ? [] : [{ slug, name, category: guessCategory(slug) }];
+      }),
       skipDuplicates: true,
     });
   }
   const all = await tx.tag.findMany({ where: { slug: { in: slugs } }, select: { id: true, slug: true, name: true } });
   // Keep the caller's order.
-  return slugs.map((s) => all.find((t) => t.slug === s)!).filter(Boolean);
+  return slugs.flatMap((s) => all.find((t) => t.slug === s) ?? []);
 }
 
 /**

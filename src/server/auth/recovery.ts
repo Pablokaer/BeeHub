@@ -40,7 +40,7 @@ export type RecoveryInput = {
   /** Turn off two-factor authentication and delete the recovery codes (lost device and codes). */
   resetTwoFactor: boolean;
   /** Move the account to this address (lost inbox); the reset link goes there. */
-  newEmail?: string;
+  newEmail?: string | undefined;
   /** The username the administrator typed to confirm the target (the form requires it): must match. */
   confirmUsername?: string;
 };

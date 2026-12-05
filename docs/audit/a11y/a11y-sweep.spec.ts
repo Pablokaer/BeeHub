@@ -96,10 +96,16 @@ const variants: Variant[] = [
   { name: "dark-360", colorScheme: "dark", mobile: true, mainOnly: !all360 },
 ];
 
+/** The project's baseURL as a context option, omitted when unset. */
+function baseURLOption() {
+  const baseURL = test.info().project.use.baseURL;
+  return baseURL !== undefined ? { baseURL } : {};
+}
+
 async function sweep(browser: Browser, auth: Auth, variant: Variant, routes: Route[]) {
   const ctx = await browser.newContext({
-    baseURL: test.info().project.use.baseURL,
-    storageState: auth === "signed-out" ? undefined : authFile(auth),
+    ...baseURLOption(),
+    ...(auth !== "signed-out" && { storageState: authFile(auth) }),
     colorScheme: variant.colorScheme,
     viewport: variant.mobile ? { width: 360, height: 800 } : { width: 1280, height: 800 },
     isMobile: variant.mobile,
@@ -157,7 +163,7 @@ for (const variant of variants) {
 
 test("member routes redirect when signed out; 404 status codes", async ({ playwright }) => {
   const f = loadFixtures();
-  const req = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
+  const req = await playwright.request.newContext(baseURLOption());
   const probe = async (p: string) => {
     const res = await req.get(p, { maxRedirects: 0 });
     const body = res.status() === 200 ? await res.text() : "";
@@ -193,7 +199,7 @@ test("member routes redirect when signed out; 404 status codes", async ({ playwr
 test("reduced motion: computed transitions/animations on /feed", async ({ browser }) => {
   const out: Record<string, unknown> = {};
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
-    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, storageState: authFile("ana"), reducedMotion });
+    const ctx = await browser.newContext({ ...baseURLOption(), storageState: authFile("ana"), reducedMotion });
     const page = await ctx.newPage();
     await page.goto("/feed");
     await settle(page);

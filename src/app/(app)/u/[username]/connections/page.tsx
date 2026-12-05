@@ -42,7 +42,7 @@ function NetworkPrivate({ displayName }: { displayName: string }) {
   return <EmptyState title="Network is private">{displayName} only shares their network with selected people.</EmptyState>;
 }
 
-async function ConnectionsList({ viewer, userId, after, base, displayName }: { viewer: Viewer | null; userId: string; after?: string; base: string; displayName: string }) {
+async function ConnectionsList({ viewer, userId, after, base, displayName }: { viewer: Viewer | null; userId: string; after?: string | undefined; base: string; displayName: string }) {
   const page = await listConnections(viewer, userId, { after, take: 100 });
   if (!page) return <NetworkPrivate displayName={displayName} />;
   const { items, nextCursor } = page;

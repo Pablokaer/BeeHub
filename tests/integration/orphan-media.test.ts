@@ -42,7 +42,7 @@ describe("orphan media sweep", () => {
     const key = `2026/orphan-test-key-${String(++n).padStart(6, "0")}.webp`;
     await storage.put(key, Buffer.from(key), { contentType: "image/webp" });
     if (sourceKey) await storage.put(sourceKey, Buffer.from(sourceKey), { contentType: "image/webp" });
-    await db.mediaAsset.create({ data: { key, ownerId, sourceKey, createdAt, mimeType: "image/webp", sizeBytes: 10 } });
+    await db.mediaAsset.create({ data: { key, ownerId, sourceKey: sourceKey ?? null, createdAt, mimeType: "image/webp", sizeBytes: 10 } });
     return key;
   }
   const rowExists = async (key: string) => (await db.mediaAsset.count({ where: { key } })) === 1;

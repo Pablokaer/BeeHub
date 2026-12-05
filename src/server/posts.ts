@@ -22,6 +22,7 @@ import { redactPeople } from "./person-visibility";
 import { personSelect } from "./selects";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { assertNotDeletedUnderLock } from "./auth/erasure";
+import { at } from "@/lib/invariant";
 
 /** Followers notified per background job; the job enqueues the next page until all are reached. */
 export const FOLLOWER_FANOUT_PAGE_SIZE = 500;
@@ -321,7 +322,7 @@ export async function deliverEntityFollowerNotifications(payload: JobPayloads["n
   ]);
   if (page.length === FOLLOWER_FANOUT_PAGE_SIZE) {
     // Queued before this page's notifications and keyed by cursor, so a retry never queues it twice.
-    const next = page[page.length - 1]!.followerId;
+    const next = at(page, page.length - 1).followerId;
     await enqueue("notify-entity-followers", { ...payload, after: next }, { dedupeKey: `entity-followers:${postId}:${next}` });
   }
   const href = `/posts/${postId}`;
@@ -420,7 +421,7 @@ export async function toggleLike(actor: Actor, postId: string) {
   return { liked: true };
 }
 
-export async function addComment(actor: Actor, input: { postId: string; parentId?: string; body: string }) {
+export async function addComment(actor: Actor, input: { postId: string; parentId?: string | undefined; body: string }) {
   await rateLimit("comment", actor.id);
   assertContentCaps(await accountTrust(actor), contentSignals(input.body), "comment");
   const post = await db.post.findFirst({ where: { id: input.postId, ...visiblePostWhere() }, select: { id: true, authorId: true } });
@@ -523,7 +524,7 @@ export async function listPostsFor(viewer: Viewer | null, scope: PostScope, opts
     select: postSelect,
   });
   const items = await hydratePosts(viewer, rows.slice(0, take));
-  return { items, nextCursor: rows.length > take ? rows[take - 1].id : null };
+  return { items, nextCursor: rows.length > take ? (rows[take - 1]?.id ?? null) : null };
 }
 
 /**

@@ -1,6 +1,7 @@
 /** §7 Post (POST), §8 Comment (CMT), §9 Follow (FOL), §10 Connection (CON), §11 Block (BLK), §12 Message (MSG), §13 Notification (NTF). */
 import { expect } from "vitest";
 import { db } from "@/server/db";
+import { required } from "@/lib/invariant";
 import { addComment, createPost, deleteComment, deletePost, getPost, listComments, listLikers, listPostsFor, toggleLike, toggleSave } from "@/server/posts";
 import { getFeed } from "@/server/feed";
 import { searchPosts } from "@/server/search";
@@ -105,7 +106,7 @@ const post: ProbeTable = withSubjects(POST_SUBJECTS, {
   },
   "POST-08": {
     gate: { action: createPostAction },
-    custom: Object.fromEntries([["MBR", ["MBR"]], ["STAFF", ["MOD", "ADMIN"]]].map(([col, keys]) => [col as string, async () => {
+    custom: Object.fromEntries(([["MBR", ["MBR"]], ["STAFF", ["MOD", "ADMIN"]]] as [string, string[]][]).map(([col, keys]) => [col, async () => {
       for (const k of keys) {
         const a = await who({}, k);
         const other = await mkUser();
@@ -344,7 +345,7 @@ const connections: ProbeTable = {
     run: (k) => asConnection(k, "PENDING", async (a, o) => {
       if (k === "MBR") {
         const [requester] = await db.connection.findMany({ where: { OR: [{ userAId: o.id }, { userBId: o.id }] } }).then((r) => r.map((x) => x.requesterId));
-        return act(() => respondToConnectionRequest(a, requester, true));
+        return act(() => respondToConnectionRequest(a, required(requester, "pending request"), true));
       }
       return act(() => respondToConnectionRequest(a, o.id, true));
     }),
@@ -389,7 +390,7 @@ const blocks: ProbeTable = {
       await block(a.id, t.id);
       await block(other.id, a.id);
       const rows = await listBlocked(a);
-      return rows.length === 1 && rows[0].blocked.id === t.id ? "A" : "N";
+      return rows.length === 1 && rows[0]?.blocked.id === t.id ? "A" : "N";
     },
   },
   "BLK-04": {

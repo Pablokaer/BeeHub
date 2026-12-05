@@ -275,7 +275,7 @@ export function sessionExpiry(createdAt: Date, lastSeenAt: Date) {
 export async function createSession(
   userId: string,
   ctx: RequestContext = {},
-  opts: { twoFactorVerified?: boolean; previousToken?: string | null } = {},
+  opts: { twoFactorVerified?: boolean | undefined; previousToken?: string | null | undefined } = {},
 ) {
   const token = randomToken(32);
   const now = new Date();

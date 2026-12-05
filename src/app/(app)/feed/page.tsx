@@ -77,7 +77,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   );
 }
 
-async function FeedItems({ viewer, mode, cursor }: { viewer: Awaited<ReturnType<typeof requireViewerPage>>; mode: FeedMode; cursor?: string }) {
+async function FeedItems({ viewer, mode, cursor }: { viewer: Awaited<ReturnType<typeof requireViewerPage>>; mode: FeedMode; cursor?: string | undefined }) {
   const feed = await getFeed(viewer, { mode, cursor });
   if (feed.items.length === 0) {
     return (

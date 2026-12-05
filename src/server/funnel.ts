@@ -37,7 +37,7 @@ export async function recordFunnelEvent(userId: string, type: FunnelEventType): 
  * The profile counts as complete once the profile items of the onboarding checklist
  * (`profileCompleteness`) are done: headline, at least one skill, availability and a picture.
  */
-export function isProfileComplete(p: { headline?: string | null; skills: readonly unknown[]; availability: readonly unknown[]; avatarKey?: string | null; avatarArt?: string | null }) {
+export function isProfileComplete(p: { headline?: string | null | undefined; skills: readonly unknown[]; availability: readonly unknown[]; avatarKey?: string | null | undefined; avatarArt?: string | null | undefined }) {
   return !!p.headline && p.skills.length > 0 && p.availability.length > 0 && !!(p.avatarKey || p.avatarArt);
 }
 
@@ -80,7 +80,7 @@ export function buildFunnelCohorts(rows: FunnelCountRow[], since: Date, weeks: n
     const week = isoDay(new Date(since.getTime() + i * 7 * DAY_MS));
     cohorts.push({ week, steps: stepsFrom((type) => counts.get(`${week}|${type}`) ?? 0) });
   }
-  const total = stepsFrom((type) => cohorts.reduce((sum, c) => sum + c.steps.find((s) => s.type === type)!.users, 0));
+  const total = stepsFrom((type) => cohorts.reduce((sum, c) => sum + (c.steps.find((s) => s.type === type)?.users ?? 0), 0));
   return { cohorts, total };
 }
 

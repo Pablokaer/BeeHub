@@ -28,7 +28,7 @@ const KNOWN: { path: RegExp; rules: string[]; todo: string }[] = [
  * Both are set so the page and any matchMedia check agree.
  */
 async function themedPage(browser: Browser, theme: Theme, storageState?: BrowserContextOptions["storageState"]) {
-  const ctx = await browser.newContext({ colorScheme: theme, storageState });
+  const ctx = await browser.newContext({ colorScheme: theme, ...(storageState === undefined ? {} : { storageState }) });
   await ctx.addInitScript(([key, value]) => localStorage.setItem(key, value), [THEME_STORAGE_KEY, theme] as const);
   return ctx.newPage();
 }

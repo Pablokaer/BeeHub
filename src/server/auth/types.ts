@@ -28,10 +28,10 @@ export type Viewer = Actor & {
 };
 
 export type RequestContext = {
-  ip?: string | null;
-  userAgent?: string | null;
+  ip?: string | null | undefined;
+  userAgent?: string | null | undefined;
   /** Bot-challenge token submitted with the form (see src/server/security/turnstile.ts). */
-  challengeToken?: string | null;
+  challengeToken?: string | null | undefined;
 };
 
 export const isStaff = (a: Pick<Actor, "role"> | null | undefined) => a?.role === "ADMIN" || a?.role === "MODERATOR";

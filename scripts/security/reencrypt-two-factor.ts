@@ -20,7 +20,7 @@ function parseArgs(args: string[]) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--dry-run") dryRun = true;
-    else if (a === "--operator" && args[i + 1]) operator = args[++i]!.slice(0, 100);
+    else if (a === "--operator" && args[i + 1]) operator = (args[++i] ?? "").slice(0, 100);
     else throw new Error(`Unknown argument: ${a} (use --dry-run, --operator "<name>")`);
   }
   return { dryRun, operator };

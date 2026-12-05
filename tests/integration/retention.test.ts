@@ -78,7 +78,7 @@ describe("purgeReadNotifications", () => {
       href: "/",
       text: id,
       readAt: readDaysAgo === null ? null : ago(readDaysAgo),
-      emailStatus: extra.emailStatus,
+      ...(extra.emailStatus === undefined ? {} : { emailStatus: extra.emailStatus }),
       createdAt: ago(extra.createdDaysAgo ?? 400),
     });
     await db.notification.createMany({

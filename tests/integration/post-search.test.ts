@@ -5,6 +5,7 @@ import { createPost, deletePost, listPostsFor, visiblePostWhere } from "@/server
 import { createProject } from "@/server/projects";
 import { searchPosts } from "@/server/search";
 import { createUser, resetDb, viewerOf } from "../helpers";
+import { required } from "@/lib/invariant";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
 const ids = (r: { items: { id: string }[] }) => r.items.map((p) => p.id);
@@ -86,7 +87,7 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     const page1 = await listPostsFor(null, { tagSlug: "rust" }, { take: 2 });
     expect(page1.items.map((p) => p.id)).toEqual([fourth.id, second.id]);
     expect(page1.nextCursor).toBe(second.id);
-    const page2 = await listPostsFor(null, { tagSlug: "rust" }, { take: 2, cursor: page1.nextCursor! });
+    const page2 = await listPostsFor(null, { tagSlug: "rust" }, { take: 2, cursor: required(page1.nextCursor, "next page cursor") });
     expect(page2.items.map((p) => p.id)).toEqual([first.id]);
     expect(page2.nextCursor).toBeNull();
   });
@@ -98,7 +99,7 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     const r = await searchPosts(null, { q: "common" });
     expect(r).toMatchObject({ page: 1, hasMore: true });
     expect(r.items).toHaveLength(20);
-    const last = await searchPosts(null, { q: "common", cursor: r.nextCursor! });
+    const last = await searchPosts(null, { q: "common", cursor: required(r.nextCursor, "next page cursor") });
     expect(last).toMatchObject({ page: 2, hasMore: false });
     expect(last.items).toHaveLength(5);
     expect(await searchPosts(null, { q: "common zzqx" })).toMatchObject({ items: [], hasMore: false });
@@ -107,7 +108,7 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     const tag = await db.tag.create({ data: { slug: "bulky", name: "bulky" } });
     await db.$executeRaw`INSERT INTO "PostTag" ("postId", "tagId") SELECT id, ${tag.id} FROM "Post" WHERE id LIKE 'bulk%'`;
     const t1 = await searchPosts(null, { tag: "bulky" });
-    const t2 = await searchPosts(null, { tag: "bulky", cursor: t1.nextCursor! });
+    const t2 = await searchPosts(null, { tag: "bulky", cursor: required(t1.nextCursor, "next page cursor") });
     expect([t1.items.length, t2.items.length, t2.page, t2.nextCursor]).toEqual([20, 5, 2, null]);
     expect(new Set([...ids(t1), ...ids(t2)]).size).toBe(25);
   });

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const eslint = new ESLint({ cwd: process.cwd() });
 async function restrictedImports(code: string, filePath: string) {
   const [result] = await eslint.lintText(code, { filePath });
-  return result.messages.filter((m) => m.ruleId === "@typescript-eslint/no-restricted-imports").length;
+  return result?.messages.filter((m) => m.ruleId === "@typescript-eslint/no-restricted-imports").length;
 }
 
 describe("database access boundary", () => {

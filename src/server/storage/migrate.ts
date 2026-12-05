@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { readAll, type Storage } from "./types";
+import { at } from "@/lib/invariant";
 
 export interface MediaRef {
   key: string;
@@ -39,7 +40,7 @@ export async function* mediaAssetRefs(batchSize = 500): AsyncGenerator<MediaRef>
         }
       }
     }
-    cursor = rows[rows.length - 1]!.id;
+    cursor = at(rows, rows.length - 1).id;
   }
 }
 

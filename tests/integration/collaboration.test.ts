@@ -11,6 +11,7 @@ import { inviteToProject, respondToInvitation } from "@/server/invitations";
 import { requestPartnership, respondToPartnership, partnershipsFor } from "@/server/partnerships";
 import { canMessage, startConversation, sendMessage, listConversations } from "@/server/messaging";
 import { createUser, drainJobs, resetDb, setSkills, viewerOf } from "../helpers";
+import { required } from "@/lib/invariant";
 
 const projectInput = (slug: string, extra: Record<string, unknown> = {}) => ({
   name: `Project ${slug}`,
@@ -64,12 +65,12 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
     expect((await searchProjects(null, { beginnerFriendly: true, openSource: true })).items).toHaveLength(1);
 
     const opps = await searchOpportunities(viewerOf(student), { skills: ["reactjs"], collaborationType: ["VOLUNTEER"], sort: "match" });
-    expect(opps.items[0].id).toBe(opp.id);
-    expect(opps.items[0].match?.score).toBeGreaterThan(60);
+    expect(opps.items[0]?.id).toBe(opp.id);
+    expect(opps.items[0]?.match?.score).toBeGreaterThan(60);
 
     const recs = await recommendOpportunities(student.id);
     expect(recs[0]?.opportunity.id).toBe(opp.id);
-    expect(recs[0].match.reasons[0].text).toMatch(/requested skills/);
+    expect(recs[0]?.match.reasons[0]?.text).toMatch(/requested skills/);
     const candidates = await recommendCandidates(opp.id, [dev.id]);
     expect(candidates.map((c) => c.user.username)).toContain("student");
 
@@ -81,7 +82,7 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
 
     const received = await listReceivedApplications(dev);
     expect(received).toHaveLength(1);
-    expect(received[0].applicant.username).toBe("student");
+    expect(received[0]?.applicant.username).toBe("student");
     await expect(updateApplicationStatus(student, app.id, "ACCEPTED")).rejects.toMatchObject({ code: "FORBIDDEN" });
     await updateApplicationStatus(dev, app.id, "IN_REVIEW");
     await updateApplicationStatus(dev, app.id, "ACCEPTED", { markFilled: true });
@@ -90,8 +91,8 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
     const member = await db.projectMember.findUnique({ where: { projectId_userId: { projectId: project.id, userId: student.id } } });
     expect(member).toMatchObject({ role: "MEMBER", opportunityId: opp.id });
     const sent = await listSentApplications(student);
-    expect(sent[0].status).toBe("ACCEPTED");
-    expect(sent[0].events.map((e) => e.toStatus)).toEqual(["RECEIVED", "IN_REVIEW", "ACCEPTED"]);
+    expect(sent[0]?.status).toBe("ACCEPTED");
+    expect(sent[0]?.events.map((e) => e.toStatus)).toEqual(["RECEIVED", "IN_REVIEW", "ACCEPTED"]);
     expect(await db.notification.count({ where: { userId: student.id, type: "APPLICATION_STATUS" } })).toBe(2);
     expect((await db.opportunity.findUnique({ where: { id: opp.id } }))?.status).toBe("FILLED");
   });
@@ -172,7 +173,7 @@ describe("Scenario C: organizations looking for partners", () => {
     await sendMessage(bruno, convId, "Hi Alice, shall we schedule a call?");
     const inbox = await listConversations(alice);
     expect(inbox[0]).toMatchObject({ id: convId, unread: true });
-    expect(inbox[0].other?.username).toBe("bruno");
+    expect(inbox[0]?.other?.username).toBe("bruno");
   });
 });
 
@@ -188,7 +189,7 @@ describe("Scenario G: project partnerships", () => {
     await createOpportunity(a, oppInput(`project:${ai.id}`, { skills: ["React"] }));
     const suggestions = await suggestComplementaryProjects(ai.id);
     expect(suggestions[0]?.project.slug).toBe("web-ui");
-    expect(suggestions[0].covers).toContain("React");
+    expect(suggestions[0]?.covers).toContain("React");
 
     const stranger = await createUser();
     await expect(requestPartnership(stranger, { projectId: ai.id }, { projectId: web.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -267,7 +268,7 @@ describe("search pagination without COUNT", () => {
     expect(first.items).toHaveLength(PAGE_SIZE);
     expect(first.hasMore).toBe(true);
     expect(first.nextCursor).toEqual(expect.any(String));
-    const second = await searchOrganizations({ q: "paged", cursor: first.nextCursor! });
+    const second = await searchOrganizations({ q: "paged", cursor: required(first.nextCursor, "next page cursor") });
     expect(second.items.map((o) => o.slug)).toEqual(["paged-org-0"]);
     expect(second.page).toBe(2);
     expect(second.hasMore).toBe(false);
@@ -299,11 +300,11 @@ describe("keyset cursors on search", () => {
   beforeEach(resetDb);
 
   /** Follows nextCursor from the first page to the last and returns every page. */
-  async function allPages<T extends { hasMore: boolean; nextCursor?: string | null }>(fetch: (cursor?: string) => Promise<T>) {
+  async function allPages<T extends { hasMore: boolean; nextCursor?: string | null }>(fetch: (page: { cursor?: string }) => Promise<T>) {
     const pages: T[] = [];
     let cursor: string | undefined;
     for (let i = 0; i < 20; i++) {
-      const p = await fetch(cursor);
+      const p = await fetch(cursor === undefined ? {} : { cursor });
       pages.push(p);
       if (!p.nextCursor) break;
       cursor = p.nextCursor;
@@ -316,7 +317,7 @@ describe("keyset cursors on search", () => {
     const same = new Date("2026-02-02T10:00:00.000Z");
     const n = PAGE_SIZE * 2 + 5;
     await db.organization.createMany({ data: Array.from({ length: n }, (_, i) => ({ slug: `tie-org-${i}`, name: `Tie Org ${i}`, updatedAt: same })) });
-    const orgPages = await allPages((cursor) => searchOrganizations({ q: "tie", cursor }));
+    const orgPages = await allPages((page) => searchOrganizations({ q: "tie", ...page }));
     expect(orgPages.map((p) => [p.page, p.items.length, p.hasMore])).toEqual([[1, PAGE_SIZE, true], [2, PAGE_SIZE, true], [3, 5, false]]);
     const orgIds = orgPages.flatMap((p) => p.items.map((o) => o.id));
     expect(new Set(orgIds).size).toBe(n);
@@ -326,14 +327,14 @@ describe("keyset cursors on search", () => {
       data: Array.from({ length: n }, (_, i) => ({ slug: `tie-proj-${i}`, name: "Tie project", summary: "Same name, same time.", createdAt: same, updatedAt: same })),
     });
     for (const sort of ["recent", "new", "name"] as const) {
-      const ids = (await allPages((cursor) => searchProjects(null, { q: "tie", sort, cursor }))).flatMap((p) => p.items.map((x) => x.id));
+      const ids = (await allPages((page) => searchProjects(null, { q: "tie", sort, ...page }))).flatMap((p) => p.items.map((x) => x.id));
       expect(new Set(ids).size).toBe(n);
       expect(ids).toEqual(sort === "name" ? [...ids].sort() : [...ids].sort(byIdDesc));
     }
 
     const author = await createUser({ username: "tieposter" });
     await db.post.createMany({ data: Array.from({ length: n }, (_, i) => ({ authorId: author.id, body: `tiepost number ${i}`, createdAt: same })) });
-    const postIds = (await allPages((cursor) => searchPosts(null, { q: "tiepost", cursor }))).flatMap((p) => p.items.map((x) => x.id));
+    const postIds = (await allPages((page) => searchPosts(null, { q: "tiepost", ...page }))).flatMap((p) => p.items.map((x) => x.id));
     expect(new Set(postIds).size).toBe(n);
   });
 
@@ -342,7 +343,7 @@ describe("keyset cursors on search", () => {
     await db.organization.createMany({ data: Array.from({ length: PAGE_SIZE + 3 }, (_, i) => ({ slug: `shift-${i}`, name: `Shift ${i}`, updatedAt: new Date(base + i * 1000) })) });
     const first = await searchOrganizations({ q: "shift" });
     await db.organization.create({ data: { slug: "shift-new", name: "Shift new", updatedAt: new Date(base + 1e9) } });
-    const second = await searchOrganizations({ q: "shift", cursor: first.nextCursor! });
+    const second = await searchOrganizations({ q: "shift", cursor: required(first.nextCursor, "next page cursor") });
     expect(second.items.map((o) => o.slug)).toEqual(["shift-2", "shift-1", "shift-0"]);
   });
 
@@ -372,7 +373,7 @@ describe("keyset cursors on search", () => {
     const all = (await db.opportunity.findMany({ select: { id: true } })).map((o) => o.id).sort();
     expect(all).toHaveLength(46);
 
-    const pages = await allPages((cursor) => searchOpportunities(null, { q: "deadline", sort: "deadline", cursor }));
+    const pages = await allPages((page) => searchOpportunities(null, { q: "deadline", sort: "deadline", ...page }));
     expect(pages.map((p) => p.items.length)).toEqual([PAGE_SIZE, PAGE_SIZE, 6]);
     const items = pages.flatMap((p) => p.items);
     // No duplicates and no skips across the boundaries.
@@ -380,12 +381,12 @@ describe("keyset cursors on search", () => {
     const rank = (d: Date | null) => (d === null ? 2 : d.getTime() === soon.getTime() ? 0 : 1);
     expect(items.map((o) => rank(o.deadline))).toEqual([...Array(19).fill(0), ...Array(20).fill(1), ...Array(7).fill(2)]);
     // The cursor rows: a dated row with no publishedAt, then a row with neither.
-    expect([items[19].title, items[19].publishedAt]).toEqual(["Deadline role 100", null]);
-    expect([items[39].title, items[39].deadline, items[39].publishedAt]).toEqual(["Deadline role 200", null, null]);
-    expect(items[0].publishedAt).toBeNull();
+    expect([items[19]?.title, items[19]?.publishedAt]).toEqual(["Deadline role 100", null]);
+    expect([items[39]?.title, items[39]?.deadline, items[39]?.publishedAt]).toEqual(["Deadline role 200", null, null]);
+    expect(items[0]?.publishedAt).toBeNull();
 
     // "recent" puts the three unpublished rows first, so its first boundary also falls among tied publishedAt values.
-    const recent = (await allPages((cursor) => searchOpportunities(null, { q: "deadline", cursor }))).flatMap((p) => p.items);
+    const recent = (await allPages((page) => searchOpportunities(null, { q: "deadline", ...page }))).flatMap((p) => p.items);
     expect(recent.map((o) => o.id).sort()).toEqual(all);
     expect(recent.slice(0, 3).map((o) => o.publishedAt)).toEqual([null, null, null]);
   });
@@ -396,7 +397,7 @@ describe("keyset cursors on search", () => {
     });
     const recentFirst = await searchProjects(null, { q: "cross", sort: "recent" });
     const nameFirst = await searchProjects(null, { q: "cross", sort: "name" });
-    const foreign = await searchProjects(null, { q: "cross", sort: "name", cursor: recentFirst.nextCursor! });
+    const foreign = await searchProjects(null, { q: "cross", sort: "name", cursor: required(recentFirst.nextCursor, "next page cursor") });
     expect(foreign.page).toBe(1);
     expect(foreign.items.map((p) => p.id)).toEqual(nameFirst.items.map((p) => p.id));
 

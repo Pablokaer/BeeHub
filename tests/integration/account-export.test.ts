@@ -6,6 +6,7 @@ import { audit } from "@/server/audit";
 import { blockUser } from "@/server/social/graph";
 import { RATE_RULES } from "@/server/security/rate-limit";
 import { createUser, resetDb, type TestUser } from "../helpers";
+import { at } from "@/lib/invariant";
 
 const session = vi.hoisted(() => ({ viewer: null as unknown }));
 vi.mock("@/server/auth/viewer", async (importOriginal) => ({
@@ -69,7 +70,7 @@ async function seedEverything(me: TestUser, other: TestUser) {
 
   await db.follow.create({ data: { followerId: me.id, userId: other.id } });
   await db.follow.create({ data: { followerId: other.id, userId: me.id } });
-  const [a, b] = [me.id, other.id].sort();
+  const [a, b] = me.id < other.id ? [me.id, other.id] : [other.id, me.id];
   await db.connection.create({ data: { userAId: a, userBId: b, requesterId: me.id, status: "ACCEPTED" } });
   await db.block.create({ data: { blockerId: me.id, blockedId: other.id } });
   await db.block.create({ data: { blockerId: other.id, blockedId: me.id } });
@@ -107,7 +108,7 @@ describe("account data export", () => {
     expect(missing).toEqual([]);
     expect(data.user.username).toBe("exporter");
     expect(data.user.pendingEmail).toBe(`new-${me.email}`);
-    expect(data.user.posts[0].body).toBe("my post");
+    expect(data.user.posts[0]?.body).toBe("my post");
     expect(data.twoFactor).toMatchObject({ enabled: true, enabledAt: expect.any(Date), recoveryCodesLeft: 1 });
     expect(data.format.version).toBeGreaterThan(1);
   });
@@ -118,7 +119,7 @@ describe("account data export", () => {
     const { media } = await exportAccountData(me);
     expect(media).toHaveLength(1);
     expect(media[0]).toMatchObject({ key: "2026/my-avatar-key-aaaaaaaaaaaa.webp", mimeType: "image/webp", sizeBytes: 1234 });
-    expect(new URL(media[0].url).pathname).toBe("/api/media/2026/my-avatar-key-aaaaaaaaaaaa.webp");
+    expect(new URL(at(media, 0).url).pathname).toBe("/api/media/2026/my-avatar-key-aaaaaaaaaaaa.webp");
   });
 
   it("includes sign-in history with IPs, and events by others without their identity", async () => {

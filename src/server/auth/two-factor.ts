@@ -12,6 +12,7 @@ import { base32Decode, base32Encode, generateTotpSecret, otpauthUri, verifyTotp 
 import { requirePassword } from "./password";
 import { completeSignIn } from "./service";
 import type { Actor, RequestContext } from "./types";
+import { at } from "@/lib/invariant";
 
 /**
  * Two-factor authentication (SEC-09): TOTP enrolment with confirmation, one-time recovery codes,
@@ -268,7 +269,7 @@ export async function reencryptTwoFactorSecrets({ dryRun = false, batchSize = 20
       ...(cursor ? { cursor: { userId: cursor }, skip: 1 } : {}),
     });
     if (rows.length === 0) break;
-    cursor = rows[rows.length - 1]!.userId;
+    cursor = at(rows, rows.length - 1).userId;
     for (const row of rows) {
       summary.scanned++;
       if (!box.needsReencryption(row.secret)) {

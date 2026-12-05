@@ -42,7 +42,7 @@ const eventsOf = async (userId: string) =>
 
 function tokenFrom(text: string) {
   const m = text.match(/token=([A-Za-z0-9_-]+)/);
-  if (!m) throw new Error("no token in email");
+  if (!m?.[1]) throw new Error("no token in email");
   return decodeURIComponent(m[1]);
 }
 
@@ -65,7 +65,7 @@ describe("activation funnel events", () => {
     // Profile: only once every checklist item is filled in.
     await setSkills(applicant, ["React"], { headline: "Frontend dev", availability: ["OPEN_TO_VOLUNTEER"] });
     expect(await eventsOf(applicant.id)).not.toContain("PROFILE_COMPLETED");
-    await setSkills(applicant, ["React"], { headline: "Frontend dev", availability: ["OPEN_TO_VOLUNTEER"], avatarArt: AVATAR_ART[0].id });
+    await setSkills(applicant, ["React"], { headline: "Frontend dev", availability: ["OPEN_TO_VOLUNTEER"], avatarArt: AVATAR_ART[0]?.id });
     expect(await eventsOf(applicant.id)).toContain("PROFILE_COMPLETED");
 
     const project = await createProject(owner, projectInput("study-ai"));
@@ -141,15 +141,15 @@ describe("activation funnel report", () => {
 
     const report = await funnelReport(admin, { now });
     expect(report.cohorts).toHaveLength(12);
-    expect(report.cohorts[0].week).toBe("2026-11-30");
-    expect(report.cohorts[11].week).toBe("2026-09-14");
+    expect(report.cohorts[0]?.week).toBe("2026-11-30");
+    expect(report.cohorts[11]?.week).toBe("2026-09-14");
 
     const [thisWeek, lastWeek] = report.cohorts;
-    expect(thisWeek.steps.map((s) => s.users)).toEqual([3, 2, 1, 0, 0, 1, 0]);
-    expect(thisWeek.steps[1].conversion).toBeCloseTo(2 / 3);
-    expect(thisWeek.steps[2].conversion).toBeCloseTo(1 / 2);
-    expect(lastWeek.steps.map((s) => s.users)).toEqual([1, 1, 0, 1, 0, 0, 0]);
-    expect(report.cohorts.slice(2).every((c) => c.steps[0].users === 0)).toBe(true);
+    expect(thisWeek?.steps.map((s) => s.users)).toEqual([3, 2, 1, 0, 0, 1, 0]);
+    expect(thisWeek?.steps[1]?.conversion).toBeCloseTo(2 / 3);
+    expect(thisWeek?.steps[2]?.conversion).toBeCloseTo(1 / 2);
+    expect(lastWeek?.steps.map((s) => s.users)).toEqual([1, 1, 0, 1, 0, 0, 0]);
+    expect(report.cohorts.slice(2).every((c) => c.steps[0]?.users === 0)).toBe(true);
     expect(report.total.map((s) => s.users)).toEqual([4, 3, 1, 1, 0, 1, 0]);
   });
 

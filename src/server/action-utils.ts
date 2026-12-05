@@ -45,7 +45,7 @@ export async function runAction<T>(fn: () => Promise<ActionState<T> | void>): Pr
       }
       if (isAppError(e)) {
         recordRequest("action", "client_error", startedAt);
-        return { ok: false, message: e.message, fieldErrors: e.fieldErrors, at: Date.now() };
+        return { ok: false, message: e.message, ...(e.fieldErrors && { fieldErrors: e.fieldErrors }), at: Date.now() };
       }
       logger.error("action.unhandled", { err: e });
       await reportError(e, { source: "action", event: "action.unhandled" });

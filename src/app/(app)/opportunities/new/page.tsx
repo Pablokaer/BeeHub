@@ -17,7 +17,7 @@ export default async function NewOpportunityPage({ searchParams }: PageProps<"/o
     ...ids.orgs.map((o) => ({ value: `org:${o.id}`, label: `Organization · ${o.name}` })),
     { value: "user", label: `Me · ${viewer.displayName}` },
   ];
-  const preselected = typeof owner === "string" && owners.some((o) => o.value === owner) ? owner : owners[0].value;
+  const preselected = typeof owner === "string" && owners.some((o) => o.value === owner) ? owner : (owners[0]?.value ?? "user");
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader title="Publish an opportunity" description="Tell people what you're looking for. Matching members are notified, and you can review applications as they arrive." />

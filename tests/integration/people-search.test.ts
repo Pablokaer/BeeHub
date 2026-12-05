@@ -4,6 +4,7 @@ import { blockUser } from "@/server/social/graph";
 import { setUserTags, TagUsageChanges } from "@/server/tags";
 import { searchPeople } from "@/server/search";
 import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
+import { required } from "@/lib/invariant";
 
 const ids = (r: { items: { id: string }[] }) => r.items.map((u) => u.id);
 const sorted = (list: string[]) => [...list].sort();
@@ -85,18 +86,18 @@ describe("PERF-11: full-text people search", () => {
     const p1 = await searchPeople(v, { q: "climate" });
     expect(p1).toMatchObject({ page: 1, hasMore: true });
     expect(ids(p1)).toEqual(newestFirst.slice(0, 20));
-    const p2 = await searchPeople(v, { q: "climate", cursor: p1.nextCursor! });
+    const p2 = await searchPeople(v, { q: "climate", cursor: required(p1.nextCursor, "next page cursor") });
     expect(p2.page).toBe(2);
     expect(p2.nextCursor).toBeNull();
     expect(p2.hasMore).toBe(false);
     expect(ids(p2)).toEqual(newestFirst.slice(20));
 
     expect((await searchPeople(v, { q: "climate", skills: ["rust"] })).items).toHaveLength(10);
-    expect(ids(await searchPeople(v, { q: "climate", location: "lisbon" }))).toEqual([people[2].id, people[1].id, people[0].id]);
+    expect(ids(await searchPeople(v, { q: "climate", location: "lisbon" }))).toEqual([people[2]?.id, people[1]?.id, people[0]?.id]);
     expect(ids(await searchPeople(v, { location: "100%" }))).toEqual([]); // LIKE characters are literal
-    expect(ids(await searchPeople(v, { availability: ["OPEN_TO_PAID_WORK"] }))).toEqual([people[0].id]);
-    expect(ids(await searchPeople(v, { experience: ["SENIOR", "EXPERT"] }))).toEqual([people[1].id]);
-    expect(ids(await searchPeople(v, { language: "Portuguese" }))).toEqual([people[2].id]);
+    expect(ids(await searchPeople(v, { availability: ["OPEN_TO_PAID_WORK"] }))).toEqual([people[0]?.id]);
+    expect(ids(await searchPeople(v, { experience: ["SENIOR", "EXPERT"] }))).toEqual([people[1]?.id]);
+    expect(ids(await searchPeople(v, { language: "Portuguese" }))).toEqual([people[2]?.id]);
     expect(ids(await searchPeople(v, { interests: ["rust"] }))).toEqual([]); // a skill is not an interest
   });
 

@@ -177,7 +177,7 @@ describe("checkMigrations against git", () => {
     let outcome = run();
     expect(outcome.ok).toBe(false);
     expect(outcome.results[0]).toMatchObject({ level: "error", file: "prisma/migrations/20261101000000_init/migration.sql" });
-    expect(outcome.results[0].message).toMatch(/already on main/);
+    expect(outcome.results[0]?.message).toMatch(/already on main/);
 
     git("checkout", "-q", "--", ".");
     rmSync(path.join(repo, "prisma/migrations/20261101000000_init"), { recursive: true });

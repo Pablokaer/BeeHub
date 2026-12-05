@@ -97,7 +97,7 @@ describe("matching engine", () => {
   it("scores a strong, explainable match", () => {
     const r = scoreMatch(base, opp);
     expect(r.score).toBeGreaterThanOrEqual(85);
-    expect(r.reasons[0].text).toContain("2 of 2 requested skills");
+    expect(r.reasons[0]?.text).toContain("2 of 2 requested skills");
     expect(r.reasons.every((x) => typeof x.text === "string")).toBe(true);
   });
   it("is deterministic", () => {

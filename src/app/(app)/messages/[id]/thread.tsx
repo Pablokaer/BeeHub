@@ -19,7 +19,7 @@ const formatTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour:
  * exponential backoff and jitter (4 s up to 60 s), then tries the stream again. Hidden tabs
  * hold no connection; the server marks the conversation read once per delivered batch.
  */
-export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt, closedNotice }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null; closedNotice?: string }) {
+export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt, closedNotice }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null; closedNotice?: string | undefined }) {
   const [received, setReceived] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement>(null);

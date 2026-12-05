@@ -92,7 +92,8 @@ export const MAX_TAG_LENGTH = 40;
 /** Turns any user input ("  React.JS ", "#UI/UX") into a canonical slug ("react", "ui-ux"). */
 export function tagSlug(input: string): string {
   let s = input.trim().toLowerCase().replace(/^#+/, "");
-  if (ALIASES[s]) return ALIASES[s];
+  const alias = ALIASES[s];
+  if (alias) return alias;
   s = s
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")

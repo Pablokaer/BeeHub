@@ -46,13 +46,13 @@ describe("Best match sort (precomputed scores)", () => {
 
     const first = await searchOpportunities(viewerOf(viewer), { sort: "match" });
     expect(first.hasMore).toBe(true);
-    expect(first.items[0].id).toBe(fit.id);
-    expect(first.items[0].match?.reasons[0].text).toMatch(/requested skills/);
+    expect(first.items[0]?.id).toBe(fit.id);
+    expect(first.items[0]?.match?.reasons[0]?.text).toMatch(/requested skills/);
     // Equal scores fall back to the most recently published.
-    expect(first.items[1].title).toBe("Filler 319");
+    expect(first.items[1]?.title).toBe("Filler 319");
     expect(await db.opportunityMatchScore.count({ where: { userId: viewer.id } })).toBe(321);
     const stored = await db.opportunityMatchScore.findUniqueOrThrow({ where: { userId_opportunityId: { userId: viewer.id, opportunityId: fit.id } } });
-    expect(stored.score).toBe(first.items[0].match?.score);
+    expect(stored.score).toBe(first.items[0]?.match?.score);
 
     const last = await searchOpportunities(viewerOf(viewer), { sort: "match", page: 17 });
     expect(last.items.map((o) => o.title)).toEqual(["Filler 0"]);
@@ -136,7 +136,7 @@ describe("Best match sort (precomputed scores)", () => {
     expect(res.items.map((o) => o.id)).toEqual([react.id, python.id]);
     const currentStamp = matchScoreStamp((await loadMatchPerson(viewer.id))!);
     let row = await db.opportunityMatchScore.findUniqueOrThrow({ where: { userId_opportunityId: { userId: viewer.id, opportunityId: python.id } } });
-    expect(row).toMatchObject({ stamp: currentStamp, score: res.items[1].match?.score });
+    expect(row).toMatchObject({ stamp: currentStamp, score: res.items[1]?.match?.score });
 
     // A fill that read the old opportunity and wrote after the edit deleted the rows.
     await updateOpportunity(owner, python.id, oppInput(["React", "Python"]));
@@ -161,6 +161,6 @@ describe("Best match sort (precomputed scores)", () => {
     expect(res.items.map((o) => o.id)).toEqual([react.id, python.id]);
     const row = await db.opportunityMatchScore.findUniqueOrThrow({ where: { userId_opportunityId: { userId: viewer.id, opportunityId: python.id } } });
     expect(row.stamp).toBe(matchScoreStamp((await loadMatchPerson(viewer.id))!));
-    expect(row.score).toBe(res.items[1].match?.score);
+    expect(row.score).toBe(res.items[1]?.match?.score);
   });
 });

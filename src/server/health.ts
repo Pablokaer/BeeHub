@@ -33,10 +33,10 @@ export function checkLiveness(): HealthResult {
 export async function checkReadiness(): Promise<HealthResult> {
   if (isShuttingDown()) return { status: 503, body: { status: "stopping" } };
   try {
-    const [{ pending }] = await db.$queryRaw<{ pending: number }[]>`
+    const [row] = await db.$queryRaw<{ pending: number }[]>`
       SELECT count(*)::int AS pending FROM "_prisma_migrations"
       WHERE finished_at IS NULL AND rolled_back_at IS NULL`;
-    if (pending > 0) return { status: 503, body: { status: "error", migrations: "pending" } };
+    if ((row?.pending ?? 0) > 0) return { status: 503, body: { status: "error", migrations: "pending" } };
     return { status: 200, body: { status: "ok", version: appVersion() } };
   } catch {
     // Connection failure, query error or a missing `_prisma_migrations` table (never migrated).

@@ -14,8 +14,8 @@ const LOGO_SIZES: Record<Size, string> = { xs: "size-6 text-[10px]", sm: "size-8
  * permanent as the seed (the username), so the portrait survives display-name changes.
  * Decorative: the surrounding link or text carries the person's name.
  */
-export function Avatar({ seed, imageKey, art, size = "md", className }: { seed: string; imageKey?: string | null; art?: string | null; size?: Size; className?: string }) {
-  const image = resolveProfileImage("avatar", { key: imageKey, art });
+export function Avatar({ seed, imageKey, art, size = "md", className }: { seed: string; imageKey?: string | null | undefined; art?: string | null | undefined; size?: Size; className?: string | undefined }) {
+  const image = resolveProfileImage("avatar", { key: imageKey ?? null, art: art ?? null });
   const fallback = { src: fallbackAvatar(seed).src, className: "cm-avatar-fallback cm-pixel" };
   return (
     <span className={cn("cm-hex", `cm-hex-${size}`, className)} aria-hidden>
@@ -33,8 +33,8 @@ export function Avatar({ seed, imageKey, art, size = "md", className }: { seed: 
  * Panoramic profile cover: catalog art (focal point respected, pixel-sharp), an uploaded
  * image, or the honeycomb weave fallback when the member has not chosen one.
  */
-export function ProfileCover({ imageKey, art, seed, className, alt = false }: { imageKey?: string | null; art?: string | null; seed: string; className?: string; alt?: boolean }) {
-  const image = resolveProfileImage("cover", { key: imageKey, art });
+export function ProfileCover({ imageKey, art, seed, className, alt = false }: { imageKey?: string | null | undefined; art?: string | null | undefined; seed: string; className?: string | undefined; alt?: boolean }) {
+  const image = resolveProfileImage("cover", { key: imageKey ?? null, art: art ?? null });
   const tone = [...seed].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 3;
   return (
     <div className={cn("cm-cover", className)} lang={image?.pixelated && alt ? ART_LANG : undefined}>

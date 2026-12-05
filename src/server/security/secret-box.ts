@@ -1,6 +1,7 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { decodeEncryptionKey, env } from "../env";
+import { required } from "@/lib/invariant";
 
 /**
  * Authenticated encryption for small secrets stored in the database (TOTP seeds), with AES-256-GCM.
@@ -85,8 +86,8 @@ export function secretBox(keys: SecretKeyring) {
 /** The keyring from the environment; the public development key stands in for an unset current key outside production. */
 export function keyringFromEnv(): SecretKeyring {
   const e = env();
-  const current = e.TWO_FACTOR_ENCRYPTION_KEY.trim() ? decodeEncryptionKey(e.TWO_FACTOR_ENCRYPTION_KEY)! : DEV_KEY;
-  const previous = e.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS.trim() ? decodeEncryptionKey(e.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS)! : null;
+  const current = e.TWO_FACTOR_ENCRYPTION_KEY.trim() ? required(decodeEncryptionKey(e.TWO_FACTOR_ENCRYPTION_KEY), "TWO_FACTOR_ENCRYPTION_KEY is validated by env()") : DEV_KEY;
+  const previous = e.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS.trim() ? required(decodeEncryptionKey(e.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS), "TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS is validated by env()") : null;
   return { current, previous };
 }
 

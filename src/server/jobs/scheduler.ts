@@ -58,7 +58,7 @@ export type RunTaskOptions = {
    * Each beat also checks the lock's connection and logs `scheduled_task.lock_lost` if it is gone.
    */
   heartbeat?: () => Promise<void>;
-  heartbeatMs?: number;
+  heartbeatMs?: number | undefined;
 };
 
 /**

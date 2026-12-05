@@ -7,8 +7,10 @@ setup("resolve fixtures and sign in", async ({ browser }) => {
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const one = async (sql: string) => {
     const rows = await query<{ v: string }>(sql);
-    expect(rows[0]?.v, sql).toBeTruthy();
-    return rows[0].v;
+    const v = rows[0]?.v;
+    expect(v, sql).toBeTruthy();
+    if (!v) throw new Error(`no row for ${sql}`);
+    return v;
   };
   const ana = await one(`SELECT id AS v FROM "User" WHERE username='ana'`);
   const fixtures: Fixtures = {

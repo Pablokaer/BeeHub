@@ -5,16 +5,16 @@ import { logger } from "./logger";
 import { currentContext } from "./observability/context";
 
 export type AuditEntry = {
-  actorId?: string | null;
+  actorId?: string | null | undefined;
   action: string; // e.g. "auth.login", "project.member.removed", "moderation.post.removed"
   entityType: string;
-  entityId?: string | null;
-  metadata?: Prisma.InputJsonValue;
-  ip?: string | null;
+  entityId?: string | null | undefined;
+  metadata?: Prisma.InputJsonValue | undefined;
+  ip?: string | null | undefined;
   /** Defaults to the current request's id (the log context's, else its `x-request-id` header), if any. */
-  requestId?: string | null;
+  requestId?: string | null | undefined;
   /** Defaults to the current request's `User-Agent` header, if any. */
-  userAgent?: string | null;
+  userAgent?: string | null | undefined;
 };
 
 // Same shape the proxy and load balancers use for `x-request-id`; anything else is dropped.
@@ -46,8 +46,8 @@ async function requestFields(): Promise<{ requestId: string | null; userAgent: s
 export async function audit(entry: AuditEntry, tx: Tx = db) {
   logger.info("audit", { ...entry });
   const fromRequest = entry.requestId === undefined || entry.userAgent === undefined ? await requestFields() : null;
-  const requestId = entry.requestId !== undefined ? entry.requestId : fromRequest!.requestId;
-  const userAgent = entry.userAgent !== undefined ? entry.userAgent : fromRequest!.userAgent;
+  const requestId = entry.requestId !== undefined ? entry.requestId : (fromRequest?.requestId ?? null);
+  const userAgent = entry.userAgent !== undefined ? entry.userAgent : (fromRequest?.userAgent ?? null);
   await tx.auditLog.create({
     data: {
       actorId: entry.actorId ?? null,

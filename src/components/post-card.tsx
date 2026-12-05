@@ -17,7 +17,7 @@ import { personHref, personName } from "@/lib/people";
 const typeTone = (t: PostCore["type"]) => (t === "HELP_REQUEST" ? "warn" : t === "LAUNCH" || t === "ACHIEVEMENT" ? "success" : "accent");
 
 /** Author hierarchy: who, then (compact) what kind of post, when, and why it is in your feed. */
-function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | "md"; context?: string | null }) {
+function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | "md"; context?: string | null | undefined }) {
   const authorName = personName(post.author);
   // An org or project post whose author deleted their account is shown as the entity's alone.
   const anonymous = post.author.status === "DELETED";
@@ -72,7 +72,7 @@ function Images({ images }: { images: { key: string; alt: string | null }[] }) {
     <div className={cn("cm-media mt-3 grid gap-[3px]", images.length > 1 && "grid-cols-2")}>
       {images.map((img) => (
         // eslint-disable-next-line @next/next/no-img-element
-        <img key={img.key} src={mediaUrl(img.key)!} alt={img.alt ?? ""} loading="lazy" className={cn("object-cover", images.length > 1 ? "aspect-square" : "h-auto max-h-[520px]")} />
+        <img key={img.key} src={mediaUrl(img.key) ?? undefined} alt={img.alt ?? ""} loading="lazy" className={cn("object-cover", images.length > 1 ? "aspect-square" : "h-auto max-h-[520px]")} />
       ))}
     </div>
   );

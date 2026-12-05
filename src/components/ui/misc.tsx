@@ -97,7 +97,7 @@ export function Panel({ children, className, as: As = "section", ...rest }: { ch
   );
 }
 
-export function Tabs({ items, label }: { items: { href: string; label: ReactNode; active?: boolean; count?: number }[]; label: string }) {
+export function Tabs({ items, label }: { items: { href: string; label: ReactNode; active?: boolean; count?: number | undefined }[]; label: string }) {
   return (
     <nav aria-label={label} className="-mx-1 mb-1 flex gap-2 overflow-x-auto border-b border-line px-1">
       {items.map((t) => (
@@ -127,7 +127,7 @@ const pagerLink = "inline-flex h-8 items-center gap-1 rounded-md border border-l
  * There is no page count: `hasMore` says whether a next page exists. Plain links, so paging
  * works without JavaScript.
  */
-export function Pagination({ page, hasMore, nextCursor, baseHref, params }: { page: number; hasMore: boolean; nextCursor?: string | null; baseHref: string; params: Record<string, string | string[] | undefined> }) {
+export function Pagination({ page, hasMore, nextCursor, baseHref, params }: { page: number; hasMore: boolean; nextCursor?: string | null | undefined; baseHref: string; params: Record<string, string | string[] | undefined> }) {
   if (page <= 1 && !hasMore) return null;
   const keyset = nextCursor !== undefined;
   const href = (set: { page?: number; cursor?: string }) => {

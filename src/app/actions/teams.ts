@@ -13,6 +13,7 @@ import {
 import { cancelInvitation, inviteToOrganization, inviteToProject, respondToInvitation } from "@/server/invitations";
 import { cancelPartnershipRequest, endPartnership, requestPartnership, respondToPartnership } from "@/server/partnerships";
 import { ValidationError } from "@/server/errors";
+import { required } from "@/lib/invariant";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "");
 
@@ -191,7 +192,7 @@ export async function respondInvitationAction(_prev: ActionState, formData: Form
     const inv = await respondToInvitation(viewer, str(formData, "invitationId"), accept);
     if (accept) {
       await setFlash(`Welcome to ${inv.project?.name ?? inv.organization?.name}!`);
-      redirect(inv.project ? `/p/${inv.project.slug}` : `/o/${inv.organization!.slug}`);
+      redirect(inv.project ? `/p/${inv.project.slug}` : `/o/${required(inv.organization, "Invitation has neither a project nor an organization").slug}`);
     }
     refresh();
     return { ok: true, message: "Invitation declined." };
@@ -209,7 +210,8 @@ export async function cancelInvitationAction(_prev: ActionState, formData: FormD
 
 // ───────────── Partnerships ─────────────
 
-function entityRef(kind: string, id: string) {
+function entityRef(kind: string | undefined, id: string | undefined) {
+  if (!id) throw new ValidationError("Choose a project or organization.");
   if (kind === "project" || kind === "p") return { projectId: id };
   if (kind === "org" || kind === "o") return { organizationId: id };
   throw new ValidationError("Choose a project or organization.");

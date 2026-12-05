@@ -218,7 +218,7 @@ export type ConnectionPage = { items: UserCardData[]; nextCursor: string | null 
 export async function listConnections(
   viewer: Pick<Actor, "id"> | null,
   ownerId: string,
-  opts: { after?: string; take?: number } = {},
+  opts: { after?: string | undefined; take?: number | undefined } = {},
 ): Promise<ConnectionPage | null> {
   const viewerIdOrNull = viewer?.id ?? null;
   if (!(await canSeeNetwork(viewerIdOrNull, ownerId))) return null;
@@ -275,7 +275,7 @@ export async function mutualConnections(a: string, b: string, take = 5) {
     WHERE u.status = 'ACTIVE'
     ORDER BY p."displayName", u.id
     LIMIT ${Math.max(1, take)}`;
-  const count = rows.length ? Number(rows[0].total) : 0;
+  const count = rows[0] ? Number(rows[0].total) : 0;
   return { count, users: take > 0 ? await cardsInOrder(rows.map((r) => r.id)) : [] };
 }
 
