@@ -21,7 +21,7 @@ type C = {
   mentions: MentionRef[];
 };
 
-function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: string | null; canModerate: boolean; onReply?: () => void }) {
+function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: string | null; canModerate: boolean; onReply?: (() => void) | undefined }) {
   const name = personName(c.author);
   return (
     <div id={`c-${c.id}`} className="flex gap-2.5">

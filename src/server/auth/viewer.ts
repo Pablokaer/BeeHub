@@ -83,7 +83,7 @@ export async function getSessionToken() {
  * that rotates the current session). The session this browser carried before is deleted.
  * `twoFactorVerified`: the sign-in included a second factor.
  */
-export async function startSession(userId: string, opts: { twoFactorVerified?: boolean } = {}) {
+export async function startSession(userId: string, opts: { twoFactorVerified?: boolean | undefined } = {}) {
   const ctx = await getRequestContext();
   const jar = await cookies();
   const { token, cookieExpiresAt } = await createSession(userId, ctx, { ...opts, previousToken: jar.get(SESSION_COOKIE)?.value });

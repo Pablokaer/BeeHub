@@ -7,6 +7,7 @@ import { Avatar, ProfileCover } from "@/components/ui/avatar";
 import { UPLOAD_ACCEPT, useImageUpload } from "@/components/ui/image-upload";
 import { isPixelPortraitKey } from "@/lib/media";
 import { cn } from "@/components/ui/cn";
+import { at } from "@/lib/invariant";
 
 type Choice = { key: string | null; art: string | null };
 
@@ -34,7 +35,7 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
   const art = findArt(kind, choice.art);
 
   const openPicker = () => {
-    const selectedArt = choice.art && catalog.some((item) => item.id === choice.art) ? choice.art : catalog[0]!.id;
+    const selectedArt = choice.art && catalog.some((item) => item.id === choice.art) ? choice.art : at(catalog, 0).id;
     setPending(selectedArt);
     dialog.current?.showModal();
   };
@@ -148,7 +149,7 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
               <ProfileCover art={pending} seed={seed} className="aspect-[15/4] w-full" />
             )}
           </div>
-          <div role="radiogroup" aria-label={`${copy.noun[0]!.toUpperCase()}${copy.noun.slice(1)} illustrations`} className={cn("grid gap-2", kind === "avatar" ? "grid-cols-[repeat(auto-fill,minmax(110px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(180px,1fr))]")}>
+          <div role="radiogroup" aria-label={`${copy.noun.charAt(0).toUpperCase()}${copy.noun.slice(1)} illustrations`} className={cn("grid gap-2", kind === "avatar" ? "grid-cols-[repeat(auto-fill,minmax(110px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(180px,1fr))]")}>
             {catalog.map((a) => {
               const checked = pending === a.id;
               return (

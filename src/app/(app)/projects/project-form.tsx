@@ -39,7 +39,7 @@ export function ProjectForm({
   canChangeSlug = true,
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
-  values?: ProjectFormValues;
+  values?: ProjectFormValues | undefined;
   orgs: { id: string; name: string }[];
   submitLabel: string;
   canChangeSlug?: boolean;

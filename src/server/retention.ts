@@ -81,9 +81,10 @@ export async function purgeEmailOutbox({ now = new Date(), days = EMAIL_OUTBOX_R
         RETURNING 1
       )
       SELECT (SELECT count(*)::int FROM gone) AS deleted, (SELECT count(*)::int FROM freed) AS released`;
-    deleted += row!.deleted;
-    released += row!.released;
-    if (row!.deleted < batchSize) break;
+    if (!row) break;
+    deleted += row.deleted;
+    released += row.released;
+    if (row.deleted < batchSize) break;
   }
   logger.info("retention.purged", { table: "EmailOutbox", days, deleted, releasedNotifications: released });
   return { deleted, releasedNotifications: released };

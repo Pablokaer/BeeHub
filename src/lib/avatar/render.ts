@@ -1,5 +1,6 @@
 import { circles, ellipse, Grid, intersect, mix, OUTLINE, pixels, polygon, rect, rows, subtract, union, type Mask } from "./pixels";
 import { CLOTHING_COLORS, EYE_COLORS, HAIR_COLORS, SKIN_TONES, AVATAR_FIELDS, type AvatarConfig } from "./options";
+import { at, required } from "@/lib/invariant";
 
 /**
  * Draws a 48 × 48 pixel portrait from an avatar config: flat or patterned backdrop, bust with
@@ -10,7 +11,10 @@ const CX = 24;
 
 type Head = { cx: number; cy: number; rx: number; ry: number; top: number; mask: Mask };
 
-const id = (field: (typeof AVATAR_FIELDS)[number]["key"], c: AvatarConfig) => AVATAR_FIELDS.find((f) => f.key === field)!.options[c[field]]!.id;
+const id = (field: (typeof AVATAR_FIELDS)[number]["key"], c: AvatarConfig) =>
+  at(required(AVATAR_FIELDS.find((f) => f.key === field), `avatar field ${field}`).options, c[field]).id;
+/** `table[key]`, or `fallback` for a style the table does not draw. */
+const pick = (table: Record<string, string[]>, key: string, fallback: string[]) => table[key] ?? fallback;
 
 /** Small pixel stamps: '.' empty, other letters map to colours. */
 function stamp(g: Grid, x0: number, y0: number, rowsArt: string[], colors: Record<string, string>, mirror = false) {
@@ -53,8 +57,9 @@ function background(g: Grid, bg: string) {
       for (let y = 0; y < N; y++) {
         const t = (y / N) * bands.length;
         const i = Math.min(bands.length - 1, Math.floor(t));
-        const next = bands[Math.min(bands.length - 1, i + 1)]!;
-        for (let x = 0; x < N; x++) g.set(x, y, t - i > 0.7 && (x + y) % 2 === 0 ? next : bands[i]!);
+        const next = at(bands, Math.min(bands.length - 1, i + 1));
+        const band = at(bands, i);
+        for (let x = 0; x < N; x++) g.set(x, y, t - i > 0.7 && (x + y) % 2 === 0 ? next : band);
       }
       g.paint(ellipse(N, 38, 30, 6, 6), "#ffe08a", { outline: false });
       return;
@@ -97,7 +102,7 @@ function background(g: Grid, bg: string) {
           g.fill(subtract(rect(N, ox, oy, 12, 12), rect(N, ox + 1, oy + 1, 10, 10)), "#9fb4d6");
           g.fill(polygon(N, [[ox + 6, oy + 2], [ox + 10, oy + 6], [ox + 6, oy + 10], [ox + 2, oy + 6]]), blue);
           g.fill(ellipse(N, ox + 6, oy + 6, 1.6, 1.6), "#f4f1e8");
-          for (const [dx, dy] of [[1, 1], [10, 1], [1, 10], [10, 10]]) g.set(ox + dx, oy + dy, blue);
+          for (const [dx, dy] of [[1, 1], [10, 1], [1, 10], [10, 10]] as const) g.set(ox + dx, oy + dy, blue);
         }
       return;
     }
@@ -374,7 +379,7 @@ function eyes(g: Grid, style: string, h: Head, iris: string) {
   const y = h.cy;
   const lx = h.cx - 6;
   const rx = h.cx + 3;
-  const art: Record<string, string[]> = {
+  const art = {
     round: ["kkk", "wih", "wid"],
     almond: [".kk.", "wiik", ".kk."],
     "big-and-bright": ["kkkk", "wihi", "wiii", ".kk."],
@@ -384,27 +389,27 @@ function eyes(g: Grid, style: string, h: Head, iris: string) {
     lashes: ["k..k", "kkkk", "wih.", "wid."],
   };
   if (style === "wink") {
-    stamp(g, lx, y, art.round!, colors);
-    stamp(g, rx, y, art.happy!, colors);
+    stamp(g, lx, y, art.round, colors);
+    stamp(g, rx, y, art.happy, colors);
     return;
   }
-  const a = art[style] ?? art.round!;
+  const a = pick(art, style, art.round);
   const yy = style === "lashes" ? y - 1 : y;
   stamp(g, lx, yy, a, colors);
-  stamp(g, rx + (a[0]!.length > 3 ? 0 : 0), yy, a, colors, true);
+  stamp(g, rx, yy, a, colors, true);
 }
 
 function brows(g: Grid, style: string, h: Head, hair: string) {
   const c = mix(hair, OUTLINE, 0.35);
   const y = h.cy - 3;
-  const art: Record<string, string[]> = {
+  const art = {
     natural: ["ccc"],
     thick: ["cccc", "ccc."],
     arched: [".cc.", "c..c"],
     thin: [".cc"],
     raised: ["cc..", "..cc"].reverse(),
   };
-  const a = art[style] ?? art.natural!;
+  const a = pick(art, style, art.natural);
   stamp(g, h.cx - 6, y - (a.length - 1), a, { c });
   stamp(g, h.cx + 3, y - (a.length - 1), a, { c }, true);
 }
@@ -412,7 +417,7 @@ function brows(g: Grid, style: string, h: Head, hair: string) {
 function nose(g: Grid, style: string, h: Head, skin: string) {
   const d = mix(skin, OUTLINE, 0.38);
   const y = h.cy + 3;
-  const art: Record<string, string[]> = {
+  const art = {
     button: [".d", "dd"],
     line: ["d.", "d.", "dd"],
     round: [".d.", "ddd"],
@@ -420,14 +425,14 @@ function nose(g: Grid, style: string, h: Head, skin: string) {
     wide: ["d..d", "dddd"],
     small: ["d"],
   };
-  const a = art[style] ?? art.button!;
-  stamp(g, h.cx - Math.floor(a[0]!.length / 2), y + (3 - a.length), a, { d });
+  const a = pick(art, style, art.button);
+  stamp(g, h.cx - Math.floor((a[0]?.length ?? 0) / 2), y + (3 - a.length), a, { d });
 }
 
 function mouth(g: Grid, style: string, h: Head, skin: string) {
   const colors = { m: "#6e2a24", t: "#fffaf0", r: "#e0707a", l: mix(skin, "#c0453a", 0.35) };
   const y = h.cy + 6 + (h.ry > 10.5 ? 1 : 0);
-  const art: Record<string, string[]> = {
+  const art = {
     smile: ["m...m", ".mmm."],
     "big-smile": ["mmmmm", "mtttm", ".mmm."],
     neutral: [".mmm."],
@@ -436,7 +441,7 @@ function mouth(g: Grid, style: string, h: Head, skin: string) {
     calm: [".ll.", ".mm."],
     "tongue-out": ["mmmmm", ".mrm.", "..r.."],
   };
-  const a = art[style] ?? art.smile!;
+  const a = pick(art, style, art.smile);
   stamp(g, h.cx - 2, y, a, colors);
 }
 
@@ -682,11 +687,11 @@ const BACK_STYLES = new Set(["afro", "long-straight", "long-wavy", "long-curly",
 
 export function renderAvatar(c: AvatarConfig): Grid {
   const g = new Grid(N);
-  const skin = SKIN_TONES[c.skin]!.color;
-  const hairColor = HAIR_COLORS[c.hairColor]!.color;
-  const iris = EYE_COLORS[c.eyeColor]!.color;
-  const clothColor = CLOTHING_COLORS[c.clothingColor]!.color;
-  const accent = CLOTHING_COLORS[(c.clothingColor + 8) % CLOTHING_COLORS.length]!.color;
+  const skin = at(SKIN_TONES, c.skin).color;
+  const hairColor = at(HAIR_COLORS, c.hairColor).color;
+  const iris = at(EYE_COLORS, c.eyeColor).color;
+  const clothColor = at(CLOTHING_COLORS, c.clothingColor).color;
+  const accent = at(CLOTHING_COLORS, (c.clothingColor + 8) % CLOTHING_COLORS.length).color;
   const hairStyle = id("hair", c);
   const hatStyle = id("hat", c);
   const showHair = !HAIR_HIDDEN_BY.has(hatStyle);

@@ -14,7 +14,8 @@ export default async function ManageProjectPage({ params }: PageProps<"/projects
   const { project: p, role } = await orNotFound(getProjectForManage(viewer, decodeURIComponent(slug)));
   const { orgs } = await listPublishIdentities(viewer.id);
   const orgOptions = orgs.map((o) => ({ id: o.id, name: o.name }));
-  if (p.organization && !orgOptions.some((o) => o.id === p.organization!.id)) orgOptions.push({ id: p.organization.id, name: p.organization.name });
+  const org = p.organization;
+  if (org && !orgOptions.some((o) => o.id === org.id)) orgOptions.push({ id: org.id, name: org.name });
   return (
     <ProjectForm
       action={updateProjectAction}

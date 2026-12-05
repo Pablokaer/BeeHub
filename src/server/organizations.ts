@@ -189,7 +189,7 @@ export async function getOrganizationForManage(actor: Actor, slug: string) {
   const role = await assertOrgPermission(actor, org.id, "edit").catch(() => {
     throw new NotFoundError("Organization not found.");
   });
-  return { org, role: role! };
+  return { org, role };
 }
 
 export async function updateOrgMemberRole(actor: Actor, organizationId: string, userId: string, role: MemberRole) {
@@ -198,7 +198,7 @@ export async function updateOrgMemberRole(actor: Actor, organizationId: string, 
   if (!target) throw new NotFoundError("Member not found.");
   if (userId === actor.id) throw new ValidationError("You can't change your own role.");
   if (role === "OWNER") throw new ValidationError("Use ownership transfer to make someone the owner.");
-  if (!canManageMember(actorRole!, target.role, role)) throw new ForbiddenError();
+  if (!canManageMember(actorRole, target.role, role)) throw new ForbiddenError();
   await db.organizationMember.update({ where: { organizationId_userId: { organizationId, userId } }, data: { role } });
   await audit({ actorId: actor.id, action: "org.member.role_changed", entityType: "Organization", entityId: organizationId, metadata: { userId, from: target.role, to: role } });
 }
@@ -210,7 +210,7 @@ export async function removeOrgMember(actor: Actor, organizationId: string, user
     if (target.role === "OWNER") throw new ValidationError("Transfer ownership before leaving the organization.");
   } else {
     const actorRole = await assertOrgPermission(actor, organizationId, "manageMembers");
-    if (!canManageMember(actorRole!, target.role)) throw new ForbiddenError();
+    if (!canManageMember(actorRole, target.role)) throw new ForbiddenError();
   }
   await db.$transaction([
     db.organizationMember.delete({ where: { organizationId_userId: { organizationId, userId } } }),

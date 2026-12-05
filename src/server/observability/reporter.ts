@@ -71,6 +71,7 @@ export async function reportError(err: unknown, info: { source: ErrorSource; eve
   try {
     errorsTotal.inc({ source: info.source });
     const ctx = currentContext();
+    const release = currentRelease();
     const tags: ErrorReport["tags"] = {};
     for (const [k, v] of Object.entries(info.tags ?? {})) {
       if (typeof v === "number" || typeof v === "boolean") tags[k] = v;
@@ -82,7 +83,7 @@ export async function reportError(err: unknown, info: { source: ErrorSource; eve
       error: scrubError(err),
       ...(ctx.requestId ? { requestId: ctx.requestId } : {}),
       ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
-      ...(currentRelease() ? { release: currentRelease() } : {}),
+      ...(release ? { release } : {}),
       tags,
     };
     await (globalForReporter.__errorReporter ?? noopReporter).report(report);

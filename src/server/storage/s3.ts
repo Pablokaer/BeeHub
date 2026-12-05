@@ -12,12 +12,12 @@ export interface S3StorageOptions {
   bucket: string;
   region: string;
   /** Custom endpoint for S3-compatible services (Cloudflare R2, MinIO). Omit for AWS S3. */
-  endpoint?: string;
+  endpoint?: string | undefined;
   /** `bucket.endpoint/key` URLs need DNS per bucket; MinIO usually needs path-style URLs. */
   forcePathStyle?: boolean;
   /** Both or neither; when omitted the SDK's default credential chain is used (IAM role, profile...). */
-  accessKeyId?: string;
-  secretAccessKey?: string;
+  accessKeyId?: string | undefined;
+  secretAccessKey?: string | undefined;
 }
 
 function isNotFound(e: unknown): boolean {
@@ -57,7 +57,7 @@ export class S3Storage implements Storage {
       region: options.region,
       endpoint: options.endpoint || undefined,
       forcePathStyle: options.forcePathStyle ?? false,
-      credentials: options.accessKeyId ? { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey! } : undefined,
+      credentials: options.accessKeyId ? { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey ?? "" } : undefined,
       // Newer SDKs add CRC checksums to every request by default, which several S3-compatible services
       // (R2, older MinIO, Ceph...) reject or do not return. Only send them when an operation requires it.
       requestChecksumCalculation: "WHEN_REQUIRED",

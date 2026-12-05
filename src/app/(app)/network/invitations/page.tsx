@@ -8,6 +8,7 @@ import { respondInvitationAction } from "@/app/actions/teams";
 import { memberRoleLabels } from "@/lib/constants";
 import { timeAgo } from "@/lib/format";
 import { EntityLogo } from "@/components/ui/avatar";
+import { required } from "@/lib/invariant";
 import { ActionButton } from "@/components/ui/action-button";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { NetworkTabs } from "../tabs";
@@ -26,7 +27,7 @@ export default async function InvitationsPage() {
       ) : (
         <ul className="flex flex-col gap-3">
           {invitations.map((i) => {
-            const entity = i.project ? { name: i.project.name, href: `/p/${i.project.slug}`, logo: i.project.logoKey, kind: "project" as const, about: i.project.summary } : { name: i.organization!.name, href: `/o/${i.organization!.slug}`, logo: i.organization!.logoKey, kind: "org" as const, about: i.organization!.tagline };
+            const entity = i.project ? { name: i.project.name, href: `/p/${i.project.slug}`, logo: i.project.logoKey, kind: "project" as const, about: i.project.summary } : orgEntity(required(i.organization, "Invitation has neither a project nor an organization"));
             return (
               <li key={i.id} className="panel flex flex-wrap items-start gap-3 p-4">
                 <EntityLogo name={entity.name} imageKey={entity.logo} kind={entity.kind} />
@@ -57,4 +58,10 @@ export default async function InvitationsPage() {
       )}
     </div>
   );
+}
+
+type InvitedOrg = NonNullable<Awaited<ReturnType<typeof listMyInvitations>>[number]["organization"]>;
+
+function orgEntity(org: InvitedOrg) {
+  return { name: org.name, href: `/o/${org.slug}`, logo: org.logoKey, kind: "org" as const, about: org.tagline };
 }

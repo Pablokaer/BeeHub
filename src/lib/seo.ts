@@ -53,7 +53,7 @@ export function excerpt(text: string | null | undefined, max = 160): string | un
 export type EntitySeo = {
   /** Page title (the root layout appends the site name). */
   title: string;
-  description?: string;
+  description?: string | undefined;
   /** Site-relative canonical path, e.g. `/p/study-ai`; resolved against `metadataBase`. */
   path: string;
   /** False for anything an anonymous visitor can't see, or that opted out of search. */
@@ -62,8 +62,8 @@ export type EntitySeo = {
    * Share image. Leave it out where the segment has its own `opengraph-image` file (that file
    * then fills `og:image`); otherwise the site-wide card is used.
    */
-  image?: "site" | "segment";
-  openGraphType?: "website" | "profile" | "article";
+  image?: "site" | "segment" | undefined;
+  openGraphType?: "website" | "profile" | "article" | undefined;
 };
 
 /** The site-wide share card (`src/app/opengraph-image.png`). */

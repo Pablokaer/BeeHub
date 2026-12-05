@@ -143,7 +143,7 @@ export async function receiveCspReport(
   req: Request,
   limits: CspReportLimits = { perClient: RATE_RULES.cspReport, global: RATE_RULES.cspReportGlobal },
 ): Promise<Response> {
-  const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  const type = ((req.headers.get("content-type") ?? "").split(";")[0] ?? "").trim().toLowerCase();
   if (!CONTENT_TYPES.has(type)) return fail(415, "UNSUPPORTED_MEDIA_TYPE", "Expected a CSP report.");
   const declared = Number(req.headers.get("content-length"));
   if (declared > CSP_REPORT_MAX_BYTES) return fail(413, "PAYLOAD_TOO_LARGE", "Report too large.");

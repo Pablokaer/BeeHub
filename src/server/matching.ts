@@ -230,10 +230,13 @@ export async function suggestPeople(userId: string, take = 6) {
   });
   const byId = new Map(users.map((u) => [u.id, u]));
   return ranked
-    .filter(([id]) => byId.has(id))
+    .flatMap(([id, s]) => {
+      const user = byId.get(id);
+      return user ? [{ user, s }] : [];
+    })
     .slice(0, take)
-    .map(([id, s]) => ({
-      user: byId.get(id)!,
+    .map(({ user, s }) => ({
+      user,
       reason: s.mutual > 0 ? `${s.mutual} mutual connection${s.mutual === 1 ? "" : "s"}` : `${s.shared} shared skill${s.shared === 1 ? "" : "s"} or interest${s.shared === 1 ? "" : "s"}`,
     }));
 }

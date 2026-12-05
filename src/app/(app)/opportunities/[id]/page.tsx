@@ -73,7 +73,7 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
               <>
                 {" · "}
                 <Link href={`/opportunities?position=${o.position}`} className="font-semibold underline underline-offset-2 hover:text-ink">
-                  {findPosition(o.position)!.label}
+                  {findPosition(o.position)?.label}
                 </Link>
               </>
             )}

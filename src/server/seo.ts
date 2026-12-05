@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { env } from "./env";
 import { publicOpportunityWhere } from "./opportunity-visibility";
+import { at } from "@/lib/invariant";
 
 /**
  * Search-engine data (LAUNCH-14): sitemap entries, the anonymous view of a profile for its
@@ -36,7 +37,7 @@ export const publicProjectWhere: Prisma.ProjectWhereInput = {
 /** An organization an anonymous visitor can open (canViewOrganization with no role). */
 export const publicOrganizationWhere: Prisma.OrganizationWhereInput = { status: "ACTIVE" };
 
-export type SitemapEntry = { path: string; lastModified?: Date };
+export type SitemapEntry = { path: string; lastModified?: Date | undefined };
 
 /** Google's limit for one sitemap file. */
 export const SITEMAP_MAX_URLS = 50_000;
@@ -53,7 +54,7 @@ async function inBatches<T extends { id: string }>(limit: number, fetch: (cursor
     const rows = await fetch(cursor, Math.min(BATCH, limit - out.length));
     out.push(...rows);
     if (rows.length < BATCH) break;
-    cursor = rows[rows.length - 1]!.id;
+    cursor = at(rows, rows.length - 1).id;
   }
   return out;
 }

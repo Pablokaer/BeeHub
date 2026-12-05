@@ -67,15 +67,15 @@ export function Composer({
     const el = textarea.current;
     if (!el) return;
     const upto = body.slice(0, el.selectionStart ?? body.length);
-    const m = upto.match(/(?:^|\s)@([a-z0-9-]{1,40})$/i);
-    setMentionQuery(m ? m[1]! : null);
-    if (!m) {
+    const query = upto.match(/(?:^|\s)@([a-z0-9-]{1,40})$/i)?.[1];
+    setMentionQuery(query ?? null);
+    if (!query) {
       setSuggestions([]);
       return;
     }
     const ctrl = new AbortController();
     const t = setTimeout(() => {
-      fetch(`/api/mentions?q=${encodeURIComponent(m[1])}`, { signal: ctrl.signal })
+      fetch(`/api/mentions?q=${encodeURIComponent(query)}`, { signal: ctrl.signal })
         .then((r) => (r.ok ? r.json() : { results: [] }))
         .then((d) => {
           setSuggestions(d.results ?? []);
@@ -211,7 +211,7 @@ export function Composer({
             {images.map((k) => (
               <li key={k} className="relative">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={mediaUrl(k)!} alt="" className="size-20 border border-line-strong object-cover" />
+                <img src={mediaUrl(k) ?? undefined} alt="" className="size-20 border border-line-strong object-cover" />
                 <button type="button" aria-label="Remove image" onClick={() => setImages((i) => i.filter((x) => x !== k))} className="absolute -right-2 -top-2 grid size-7 place-items-center border border-line-strong bg-surface hover:bg-sunken">
                   <X className="size-3.5" aria-hidden />
                 </button>

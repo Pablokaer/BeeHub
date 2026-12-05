@@ -20,6 +20,7 @@ import { notify } from "./notifications";
 import { assertVerified } from "./auth/verified";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { rateLimit } from "./security/rate-limit";
+import { required } from "@/lib/invariant";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -32,7 +33,7 @@ function assertPosition(input: OpportunityInput) {
 }
 
 function fields(input: OpportunityInput) {
-  const position = findPosition(input.position)!;
+  const position = required(findPosition(input.position), "position checked by assertPosition");
   return {
     position: position.id,
     title: input.title?.trim() || position.label,

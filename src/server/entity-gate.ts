@@ -37,7 +37,7 @@ const OPPORTUNITY_STATIC = new Set(["new", "manage"]);
 export function gatedEntityFor(pathname: string): GatedEntity | null {
   const m = /^\/(u|p|o|posts|opportunities|tags)\/([^/]+)(\/connections)?\/?$/.exec(pathname);
   if (!m) return null;
-  const [, section, raw, connections] = m;
+  const [, section, raw = "", connections] = m;
   let key: string;
   try {
     key = decodeURIComponent(raw);

@@ -166,7 +166,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
                 <li key={img.id}>
                   <figure>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={mediaUrl(img.key)!} alt={img.caption ?? `${p.name} screenshot`} loading="lazy" className="aspect-video w-full rounded-md border border-line object-cover" />
+                    <img src={mediaUrl(img.key) ?? undefined} alt={img.caption ?? `${p.name} screenshot`} loading="lazy" className="aspect-video w-full rounded-md border border-line object-cover" />
                     {img.caption && <figcaption className="mt-1 text-xs text-muted">{img.caption}</figcaption>}
                   </figure>
                 </li>

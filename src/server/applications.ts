@@ -95,7 +95,7 @@ export async function updateApplicationStatus(
   actor: Actor,
   applicationId: string,
   status: ApplicationStatus,
-  opts: { note?: string; addToTeam?: boolean; markFilled?: boolean } = {},
+  opts: { note?: string | undefined; addToTeam?: boolean | undefined; markFilled?: boolean | undefined } = {},
 ) {
   const app = await db.application.findUnique({
     where: { id: applicationId },
@@ -170,7 +170,7 @@ export async function listSentApplications(actor: Actor) {
 }
 
 /** Applications for every opportunity the actor manages (optionally filtered). */
-export async function listReceivedApplications(actor: Actor, filter: { opportunityId?: string; status?: ApplicationStatus } = {}) {
+export async function listReceivedApplications(actor: Actor, filter: { opportunityId?: string | undefined; status?: ApplicationStatus | undefined } = {}) {
   const [projects, orgs] = await Promise.all([
     db.projectMember.findMany({ where: { userId: actor.id, role: { in: ["OWNER", "ADMIN", "EDITOR"] } }, select: { projectId: true } }),
     db.organizationMember.findMany({ where: { userId: actor.id, role: { in: ["OWNER", "ADMIN", "EDITOR"] } }, select: { organizationId: true } }),

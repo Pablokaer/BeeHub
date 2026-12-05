@@ -52,7 +52,7 @@ export function FilterRadio({ name, value, label, checked }: { name: string; val
   );
 }
 
-export function FilterText({ name, label, defaultValue, placeholder }: { name: string; label: string; defaultValue?: string; placeholder?: string }) {
+export function FilterText({ name, label, defaultValue, placeholder }: { name: string; label: string; defaultValue?: string | undefined; placeholder?: string }) {
   const id = `f-${name}`;
   return (
     <div>

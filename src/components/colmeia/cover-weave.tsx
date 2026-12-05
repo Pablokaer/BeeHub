@@ -1,3 +1,5 @@
+import { at } from "@/lib/invariant";
+
 /**
  * Neutral cover for members who have not chosen one: a pixel honeycomb texture (small cells
  * in offset rows, two fills and a shaded base) in one of three calm tones. Decorative only.
@@ -43,10 +45,10 @@ function build(t: (typeof TONES)[number]) {
 const RENDERED = TONES.map(build);
 
 export function CoverWeave({ tone }: { tone: number }) {
-  const t = TONES[tone % TONES.length]!;
+  const t = at(TONES, tone % TONES.length);
   return (
     <svg className="absolute inset-0 size-full" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice" shapeRendering="crispEdges" aria-hidden="true" focusable="false" style={{ background: t.bg }}>
-      {RENDERED[tone % TONES.length]!.map(([color, d]) => (
+      {at(RENDERED, tone % TONES.length).map(([color, d]) => (
         <path key={color} d={d} fill={color} />
       ))}
     </svg>

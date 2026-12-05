@@ -29,7 +29,7 @@ export async function verifyPassword(password: string, stored: string | null | u
   if (!stored) return false;
   const parts = stored.split("$");
   if (parts.length !== 6 || parts[0] !== "scrypt") return false;
-  const [, nStr, rStr, pStr, saltB64, hashB64] = parts;
+  const [, nStr, rStr, pStr, saltB64 = "", hashB64 = ""] = parts;
   const N = Number(nStr), r = Number(rStr), p = Number(pStr);
   const expected = Buffer.from(hashB64, "base64");
   const actual = await scrypt(password.normalize("NFKC"), Buffer.from(saltB64, "base64"), expected.length, {

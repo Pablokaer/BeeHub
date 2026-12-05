@@ -133,8 +133,9 @@ export async function backoffLimit(name: RateRuleName, subject: string, backoff:
   }
   // Lost an insert race: the row now exists, so try once more before treating it as backoff.
   if (!rows.length) rows = await bump();
-  if (!rows.length) throw new RateLimitError();
-  return rule.limit - Number(rows[0].count);
+  const [row] = rows;
+  if (!row) throw new RateLimitError();
+  return rule.limit - Number(row.count);
 }
 
 /** Clears a counter (e.g. after a successful login). */

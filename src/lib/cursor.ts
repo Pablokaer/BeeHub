@@ -105,7 +105,7 @@ export function seekWhere(sort: CursorSort, values: CursorValue[]): Record<strin
   });
   const lead = sort.keys[0];
   const v0 = values[0];
-  if (v0 !== null && lead.nulls !== "last") {
+  if (lead && v0 !== null && lead.nulls !== "last") {
     return { AND: [{ [lead.field]: lead.dir === "asc" ? { gte: v0 } : { lte: v0 } }, { OR: or }] };
   }
   return { OR: or };

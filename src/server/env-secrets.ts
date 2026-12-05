@@ -87,8 +87,8 @@ export function twoFactorKeyProblem(value: string | undefined, name = "TWO_FACTO
 /** The HMAC key of a Standard Webhooks signing secret (`whsec_` + base64 of 16+ bytes), or null when malformed. */
 export function decodeSigningSecret(secret: string): Buffer | null {
   const m = /^whsec_([A-Za-z0-9+/]+={0,2})$/.exec(secret.trim());
-  if (!m) return null;
-  const key = Buffer.from(m[1]!, "base64");
+  if (!m?.[1]) return null;
+  const key = Buffer.from(m[1], "base64");
   return key.length >= 16 ? key : null;
 }
 

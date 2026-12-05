@@ -174,7 +174,7 @@ export { decodeEncryptionKey };
 export function contactAddressProblem(data: Pick<Env, "SUPPORT_EMAIL" | "ABUSE_EMAIL" | "PRIVACY_EMAIL" | "SECURITY_EMAIL">): string | null {
   for (const name of ["SUPPORT_EMAIL", "ABUSE_EMAIL", "PRIVACY_EMAIL", "SECURITY_EMAIL"] as const) {
     const value = data[name];
-    if (value && PLACEHOLDER_MAIL_DOMAINS.test(value.split("@")[1]!)) {
+    if (value && PLACEHOLDER_MAIL_DOMAINS.test(value.split("@")[1] ?? "")) {
       return `${name} must be a real address people can write to in production, not an example or local one (got ${value})`;
     }
   }
@@ -225,7 +225,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
         throw new Error("Invalid environment configuration: SMTP_URL must be set in production (or MAIL_TRANSPORT=log for a test environment that must not send email)");
       }
       const addr = mailFromAddress(data.MAIL_FROM);
-      if (!addr || PLACEHOLDER_MAIL_DOMAINS.test(addr.split("@")[1]!)) {
+      if (!addr || PLACEHOLDER_MAIL_DOMAINS.test(addr.split("@")[1] ?? "")) {
         throw new Error("Invalid environment configuration: MAIL_FROM must be a real address on your verified sending domain in production, not the example or local default");
       }
       // Bulk-sender rules (RFC 8058 one-click unsubscribe) and a reachable support address.
@@ -233,7 +233,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
       if (!data.UNSUBSCRIBE_SECRET.trim()) {
         throw new Error("Invalid environment configuration: UNSUBSCRIBE_SECRET must be set in production; generate one with: openssl rand -base64 32");
       }
-      if (!source.SUPPORT_EMAIL?.trim() || PLACEHOLDER_MAIL_DOMAINS.test(data.SUPPORT_EMAIL.split("@")[1]!)) {
+      if (!source.SUPPORT_EMAIL?.trim() || PLACEHOLDER_MAIL_DOMAINS.test(data.SUPPORT_EMAIL.split("@")[1] ?? "")) {
         throw new Error("Invalid environment configuration: SUPPORT_EMAIL must be set in production to a real address members can write to, not the example or local default");
       }
     }

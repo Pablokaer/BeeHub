@@ -63,7 +63,7 @@ export function OpportunityCard({ opportunity: o, match, showStatus }: { opportu
                 <>
                   {" · "}
                   <Link href={`/opportunities?position=${o.position}`} className="font-semibold underline underline-offset-2 hover:text-ink" title="See all opportunities for this position">
-                    {findPosition(o.position)!.label}
+                    {findPosition(o.position)?.label}
                   </Link>
                 </>
               )}

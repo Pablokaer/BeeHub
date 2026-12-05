@@ -93,7 +93,11 @@ export async function projectRoleHolders(projectId: string, roles: MemberRole[],
   return [...new Set(ids)];
 }
 
-export async function assertProjectPermission(actor: Actor, projectId: string, perm: ProjectPermission, tx: Tx = db) {
+/** The viewer's role: null for "view" (public access needs none), always set for every other permission. */
+export async function assertProjectPermission(actor: Actor, projectId: string, perm: "view", tx?: Tx): Promise<MemberRole | null>;
+export async function assertProjectPermission(actor: Actor, projectId: string, perm: Exclude<ProjectPermission, "view">, tx?: Tx): Promise<MemberRole>;
+export async function assertProjectPermission(actor: Actor, projectId: string, perm: ProjectPermission, tx?: Tx): Promise<MemberRole | null>;
+export async function assertProjectPermission(actor: Actor, projectId: string, perm: ProjectPermission, tx: Tx = db): Promise<MemberRole | null> {
   const project = await tx.project.findUnique({ where: { id: projectId }, select: { id: true, status: true, visibility: true } });
   if (!project || project.status === "REMOVED") throw new NotFoundError("Project not found.");
   const role = await getProjectRole(actor.id, projectId, tx);
@@ -105,16 +109,21 @@ export async function assertProjectPermission(actor: Actor, projectId: string, p
     if (!role && project.visibility === "PRIVATE") throw new NotFoundError("Project not found.");
     throw new ForbiddenError();
   }
-  return role!;
+  if (!role) throw new ForbiddenError();
+  return role;
 }
 
-export async function assertOrgPermission(actor: Actor, organizationId: string, perm: OrgPermission, tx: Tx = db) {
+/** The viewer's role: null for "view" (public access needs none), always set for every other permission. */
+export async function assertOrgPermission(actor: Actor, organizationId: string, perm: "view", tx?: Tx): Promise<MemberRole | null>;
+export async function assertOrgPermission(actor: Actor, organizationId: string, perm: Exclude<OrgPermission, "view">, tx?: Tx): Promise<MemberRole>;
+export async function assertOrgPermission(actor: Actor, organizationId: string, perm: OrgPermission, tx?: Tx): Promise<MemberRole | null>;
+export async function assertOrgPermission(actor: Actor, organizationId: string, perm: OrgPermission, tx: Tx = db): Promise<MemberRole | null> {
   const org = await tx.organization.findUnique({ where: { id: organizationId }, select: { id: true, status: true } });
   if (!org || org.status === "REMOVED") throw new NotFoundError("Organization not found.");
   const role = await getOrgRole(actor.id, organizationId, tx);
   if (perm === "view") return role;
-  if (!hasRank(role, ORG_MIN[perm])) throw new ForbiddenError();
-  return role!;
+  if (!hasRank(role, ORG_MIN[perm]) || !role) throw new ForbiddenError();
+  return role;
 }
 
 /**

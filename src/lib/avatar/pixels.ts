@@ -1,3 +1,5 @@
+import { at } from "@/lib/invariant";
+
 /**
  * Tiny pixel-art canvas used by the avatar builder. Shapes are boolean masks on a square
  * grid; painting a mask draws a 1-pixel cocoa contour around it and soft light/shade edges,
@@ -101,8 +103,8 @@ export function polygon(n: number, pts: [number, number][]): Mask {
       const py = y + 0.5;
       let inside = false;
       for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-        const [xi, yi] = pts[i]!;
-        const [xj, yj] = pts[j]!;
+        const [xi, yi] = at(pts, i);
+        const [xj, yj] = at(pts, j);
         if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
       }
       if (inside) m[y * n + x] = 1;
@@ -111,7 +113,7 @@ export function polygon(n: number, pts: [number, number][]): Mask {
 }
 
 export function union(...ms: Mask[]): Mask {
-  const out = new Uint8Array(ms[0]!.length);
+  const out = new Uint8Array(at(ms, 0).length);
   for (const m of ms) for (let i = 0; i < m.length; i++) if (m[i]) out[i] = 1;
   return out;
 }
@@ -128,7 +130,7 @@ export function intersect(a: Mask, b: Mask): Mask {
 /** Keeps only rows in [y0, y1). */
 export function rows(n: number, m: Mask, y0: number, y1: number): Mask {
   const out = new Uint8Array(m.length);
-  for (let y = Math.max(0, y0); y < Math.min(n, y1); y++) for (let x = 0; x < n; x++) out[y * n + x] = m[y * n + x]!;
+  for (let y = Math.max(0, y0); y < Math.min(n, y1); y++) for (let x = 0; x < n; x++) out[y * n + x] = m[y * n + x] ?? 0;
   return out;
 }
 export function pixels(n: number, pts: [number, number][]): Mask {
