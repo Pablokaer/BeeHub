@@ -32,7 +32,7 @@ function hasPath(data: unknown, path: string): boolean {
 
 /** One row of every kind of data the user can have, plus another member's private data around it. */
 async function seedEverything(me: TestUser, other: TestUser) {
-  await db.user.update({ where: { id: me.id }, data: { pendingEmail: `new-${me.email}` } });
+  await db.user.update({ where: { id: me.id }, data: { pendingEmail: `new-${me.email}`, locale: "pt-BR" } });
   const tag = await db.tag.create({ data: { slug: "rust", name: "Rust" } });
   await db.userTag.create({ data: { userId: me.id, tagId: tag.id, kind: "SKILL" } });
   await db.experience.create({ data: { userId: me.id, title: "Engineer", company: "Acme", startDate: new Date("2020-01-01") } });
@@ -108,6 +108,7 @@ describe("account data export", () => {
     expect(missing).toEqual([]);
     expect(data.user.username).toBe("exporter");
     expect(data.user.pendingEmail).toBe(`new-${me.email}`);
+    expect(data.user.locale).toBe("pt-BR");
     expect(data.user.posts[0]?.body).toBe("my post");
     expect(data.twoFactor).toMatchObject({ enabled: true, enabledAt: expect.any(Date), recoveryCodesLeft: 1 });
     expect(data.format.version).toBeGreaterThan(1);

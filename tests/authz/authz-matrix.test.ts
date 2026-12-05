@@ -14,7 +14,8 @@ import { required } from "@/lib/invariant";
 
 vi.mock("next/headers", async () => {
   const { cookieStore } = await import("./session-jar");
-  return { cookies: async () => cookieStore, headers: async () => new Headers() };
+  // A same-site Origin, as a browser sends with every form post (setLocaleAction checks it with assertSameOrigin).
+  return { cookies: async () => cookieStore, headers: async () => new Headers({ origin: new URL(process.env.APP_URL ?? "http://localhost:3000").origin }) };
 });
 vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), connection: async () => {} }));
 vi.mock("next/cache", () => ({ refresh: () => {}, revalidatePath: () => {}, revalidateTag: () => {}, updateTag: () => {} }));

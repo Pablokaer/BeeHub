@@ -96,6 +96,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 
 ### Settings, data and safety
 - Account settings, privacy, notification preferences, blocked members.
+- **English and Brazilian Portuguese**: the language comes from the member's saved choice, the `locale` cookie or the browser's `Accept-Language`, with a switcher in the footer and in Settings; dates and numbers follow it. Phase 1 (#71) covers the site chrome, landing, sign-in and sign-up, password reset, two-factor, error pages and settings; see docs/ARCHITECTURE.md §2.
 - **Two-factor authentication** (authenticator app codes, with one-time recovery codes), required for moderators and admins.
 - **Data export** (JSON with every dataset held about the member and download links to their uploads; contents listed on the privacy page) and **account deletion** with a grace period to change your mind.
 - Reports on people, posts and other content, a **moderation console** for staff, and an audit log of sensitive actions.

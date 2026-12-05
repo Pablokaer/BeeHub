@@ -51,7 +51,7 @@ test("client navigation moves focus to the new page, but not off a persistent ta
   // A settings tab survives the navigation inside main, so focus stays on it.
   await page.goto("/settings");
   // Scoped to the settings tabs: the footer also has a "Privacy" link (the policy page).
-  const privacy = page.getByRole("navigation", { name: "Manage" }).getByRole("link", { name: "Privacy", exact: true });
+  const privacy = page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Privacy", exact: true });
   await hydrated(privacy);
   await privacy.press("Enter");
   await expect(page).toHaveURL(/\/settings\/privacy$/);
