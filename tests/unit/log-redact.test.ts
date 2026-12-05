@@ -4,7 +4,7 @@ import { logger } from "@/server/logger";
 
 describe("log redaction: keys", () => {
   it("denies addresses, IPs, credentials and message bodies", () => {
-    for (const k of ["email", "newEmail", "ip", "IP", "ipAddress", "user_agent", "password", "smtpPassword", "resetToken", "access_token", "secret", "cookie", "Authorization", "apiKey", "sessionId", "body", "content", "text", "html", "subject", "headers", "note", "details", "description", "comment", "address", "title", "name", "displayName", "username", "handle", "phoneNumber", "clientIp", "realIp", "x-forwarded-for", "forwardedFor"]) {
+    for (const k of ["email", "newEmail", "ip", "IP", "ipAddress", "user_agent", "password", "smtpPassword", "resetToken", "access_token", "secret", "cookie", "Authorization", "apiKey", "sessionId", "body", "content", "text", "html", "subject", "headers", "note", "details", "description", "comment", "address", "title", "name", "displayName", "username", "handle", "phoneNumber", "clientIp", "realIp", "x-forwarded-for", "forwardedFor", "code", "codes", "otp", "recoveryCodes", "recovery_code", "totpSecret", "otpauthUri", "TWO_FACTOR_ENCRYPTION_KEY"]) {
       expect(isDeniedKey(k), k).toBe(true);
     }
   });
@@ -25,6 +25,7 @@ describe("log redaction: text", () => {
     expect(scrubText("/verify?e=ana%40example.org&x=1")).toBe("/verify?e=[address]&x=1");
     expect(scrubText("ana.b%2Bc%40mail.example.org")).toBe("[address]");
     expect(scrubText("cb code=abc123&sig=deadbeef key=k1 state=ok")).toBe("cb code=[redacted]&sig=[redacted] key=[redacted] state=ok");
+    expect(scrubText("otpauth://totp/BeeHub:ana?secret=JBSWY3DPEHPK3PXP&issuer=BeeHub")).not.toContain("JBSWY3DPEHPK3PXP");
     expect(scrubText("got eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig_part here")).toBe("got [jwt] here");
   });
 

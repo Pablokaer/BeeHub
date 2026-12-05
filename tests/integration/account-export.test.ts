@@ -89,6 +89,8 @@ async function seedEverything(me: TestUser, other: TestUser) {
   await db.mediaAsset.create({ data: { ownerId: me.id, key: "2026/my-avatar-key-aaaaaaaaaaaa.webp", mimeType: "image/webp", sizeBytes: 1234, width: 400, height: 400 } });
   await db.emailOutbox.create({ data: { userId: me.id, to: me.email, kind: "password-reset", subject: "Reset", text: "https://app/reset?token=secret-link-token" } });
   await db.emailSuppression.create({ data: { address: me.email.toLowerCase(), reason: "BOUNCE", source: "test" } });
+  await db.twoFactor.create({ data: { userId: me.id, secret: "v1.totp-secret-ciphertext", enabledAt: new Date() } });
+  await db.recoveryCode.createMany({ data: [{ userId: me.id, codeHash: "recovery-code-hash-one" }, { userId: me.id, codeHash: "recovery-code-hash-two", usedAt: new Date() }] });
 }
 
 describe("account data export", () => {
@@ -105,6 +107,7 @@ describe("account data export", () => {
     expect(data.user.username).toBe("exporter");
     expect(data.user.pendingEmail).toBe(`new-${me.email}`);
     expect(data.user.posts[0].body).toBe("my post");
+    expect(data.twoFactor).toMatchObject({ enabled: true, enabledAt: expect.any(Date), recoveryCodesLeft: 1 });
     expect(data.format.version).toBeGreaterThan(1);
   });
 
@@ -141,6 +144,7 @@ describe("account data export", () => {
     for (const secret of [
       "scrypt$", "passwordHash", "tokenHash", "session-token-hash-value", "auth-token-hash-value", "secret-link-token",
       "reviewer-private-note", "their-private-report", "198.51.100.99",
+      "totp-secret-ciphertext", "recovery-code-hash", "codeHash", "lastUsedStep",
     ]) {
       expect(json, secret).not.toContain(secret);
     }

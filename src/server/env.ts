@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { decodeEncryptionKey, productionSecurityProblem } from "./env-secrets";
 
 const bool = z
   .string()
@@ -22,6 +23,11 @@ const schema = z.object({
   DATABASE_IDLE_TX_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // 32-byte key (base64 or 64 hex characters) that encrypts TOTP secrets at rest with AES-256-GCM.
+  // Required in production; development and test fall back to a fixed, public key.
+  TWO_FACTOR_ENCRYPTION_KEY: z.string().optional().default(""),
+  // Days a deleted account can still be restored (cancel link, or signing in) before it is erased.
+  ACCOUNT_DELETION_GRACE_DAYS: z.coerce.number().int().min(1).max(30).default(14),
   SMTP_URL: z.string().optional().default(""),
   MAIL_FROM: z.string().default("BeeHub <no-reply@collabhub.local>"),
   // "log" records emails in the outbox without sending (development and test environments).
@@ -85,6 +91,8 @@ export function mailFromAddress(from: string): string | null {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr) ? addr : null;
 }
 
+export { decodeEncryptionKey };
+
 /** Parses and validates an environment (pure; `env()` applies it to `process.env`). */
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const parsed = schema.safeParse(source);
@@ -93,8 +101,14 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     throw new Error(`Invalid environment configuration: ${issues}`);
   }
   const data = parsed.data;
+  if (data.TWO_FACTOR_ENCRYPTION_KEY.trim() && !decodeEncryptionKey(data.TWO_FACTOR_ENCRYPTION_KEY)) {
+    throw new Error("Invalid environment configuration: TWO_FACTOR_ENCRYPTION_KEY must be 32 bytes, as base64 or 64 hex characters (generate one with: openssl rand -base64 32)");
+  }
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
+    // Missing https, placeholder or short secrets (src/server/env-secrets.ts; docs/PRODUCTION.md).
+    const security = productionSecurityProblem(source, data.APP_URL);
+    if (security) throw new Error(`Invalid environment configuration: ${security}`);
     if (data.STORAGE_DRIVER === "s3" && (!data.S3_BUCKET.trim() || !data.S3_REGION.trim())) {
       throw new Error("Invalid environment configuration: S3_BUCKET and S3_REGION must be set when STORAGE_DRIVER=s3");
     }

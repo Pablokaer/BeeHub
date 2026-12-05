@@ -4,7 +4,11 @@
  * filtered out, 401 unauthenticated, V email not verified, R restricted stub.
  */
 import type { ActionState } from "@/lib/action-state";
+import type { SiteRole } from "@/generated/prisma/enums";
 import { createSession } from "@/server/auth/service";
+import { isStaff } from "@/server/auth/types";
+import { db } from "@/server/db";
+import { sha256 } from "@/server/security/crypto";
 import { SESSION_COOKIE } from "@/server/auth/viewer";
 import { EmailNotVerifiedError, UnauthenticatedError, isAppError } from "@/server/errors";
 import { jar } from "./session-jar";
@@ -65,7 +69,7 @@ export async function listed<T>(fn: () => Promise<T[]>, has: (item: T) => boolea
 const tokens = new Map<string, string>();
 
 /** Puts the user's session cookie in the jar (or clears it for an anonymous request). */
-export async function signIn(user: { id: string } | null) {
+export async function signIn(user: { id: string; role?: SiteRole } | null) {
   jar.clear();
   if (!user) return;
   let token = tokens.get(user.id);
@@ -73,6 +77,8 @@ export async function signIn(user: { id: string } | null) {
     token = (await createSession(user.id)).token;
     tokens.set(user.id, token);
   }
+  // Staff sessions count as recently stepped up (SEC-09), however long the run takes; see mkUser.
+  if (isStaff({ role: user.role ?? "USER" })) await db.session.updateMany({ where: { tokenHash: sha256(token) }, data: { twoFactorVerifiedAt: new Date() } });
   jar.set(SESSION_COOKIE, token);
 }
 

@@ -14,7 +14,7 @@ import {
   resolveReport,
   setUserSuspended,
 } from "@/server/moderation";
-import { createUser, resetDb } from "../helpers";
+import { createUser, resetDb, withRecentTwoFactor } from "../helpers";
 
 const post = (body: string) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [] });
 
@@ -53,7 +53,7 @@ describe("moderation", () => {
     const r = await fileReport(reporter, { targetType: "MESSAGE", targetId: m.id, reason: "SPAM", details: "Unsolicited ad" });
     expect(r.details).toBe("Unsolicited ad");
 
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const [queued] = await listReports(mod);
     expect(queued.target).toMatchObject({ title: "Message from @msg-author", body: "Buy cheap followers!", href: null, status: "PUBLISHED" });
     await resolveReport(mod, r.id, "remove_content");
@@ -66,7 +66,7 @@ describe("moderation", () => {
   it("previews every kind of reported item and removes or restores it", async () => {
     const f = await fixtures();
     const reporter = await createUser({ username: "reporter" });
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const targets = [
       { targetType: "USER", targetId: f.author.id },
       { targetType: "POST", targetId: f.post.id },
@@ -121,9 +121,9 @@ describe("moderation", () => {
   });
 
   it("only lets staff suspend members, and never admins", async () => {
-    const mod = await createUser({ role: "MODERATOR" });
-    const admin = await createUser({ role: "ADMIN" });
-    const otherMod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
+    const admin = withRecentTwoFactor(await createUser({ role: "ADMIN" }));
+    const otherMod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const user = await createUser();
     await expect(setUserSuspended(user, mod.id, true)).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(setUserSuspended(mod, admin.id, true)).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -137,7 +137,7 @@ describe("moderation", () => {
   });
 
   it("gives staff an overview of the background job queue", async () => {
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     await expect(backgroundJobsOverview(await createUser())).rejects.toMatchObject({ code: "FORBIDDEN" });
     const overview = await backgroundJobsOverview(mod);
     expect(overview.counts).toHaveProperty("DEAD");

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { canMessage, getConversation, listConversations, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
-import { deactivateAccount, deleteAccount } from "@/server/auth/service";
+import { cancelAccountDeletion, deactivateAccount, requestAccountDeletion } from "@/server/auth/service";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
 import { listNotifications, markAllNotificationsRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
 import { queueNotificationDigests } from "@/server/notification-email";
@@ -10,7 +10,7 @@ import { cancelInvitation, inviteToOrganization, respondToInvitation } from "@/s
 import { createProject, removeProjectMember, transferProjectOwnership } from "@/server/projects";
 import { createPost } from "@/server/posts";
 import { resolveActingAs } from "@/server/authz";
-import { createUser, drainJobs, resetDb } from "../helpers";
+import { createUser, deleteAccountNow, drainJobs, resetDb } from "../helpers";
 
 describe("messaging", () => {
   beforeEach(resetDb);
@@ -52,7 +52,7 @@ describe("messaging", () => {
     const conv = await startConversation(a, b.id);
     await sendMessage(a, conv, "Are you still around?");
     await sendMessage(b, conv, "Leaving soon");
-    await deleteAccount(b, "correct horse battery");
+    await deleteAccountNow(b, "correct horse battery");
 
     const view = await getConversation(a, conv);
     expect(view.other).toBeNull();
@@ -91,6 +91,31 @@ describe("messaging", () => {
     expect(listedC?.other).toMatchObject({ status: "DEACTIVATED", username: null, profile: null });
     expect(JSON.stringify(listedC)).not.toContain("avatars/tomb-c.webp");
     await expect(sendMessage(a, withC, "hi")).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("closes a conversation while the other member's deletion is pending, and reopens it if they restore the account", async () => {
+    const a = await createUser({ username: "grace-a" });
+    const b = await createUser({ username: "grace-b" });
+    const conv = await startConversation(a, b.id);
+    await sendMessage(b, conv, "Thinking of leaving");
+    await requestAccountDeletion(b, "correct horse battery");
+
+    // During the grace period nothing is erased yet: the thread is intact but closed.
+    const pending = await getConversation(a, conv);
+    expect(pending.canSend).toBe(false);
+    expect(pending.other).toMatchObject({ status: "DEACTIVATED", username: null, profile: null });
+    expect(otherMemberName(pending.other)).toBe("Unavailable member");
+    expect(pending.messages.map((m) => m.body)).toEqual(["Thinking of leaving"]);
+    await expect(sendMessage(a, conv, "wait!")).rejects.toMatchObject({ code: "VALIDATION" });
+
+    await drainJobs();
+    const mail = await db.emailOutbox.findFirstOrThrow({ where: { userId: b.id, kind: "account-deletion" } });
+    const token = decodeURIComponent(mail.text.match(/\/restore-account\?token=([A-Za-z0-9_-]+)/)![1]!);
+    await cancelAccountDeletion(token);
+    const restored = await getConversation(a, conv);
+    expect(restored.canSend).toBe(true);
+    expect(otherMemberName(restored.other)).not.toBe("Unavailable member");
+    await sendMessage(a, conv, "Welcome back");
   });
 });
 

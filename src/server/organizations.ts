@@ -11,7 +11,7 @@ import { setOrganizationTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { opportunityCardSelect, personSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
 
@@ -92,9 +92,9 @@ export async function updateOrganization(actor: Actor, organizationId: string, i
  * Who may open an organization page: everyone, except archived ones (members and staff only)
  * and removed ones (nobody). Shared by the page and the Proxy's 404 gate (src/server/entity-gate.ts).
  */
-export function canViewOrganization(viewer: Pick<Viewer, "role"> | null, org: { status: string }, viewerRole: MemberRole | null) {
+export function canViewOrganization(viewer: Pick<Viewer, "role" | "twoFactorVerifiedAt"> | null, org: { status: string }, viewerRole: MemberRole | null) {
   if (org.status === "REMOVED") return false;
-  return org.status !== "ARCHIVED" || !!viewerRole || isStaff(viewer);
+  return org.status !== "ARCHIVED" || !!viewerRole || hasStaffAccess(viewer);
 }
 
 export async function getOrganizationPage(viewer: Viewer | null, slug: string) {

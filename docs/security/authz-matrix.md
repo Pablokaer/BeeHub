@@ -39,7 +39,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | `MGR` | Opportunity manager: `canManageOpportunity` (`src/server/opportunities.ts:43-48`) = project EDITOR+ (effective, incl. delegated) for project-owned, org EDITOR+ for org-owned, `createdById` for personal opportunities. Uses the project's **current** organization. |
 | `APPL` | The applicant (`Application.applicantId`). |
 | `PART` | Conversation participant (`ConversationParticipant`). |
-| `MOD` / `ADM` / `STAFF` | Site roles `MODERATOR` / `ADMIN`; `STAFF` = either (`src/server/auth/types.ts:22 isStaff`). |
+| `MOD` / `ADM` / `STAFF` | Site roles `MODERATOR` / `ADMIN`; `STAFF` = either (`src/server/auth/types.ts isStaff`). Since SEC-09, staff powers (moderation services, staff visibility of private or removed content) also require two-factor authentication and a code entered in the session within the last 15 minutes (`hasStaffAccess` / `hasRecentTwoFactor`); otherwise staff are treated as members and moderation services throw `STEP_UP_REQUIRED`. |
 
 ### Enforcement primitives (referenced throughout)
 
@@ -81,7 +81,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | AUTH-13 | Revoke a session by id | 401 | A | A | N (no-op: `deleteMany` scoped to `userId`) | `settings.ts:105`; `service.ts:139-142 (revokeSession)` |
 | AUTH-14 | Revoke all other sessions | 401 | A | A | — | `settings.ts:114`; `service.ts:144-148` |
 | AUTH-15 | Deactivate account (password) | 401 | A | A | — | `settings.ts:132`; `service.ts:260-267` |
-| AUTH-16 | Delete account (password + "DELETE") | 401 | A | A | — | `settings.ts:143-146`; `service.ts:274-333 (deleteAccount)`; see F-12, F-13 |
+| AUTH-16 | Delete account (password + "DELETE"): deactivates now, erased after the grace period | 401 | A | A | — | `settings.ts` (`deleteAccountAction`); `service.ts` (`requestAccountDeletion`, erasure in `eraseAccount`); see F-12, F-13 |
 | AUTH-17 | Export account data (`GET /api/me/export`) | 401 | A | A (own only) | — | `src/app/api/me/export/route.ts:10`; `account-export.ts:42-148` |
 | AUTH-18 | Resend verification email | 401 | A | A (no-op) | — | `src/app/actions/auth.ts:70-72`; `service.ts:166` |
 | AUTH-19 | Verify email (token bearer) | A | A | A | — | `service.ts:171-182` (token only, no session needed) |

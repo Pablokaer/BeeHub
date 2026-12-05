@@ -7,7 +7,7 @@ import { normalizeAddress } from "./mail/suppression";
 import type { Actor } from "./auth/types";
 
 /** Bumped when the export layout changes, so people (and tools) reading old files can tell. */
-export const EXPORT_FORMAT_VERSION = 2;
+export const EXPORT_FORMAT_VERSION = 3;
 
 /**
  * Audit actions taken by others on the user's account that the export shows. Anything else written about
@@ -45,6 +45,7 @@ export async function exportAccountData(actor: Actor) {
     select: {
       id: true, email: true, pendingEmail: true, username: true, role: true, status: true,
       createdAt: true, updatedAt: true, emailVerifiedAt: true, lastLoginAt: true,
+      termsVersion: true, termsAcceptedAt: true, privacyVersion: true, privacyAcceptedAt: true, deletionScheduledFor: true,
       handle: { select: { handle: true } },
       profile: true,
       skills: { select: { kind: true, tag: { select: { name: true } } } },
@@ -98,10 +99,18 @@ export async function exportAccountData(actor: Actor) {
       // What the user did (sign-ins, password changes, ...), with the IP, browser and request id it came from.
       auditLogs: { orderBy: { createdAt: "asc" }, select: { action: true, entityType: true, entityId: true, ip: true, userAgent: true, requestId: true, createdAt: true } },
       mediaAssets: { orderBy: { createdAt: "asc" }, select: { key: true, mimeType: true, sizeBytes: true, width: true, height: true, createdAt: true } },
+      // Two-factor status only: the TOTP secret and the recovery code hashes are never exported.
+      twoFactor: { select: { enabledAt: true, createdAt: true } },
+      _count: { select: { recoveryCodes: { where: { usedAt: null } } } },
     },
   });
   if (!found) throw new NotFoundError();
-  const { mediaAssets, ...user } = found;
+  const { mediaAssets, twoFactor: tf, _count, ...user } = found;
+  const twoFactor = {
+    enabled: !!tf?.enabledAt,
+    enabledAt: tf?.enabledAt ?? null,
+    recoveryCodesLeft: tf?.enabledAt ? _count.recoveryCodes : 0,
+  };
 
   const [connections, accountEvents, emails, emailSuppressions] = await Promise.all([
     db.connection.findMany({
@@ -139,6 +148,7 @@ export async function exportAccountData(actor: Actor) {
     format: { name: "beehub-account-export", version: EXPORT_FORMAT_VERSION },
     exportedAt: new Date().toISOString(),
     user,
+    twoFactor,
     connections,
     accountEvents,
     emails,
