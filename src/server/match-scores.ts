@@ -20,8 +20,8 @@ import { loadMatchPerson, toOpportunity } from "./matching";
  *   opportunity has changed since are deleted before each fill, for the same reason.
  * Rows are also deleted eagerly when the profile or the opportunity changes, to keep the table small.
  *
- * TODO(#13): there is no job queue yet, so filling and invalidation run inline. Once the job
- * queue lands, move the fill to a job enqueued on profile/opportunity changes.
+ * TODO(#13): filling and invalidation still run inline. Now that the job queue exists
+ * (src/server/jobs), move the fill to a job enqueued on profile/opportunity changes.
  */
 
 /** Bump when `scoreMatch` changes in a way that alters scores. Weight changes are picked up automatically. */

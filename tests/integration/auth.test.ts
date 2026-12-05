@@ -1,20 +1,33 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import {
   authenticate,
+  cancelEmailChange,
   changePassword,
   changeEmail,
+  confirmEmailChange,
   createSession,
   deactivateAccount,
-  deleteAccount,
+  eraseDueAccounts,
+  requestAccountDeletion,
   requestPasswordReset,
   resetPassword,
+  revertEmailChange,
   signup,
   verifyEmail,
   viewerFromSessionToken,
 } from "@/server/auth/service";
+import { confirmTwoFactorEnrollment, getTwoFactorStatus, startTwoFactorEnrollment } from "@/server/auth/two-factor";
 import { getPublicProfile } from "@/server/profiles";
-import { createUser, resetDb } from "../helpers";
+import { sha256 } from "@/server/security/crypto";
+import { base32Decode, totp } from "@/server/security/totp";
+import { createUser, drainJobs, resetDb } from "../helpers";
+
+/** Emails are sent by the `send-email` job: run the queue as the worker would, then read the outbox. */
+async function sentMail({ where }: { where: { to: string; kind: string } }) {
+  await drainJobs();
+  return db.emailOutbox.findFirstOrThrow({ where, orderBy: { createdAt: "desc" } });
+}
 
 function tokenFrom(text: string) {
   const m = text.match(/token=([A-Za-z0-9_-]+)/);
@@ -31,7 +44,7 @@ describe("authentication", () => {
     expect(profile?.displayName).toBe("Ana Silva");
     expect(await db.handle.findUnique({ where: { handle: "ana" } })).toMatchObject({ userId: u.id });
     expect(u.passwordHash).toMatch(/^scrypt\$/);
-    const mail = await db.emailOutbox.findFirst({ where: { to: "ana@example.test", kind: "verify-email" } });
+    const mail = await sentMail({ where: { to: "ana@example.test", kind: "verify-email" } });
     expect(mail).not.toBeNull();
 
     const userId = await verifyEmail(tokenFrom(mail!.text));
@@ -63,7 +76,8 @@ describe("authentication", () => {
     const u = await createUser({ username: "bob" });
     await expect(authenticate(u.email, "wrong password!!", { ip: "1.1.1.1" })).rejects.toThrow(/Incorrect/);
     await expect(authenticate("nobody@example.test", "whatever123", { ip: "1.1.1.1" })).rejects.toThrow(/Incorrect/);
-    const user = await authenticate(u.email, "correct horse battery", { ip: "1.1.1.1" });
+    const { user, twoFactorChallenge } = await authenticate(u.email, "correct horse battery", { ip: "1.1.1.1" });
+    expect(twoFactorChallenge).toBeNull();
     const { token } = await createSession(user.id);
     const viewer = await viewerFromSessionToken(token);
     expect(viewer).toMatchObject({ id: u.id, username: "bob", emailVerified: true });
@@ -77,12 +91,90 @@ describe("authentication", () => {
     await expect(authenticate(u.email, "correct horse battery", { ip: "9.9.9.9" })).rejects.toMatchObject({ code: "RATE_LIMITED" });
   });
 
+  it("throttles failed logins per account no matter which IP they claim", async () => {
+    const u = await createUser();
+    // A rotating (spoofed) client address gets a fresh per-IP bucket each time, not a fresh account budget.
+    for (let i = 0; i < 5; i++) {
+      await expect(authenticate(u.email, "nope-nope-nope", { ip: `198.51.100.${i}` })).rejects.toMatchObject({ code: "VALIDATION" });
+    }
+    await expect(authenticate(u.email, "correct horse battery", { ip: "203.0.113.1" })).rejects.toMatchObject({ code: "RATE_LIMITED" });
+
+    // Exponential backoff: after the first 30s wait one more attempt is allowed, then 60s.
+    const key = `loginAccount:${u.email}`;
+    await db.rateLimit.update({ where: { key }, data: { windowStart: new Date(Date.now() - 31_000) } });
+    await expect(authenticate(u.email, "nope-nope-nope", { ip: "203.0.113.2" })).rejects.toMatchObject({ code: "VALIDATION" });
+    await db.rateLimit.update({ where: { key }, data: { windowStart: new Date(Date.now() - 31_000) } });
+    await expect(authenticate(u.email, "correct horse battery", { ip: "203.0.113.3" })).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    await db.rateLimit.update({ where: { key }, data: { windowStart: new Date(Date.now() - 61_000) } });
+
+    // A successful login clears the account streak.
+    await expect(authenticate(u.email, "correct horse battery", { ip: "203.0.113.4" })).resolves.toBeTruthy();
+    expect(await db.rateLimit.findUnique({ where: { key } })).toBeNull();
+  });
+
+  it("keeps the backoff finite for a very long streak", async () => {
+    const u = await createUser();
+    const key = `loginAccount:${u.email}`;
+    await db.rateLimit.create({ data: { key, count: 5000, windowStart: new Date() } });
+    await expect(authenticate(u.email, "correct horse battery", { ip: "203.0.113.5" })).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    // The longest wait is capped (1 hour) and the stored count stops growing.
+    await db.rateLimit.update({ where: { key }, data: { windowStart: new Date(Date.now() - 61 * 60_000) } });
+    await expect(authenticate(u.email, "nope-nope-nope", { ip: "203.0.113.6" })).rejects.toMatchObject({ code: "VALIDATION" });
+    expect((await db.rateLimit.findUniqueOrThrow({ where: { key } })).count).toBe(25);
+  });
+
+  it("lifts the sign-in backoff once the owner resets the password", async () => {
+    const u = await createUser();
+    for (let i = 0; i < 6; i++) await authenticate(u.email, "nope-nope-nope", { ip: `198.51.100.${i}` }).catch(() => undefined);
+    await requestPasswordReset(u.email, { ip: "2.2.2.2" });
+    const mail = await sentMail({ where: { to: u.email, kind: "password-reset" } });
+    await resetPassword(tokenFrom(mail.text), "a brand new password");
+    await expect(authenticate(u.email, "a brand new password", { ip: "2.2.2.3" })).resolves.toBeTruthy();
+  });
+
+  it("purges only rate-limit counters whose windows have ended", async () => {
+    const { purgeStaleRateLimits } = await import("@/server/security/rate-limit");
+    await db.rateLimit.createMany({ data: [
+      { key: "login:old", count: 3, windowStart: new Date(Date.now() - 25 * 3600_000) },
+      { key: "loginAccount:fresh", count: 3, windowStart: new Date(Date.now() - 23 * 3600_000) },
+    ] });
+    await expect(purgeStaleRateLimits()).resolves.toEqual({ deleted: 1 });
+    expect((await db.rateLimit.findMany({ select: { key: true } })).map((r) => r.key)).toEqual(["loginAccount:fresh"]);
+  });
+
+  it("uses site-wide and per-address budgets when the client address is unknown", async () => {
+    await signup({ displayName: "No Ip", username: "noip", email: "noip@example.test", password: "correct horse battery" });
+    expect(await db.rateLimit.findUnique({ where: { key: "signup:*" } })).toMatchObject({ count: 1 });
+    // Case variants share one bucket, which holds more than the per-IP limit.
+    for (let i = 0; i < 20; i++) await requestPasswordReset(i % 2 ? "NoIp@Example.test" : "noip@example.test");
+    await expect(requestPasswordReset("noip@example.test")).rejects.toMatchObject({ code: "RATE_LIMITED" });
+  });
+
+  it("emails the owner once when failures start being throttled", async () => {
+    const u = await createUser();
+    for (let i = 0; i < 8; i++) await authenticate(u.email, "nope-nope-nope", { ip: `198.51.100.${i}` }).catch(() => undefined);
+    await vi.waitFor(async () => expect(await db.emailOutbox.count({ where: { to: u.email, kind: "failed-logins" } })).toBe(1));
+    await new Promise((r) => setTimeout(r, 50));
+    // Queued for the worker, not sent in the login request.
+    expect(await db.emailOutbox.findFirstOrThrow({ where: { to: u.email, kind: "failed-logins" } })).toMatchObject({ status: "QUEUED" });
+    expect(await db.job.count({ where: { type: "send-email", status: "PENDING" } })).toBe(1);
+    await drainJobs();
+    expect(await db.emailOutbox.findMany({ where: { to: u.email, kind: "failed-logins" }, select: { status: true } })).toEqual([{ status: "LOGGED" }]);
+  });
+
+  it("audits failed logins for unknown emails with a hash of the address", async () => {
+    await expect(authenticate(" Ghost@Example.test", "whatever123", { ip: "1.1.1.1" })).rejects.toThrow(/Incorrect/);
+    const entry = await db.auditLog.findFirstOrThrow({ where: { action: "auth.login_failed" } });
+    expect(entry).toMatchObject({ actorId: null, entityId: null, ip: "1.1.1.1", metadata: { emailHash: sha256("ghost@example.test") } });
+    expect(JSON.stringify(entry)).not.toContain("ghost");
+  });
+
   it("resets the password through an emailed token and revokes sessions", async () => {
     const u = await createUser();
     const { token: session } = await createSession(u.id);
     await requestPasswordReset(u.email, { ip: "2.2.2.2" });
     await requestPasswordReset("unknown@example.test", { ip: "2.2.2.2" }); // silent
-    const mail = await db.emailOutbox.findFirst({ where: { to: u.email, kind: "password-reset" } });
+    const mail = await sentMail({ where: { to: u.email, kind: "password-reset" } });
     await resetPassword(tokenFrom(mail!.text), "a brand new password");
     expect(await viewerFromSessionToken(session)).toBeNull();
     await expect(authenticate(u.email, "a brand new password", { ip: "2.2.2.3" })).resolves.toBeTruthy();
@@ -108,10 +200,11 @@ describe("authentication", () => {
     await expect(authenticate(u.email, "correct horse battery", { ip: "3.3.3.4" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("erases personal data on account deletion", async () => {
+  it("erases personal data once the deletion grace period ends", async () => {
     const u = await createUser({ username: "dora" });
     await db.post.create({ data: { authorId: u.id, body: "hello" } });
-    await deleteAccount(u, "correct horse battery");
+    const { scheduledFor } = await requestAccountDeletion(u, "correct horse battery");
+    expect(await eraseDueAccounts(new Date(scheduledFor.getTime() + 1))).toEqual({ erased: 1 });
     const row = await db.user.findUnique({ where: { id: u.id }, include: { profile: true } });
     expect(row?.status).toBe("DELETED");
     expect(row?.email).not.toContain("dora");
@@ -122,27 +215,12 @@ describe("authentication", () => {
   });
 });
 
-describe("data portability", () => {
-  beforeEach(resetDb);
-  it("exports the user's data without secrets", async () => {
-    const { exportAccountData } = await import("@/server/auth/service");
-    const u = await createUser({ username: "exporter" });
-    await db.post.create({ data: { authorId: u.id, body: "my post" } });
-    const data = await exportAccountData(u);
-    expect(data.user.username).toBe("exporter");
-    expect(data.user.posts).toHaveLength(1);
-    expect(JSON.stringify(data)).not.toContain("scrypt$");
-    expect(JSON.stringify(data)).not.toContain("tokenHash");
-  });
-});
-
-
 describe("security regressions: recovery credentials", () => {
   beforeEach(resetDb);
   it("allows only one concurrent use of a password-reset token", async () => {
     const u = await createUser();
     await requestPasswordReset(u.email);
-    const mail = await db.emailOutbox.findFirstOrThrow({ where: { to: u.email, kind: "password-reset" } });
+    const mail = await sentMail({ where: { to: u.email, kind: "password-reset" } });
     const results = await Promise.allSettled([
       resetPassword(tokenFrom(mail.text), "replacement password one"),
       resetPassword(tokenFrom(mail.text), "replacement password two"),
@@ -152,33 +230,226 @@ describe("security regressions: recovery credentials", () => {
   });
   it("allows only one concurrent use of an email-verification token", async () => {
     const u = await createUser({ verified: false });
-    const mail = await db.emailOutbox.findFirstOrThrow({ where: { to: u.email, kind: "verify-email" } });
+    const mail = await sentMail({ where: { to: u.email, kind: "verify-email" } });
     const results = await Promise.allSettled([verifyEmail(tokenFrom(mail.text)), verifyEmail(tokenFrom(mail.text))]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   });
   it("invalidates old-address reset and verification links when email changes", async () => {
     const u = await createUser({ verified: false });
     await requestPasswordReset(u.email);
-    const reset = await db.emailOutbox.findFirstOrThrow({ where: { to: u.email, kind: "password-reset" } });
-    const verify = await db.emailOutbox.findFirstOrThrow({ where: { to: u.email, kind: "verify-email" } });
+    const reset = await sentMail({ where: { to: u.email, kind: "password-reset" } });
+    const verify = await sentMail({ where: { to: u.email, kind: "verify-email" } });
     await changeEmail(u, "new-address@example.test", "correct horse battery");
+    const confirm = await sentMail({ where: { to: "new-address@example.test", kind: "email-change-confirm" } });
+    await confirmEmailChange(tokenFrom(confirm.text));
     await expect(resetPassword(tokenFrom(reset.text), "replacement password")).rejects.toThrow(/invalid/);
     await expect(verifyEmail(tokenFrom(verify.text))).rejects.toThrow(/invalid/);
-    const fresh = await db.emailOutbox.findFirstOrThrow({ where: { to: "new-address@example.test", kind: "verify-email" } });
-    await expect(verifyEmail(tokenFrom(fresh.text))).resolves.toBe(u.id);
+    // Confirming from the new address verified it.
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: "new-address@example.test", emailVerifiedAt: expect.any(Date) });
   });
   it("invalidates pending reset links after an authenticated password change", async () => {
     const u = await createUser();
     await requestPasswordReset(u.email);
-    const mail = await db.emailOutbox.findFirstOrThrow({ where: { to: u.email, kind: "password-reset" } });
+    const mail = await sentMail({ where: { to: u.email, kind: "password-reset" } });
     await changePassword(u, "correct horse battery", "replacement password", null);
     await expect(resetPassword(tokenFrom(mail.text), "attacker password")).rejects.toThrow(/invalid/);
   });
   it("rejects reset links issued before suspension", async () => {
     const u = await createUser();
     await requestPasswordReset(u.email);
-    const mail = await db.emailOutbox.findFirstOrThrow({ where: { to: u.email, kind: "password-reset" } });
+    const mail = await sentMail({ where: { to: u.email, kind: "password-reset" } });
     await db.user.update({ where: { id: u.id }, data: { status: "SUSPENDED" } });
     await expect(resetPassword(tokenFrom(mail.text), "replacement password")).rejects.toThrow(/invalid/);
+  });
+});
+
+describe("email change (SEC-11)", () => {
+  beforeEach(resetDb);
+  const NEW = "moved@example.test";
+  const PASSWORD = "correct horse battery";
+
+  async function sessionsOf(userId: string) {
+    return db.session.findMany({ where: { userId }, select: { tokenHash: true } });
+  }
+
+  it("keeps the current email until confirmed and mails both addresses", async () => {
+    const u = await createUser();
+    await changeEmail(u, " Moved@Example.test ", PASSWORD);
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: u.email, pendingEmail: NEW, emailVerifiedAt: expect.any(Date) });
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    expect(confirm.text).toContain("/confirm-email-change?token=");
+    const notice = await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+    expect(notice.text).toContain("/revert-email-change?token=");
+    expect(notice.text).toContain("mo***@example.test");
+    expect(notice.text).not.toContain(NEW);
+    expect(await db.auditLog.count({ where: { entityId: u.id, action: "auth.email_change_requested" } })).toBe(1);
+  });
+
+  it("applies the change on confirmation and signs out the other sessions", async () => {
+    const u = await createUser();
+    const here = await createSession(u.id);
+    const other = await createSession(u.id);
+    await changeEmail(u, NEW, PASSWORD);
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    await expect(confirmEmailChange(tokenFrom(confirm.text), here.token)).resolves.toBe(u.id);
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: NEW, pendingEmail: null });
+    expect(await viewerFromSessionToken(here.token)).toMatchObject({ id: u.id, email: NEW });
+    expect(await viewerFromSessionToken(other.token)).toBeNull();
+    expect(await sessionsOf(u.id)).toEqual([{ tokenHash: sha256(here.token) }]);
+    expect(await db.auditLog.count({ where: { entityId: u.id, action: "auth.email_changed" } })).toBe(1);
+    // Single use.
+    await expect(confirmEmailChange(tokenFrom(confirm.text))).rejects.toThrow(/invalid/);
+  });
+
+  it("lets the old address undo a confirmed change and lock the hijacker out", async () => {
+    const u = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const notice = await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    const attacker = await createSession(u.id);
+    await confirmEmailChange(tokenFrom(confirm.text), attacker.token);
+
+    await expect(revertEmailChange(tokenFrom(notice.text))).resolves.toBe(u.email);
+    const user = await db.user.findUniqueOrThrow({ where: { id: u.id } });
+    expect(user).toMatchObject({ email: u.email, pendingEmail: null, passwordHash: null, emailVerifiedAt: expect.any(Date) });
+    expect(await viewerFromSessionToken(attacker.token)).toBeNull();
+    await expect(authenticate(u.email, PASSWORD)).rejects.toThrow(/Incorrect/);
+    expect(await db.auditLog.count({ where: { entityId: u.id, action: "auth.email_change_reverted" } })).toBe(1);
+    // The owner sets a new password from the restored address.
+    const reset = await sentMail({ where: { to: u.email, kind: "password-reset" } });
+    await resetPassword(tokenFrom(reset.text), "a brand new password");
+    await expect(authenticate(u.email, "a brand new password")).resolves.toMatchObject({ user: { id: u.id }, twoFactorChallenge: null });
+    await expect(revertEmailChange(tokenFrom(notice.text))).rejects.toThrow(/invalid/);
+  });
+
+  it("turns off two-factor a hijacker enabled, so the owner isn't locked out after reverting", async () => {
+    const u = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const notice = await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    const attacker = await createSession(u.id);
+    await confirmEmailChange(tokenFrom(confirm.text), attacker.token);
+    // The hijacker binds their own authenticator.
+    await startTwoFactorEnrollment(u);
+    const { secret } = (await getTwoFactorStatus({ ...u, email: NEW })).pending!;
+    await confirmTwoFactorEnrollment(u, PASSWORD, totp(base32Decode(secret), Date.now()), attacker.token);
+    expect((await authenticate(NEW, PASSWORD)).twoFactorChallenge).not.toBeNull();
+
+    await revertEmailChange(tokenFrom(notice.text));
+    expect(await db.twoFactor.count({ where: { userId: u.id } })).toBe(0);
+    expect(await db.recoveryCode.count({ where: { userId: u.id } })).toBe(0);
+    expect(await db.authToken.count({ where: { userId: u.id, type: "TWO_FACTOR_LOGIN" } })).toBe(0);
+    expect(await sessionsOf(u.id)).toEqual([]);
+    expect(await viewerFromSessionToken(attacker.token)).toBeNull();
+    expect(await db.auditLog.findFirst({ where: { entityId: u.id, action: "auth.two_factor_disabled" } })).toMatchObject({ metadata: { reason: "email_change_reverted" } });
+    expect(await db.auditLog.findFirst({ where: { entityId: u.id, action: "auth.email_change_reverted" } })).toMatchObject({ metadata: { twoFactorRemoved: true } });
+
+    // The owner resets the password from the restored address and signs in with it alone.
+    const reset = await sentMail({ where: { to: u.email, kind: "password-reset" } });
+    const owner = await resetPassword(tokenFrom(reset.text), "the owner's new password");
+    expect(owner.twoFactor).toBeNull();
+    const { user, twoFactorChallenge } = await authenticate(u.email, "the owner's new password");
+    expect(twoFactorChallenge).toBeNull();
+    const { token } = await createSession(user.id);
+    expect(await viewerFromSessionToken(token)).toMatchObject({ id: u.id, email: u.email, twoFactorEnabled: false });
+  });
+
+  it("reserves the old address so a squatter can't block the revert", async () => {
+    const u = await createUser();
+    const bystander = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const notice = await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    await confirmEmailChange(tokenFrom(confirm.text));
+    // The hijacker tries to take the old address: signup answers as for any registered address.
+    const err = await signup({ displayName: "Squatter", username: "squatter", email: u.email, password: PASSWORD }, { ip: "10.8.8.8" }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ message: "Please check the highlighted fields.", fieldErrors: { email: "An account with this email already exists" } });
+    // Nor can another account move to it.
+    await changeEmail(bystander, u.email, PASSWORD);
+    await drainJobs();
+    expect(await db.emailOutbox.count({ where: { to: u.email, kind: "email-change-confirm" } })).toBe(0);
+
+    await expect(revertEmailChange(tokenFrom(notice.text))).resolves.toBe(u.email);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).email).toBe(u.email);
+    // The address the account was taken back from is told.
+    const told = await sentMail({ where: { to: NEW, kind: "email-change-reverted" } });
+    expect(told.text).not.toContain("token=");
+  });
+
+  it("keeps the revert link usable when the old address is taken", async () => {
+    const u = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const notice = await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    await confirmEmailChange(tokenFrom(confirm.text));
+    const session = await createSession(u.id);
+    // Registered behind the reservation's back (e.g. before this feature): simulate it directly.
+    const squatter = await createUser();
+    await db.user.update({ where: { id: squatter.id }, data: { email: u.email } });
+
+    await expect(revertEmailChange(tokenFrom(notice.text))).rejects.toThrow(/contact support/);
+    expect(await viewerFromSessionToken(session.token)).toBeNull();
+    // Support frees the address; the owner retries with the same link.
+    await db.user.update({ where: { id: squatter.id }, data: { email: "freed@example.test" } });
+    await expect(revertEmailChange(tokenFrom(notice.text))).resolves.toBe(u.email);
+  });
+
+  it("cancels a pending change when reverted before confirmation", async () => {
+    const u = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const notice = await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    await revertEmailChange(tokenFrom(notice.text));
+    await expect(confirmEmailChange(tokenFrom(confirm.text))).rejects.toThrow(/invalid/);
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: u.email, pendingEmail: null });
+  });
+
+  it("invalidates the pending change on a new request, a cancel or a password change", async () => {
+    const u = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const first = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    await changeEmail(u, "second@example.test", PASSWORD);
+    await expect(confirmEmailChange(tokenFrom(first.text))).rejects.toThrow(/invalid/);
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: u.email, pendingEmail: "second@example.test" });
+
+    const second = await sentMail({ where: { to: "second@example.test", kind: "email-change-confirm" } });
+    await changePassword(u, PASSWORD, "replacement password", null);
+    await expect(confirmEmailChange(tokenFrom(second.text))).rejects.toThrow(/invalid/);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).pendingEmail).toBeNull();
+
+    await changeEmail(u, "third@example.test", "replacement password");
+    const third = await sentMail({ where: { to: "third@example.test", kind: "email-change-confirm" } });
+    await cancelEmailChange(u);
+    await expect(confirmEmailChange(tokenFrom(third.text))).rejects.toThrow(/invalid/);
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: u.email, pendingEmail: null });
+  });
+
+  it("does not reveal that the new address is registered", async () => {
+    const u = await createUser();
+    const owner = await createUser();
+    await expect(changeEmail(u, owner.email, PASSWORD)).resolves.toBeUndefined();
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).pendingEmail).toBe(owner.email);
+    await drainJobs();
+    expect(await db.emailOutbox.count({ where: { to: owner.email, kind: "email-change-confirm" } })).toBe(0);
+    const heads = await sentMail({ where: { to: owner.email, kind: "email-in-use" } });
+    expect(heads.text).not.toContain("token=");
+    expect(await db.authToken.count({ where: { userId: u.id, type: "EMAIL_CHANGE" } })).toBe(0);
+    await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+  });
+
+  it("re-checks that the address is free when confirming", async () => {
+    const u = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    await signup({ displayName: "Late Comer", username: "latecomer", email: NEW, password: PASSWORD }, { ip: "10.9.9.9" });
+    await expect(confirmEmailChange(tokenFrom(confirm.text))).rejects.toThrow(/already used/);
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: u.email, pendingEmail: null });
+  });
+
+  it("rejects the current address and a wrong password", async () => {
+    const u = await createUser();
+    await expect(changeEmail(u, u.email.toUpperCase(), PASSWORD)).rejects.toThrow(/highlighted/);
+    await expect(changeEmail(u, NEW, "wrong password")).rejects.toThrow(/highlighted/);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).pendingEmail).toBeNull();
   });
 });

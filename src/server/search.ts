@@ -1,6 +1,6 @@
 import "server-only";
 import { isPositionId, positionIdsMatchingText } from "@/lib/positions";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import type {
   Availability,
   CollaborationType,
@@ -20,15 +20,19 @@ import { refreshMatchScores } from "./match-scores";
 import { toOpportunity } from "./matching";
 import { blockedUserIds } from "./authz";
 import { publicOpportunityWhere } from "./opportunity-visibility";
-import { hydratePosts, postSelect, visiblePostWhere } from "./posts";
+import { hydratePostIds, visiblePostSql } from "./posts";
 import { opportunityCardSelect, orgCardSelect, projectCardSelect, userCardSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 import type { Viewer } from "./auth/types";
 
 /**
  * Discovery search across people, projects, organizations, opportunities and posts.
  * Free text is split into terms; every term must match a name/description field or a
  * tag (AND of ORs). Text columns are backed by pg_trgm GIN indexes, so ILIKE stays fast.
- * Private data (hidden profiles, private projects, hidden locations) is filtered here.
+ * Posts are the exception: they use the full-text "searchVector" column (see searchPosts).
+ * Private data (hidden profiles, private projects, hidden locations) is filtered here;
+ * members-only people that still appear (opportunity creators, post authors) are
+ * redacted for signed-out viewers by `redactPeople`.
  */
 
 export function terms(q: string | undefined) {
@@ -47,15 +51,20 @@ function slugs(list: string[] | undefined) {
   return [...new Set((list ?? []).map(tagSlug).filter(Boolean))];
 }
 
-export type Page<T> = { items: T[]; total: number; page: number; pageCount: number };
+/**
+ * One page of results. There is no exact total: a COUNT(*) over the same filters costs as
+ * much as the search itself, so each query reads one extra row to learn whether a next page exists.
+ */
+export type Page<T> = { items: T[]; page: number; hasMore: boolean };
 
 function paged(page: number | undefined) {
   const p = Math.max(1, Math.min(500, page ?? 1));
-  return { page: p, skip: (p - 1) * PAGE_SIZE, take: PAGE_SIZE };
+  // `take` reads one row past the page; pageOf drops it and reports it as hasMore.
+  return { page: p, skip: (p - 1) * PAGE_SIZE, take: PAGE_SIZE + 1 };
 }
 
-function pageOf<T>(items: T[], total: number, page: number): Page<T> {
-  return { items, total, page, pageCount: Math.max(1, Math.ceil(total / PAGE_SIZE)) };
+function pageOf<T>(rows: T[], page: number): Page<T> {
+  return { items: rows.slice(0, PAGE_SIZE), page, hasMore: rows.length > PAGE_SIZE };
 }
 
 // ───────────── People ─────────────
@@ -97,17 +106,14 @@ export async function searchPeople(viewer: Viewer | null, f: PeopleFilters) {
   if (f.experience?.length) and.push({ profile: { experienceLevel: { in: f.experience } } });
   if (f.language) and.push({ profile: { languages: { has: f.language.trim() } } });
   const where = { AND: and };
-  const [total, rows] = await Promise.all([
-    db.user.count({ where }),
-    db.user.findMany({
-      where,
-      orderBy: [{ profile: { updatedAt: "desc" } }],
-      skip,
-      take,
-      select: { ...userCardSelect, skills: { where: { kind: "SKILL" }, take: 6, select: { tag: { select: { slug: true, name: true } } } } },
-    }),
-  ]);
-  return pageOf(rows, total, page);
+  const rows = await db.user.findMany({
+    where,
+    orderBy: [{ profile: { updatedAt: "desc" } }],
+    skip,
+    take,
+    select: { ...userCardSelect, skills: { where: { kind: "SKILL" }, take: 6, select: { tag: { select: { slug: true, name: true } } } } },
+  });
+  return pageOf(redactPeople(viewer, rows), page);
 }
 
 // ───────────── Projects ─────────────
@@ -153,20 +159,17 @@ export async function searchProjects(viewer: Viewer | null, f: ProjectFilters) {
   if (f.openSource) and.push({ isOpenSource: true });
   const orderBy: Prisma.ProjectOrderByWithRelationInput = f.sort === "new" ? { createdAt: "desc" } : f.sort === "name" ? { name: "asc" } : { updatedAt: "desc" };
   const where = { AND: and };
-  const [total, rows] = await Promise.all([
-    db.project.count({ where }),
-    db.project.findMany({
-      where,
-      orderBy,
-      skip,
-      take,
-      select: {
-        ...projectCardSelect,
-        opportunities: { where: openOpp, take: 3, orderBy: { publishedAt: "desc" }, select: { id: true, title: true } },
-      },
-    }),
-  ]);
-  return pageOf(rows, total, page);
+  const rows = await db.project.findMany({
+    where,
+    orderBy,
+    skip,
+    take,
+    select: {
+      ...projectCardSelect,
+      opportunities: { where: openOpp, take: 3, orderBy: { publishedAt: "desc" }, select: { id: true, title: true } },
+    },
+  });
+  return pageOf(rows, page);
 }
 
 // ───────────── Organizations ─────────────
@@ -193,11 +196,8 @@ export async function searchOrganizations(f: OrgFilters) {
   if (f.location) and.push({ location: { contains: f.location.trim(), mode: "insensitive" } });
   for (const s of slugs(f.tags)) and.push({ tags: { some: { tag: { slug: s } } } });
   const where = { AND: and };
-  const [total, rows] = await Promise.all([
-    db.organization.count({ where }),
-    db.organization.findMany({ where, orderBy: { updatedAt: "desc" }, skip, take, select: orgCardSelect }),
-  ]);
-  return pageOf(rows, total, page);
+  const rows = await db.organization.findMany({ where, orderBy: { updatedAt: "desc" }, skip, take, select: orgCardSelect });
+  return pageOf(rows, page);
 }
 
 // ───────────── Opportunities ─────────────
@@ -259,46 +259,60 @@ export async function searchOpportunities(viewer: Viewer | null, f: OpportunityF
     // then order and paginate in SQL. Ties fall back to the most recent, then a stable id.
     const scored = await refreshMatchScores(viewer.id, where);
     const scoreWhere: Prisma.OpportunityMatchScoreWhereInput = { userId: viewer.id, stamp: scored?.stamp ?? "", opportunity: where };
-    const [total, rows] = await Promise.all([
-      db.opportunityMatchScore.count({ where: scoreWhere }),
-      db.opportunityMatchScore.findMany({
-        where: scoreWhere,
-        orderBy: [{ score: "desc" }, { opportunity: { publishedAt: { sort: "desc", nulls: "last" } } }, { opportunityId: "desc" }],
-        skip,
-        take,
-        select: { opportunity: { select } },
-      }),
-    ]);
+    const rows = await db.opportunityMatchScore.findMany({
+      where: scoreWhere,
+      orderBy: [{ score: "desc" }, { opportunity: { publishedAt: { sort: "desc", nulls: "last" } } }, { opportunityId: "desc" }],
+      skip,
+      take,
+      select: { opportunity: { select } },
+    });
     // Only the page is re-scored, for the reasons shown on each card.
     const items = rows.map(({ opportunity: o }) => ({ ...o, match: scored ? (scoreMatch(scored.person, toOpportunity(o)) as MatchResult | null) : null }));
-    return pageOf(items, total, page);
+    return pageOf(redactPeople(viewer, items), page);
   }
 
   const orderBy: Prisma.OpportunityOrderByWithRelationInput[] =
     f.sort === "deadline" ? [{ deadline: { sort: "asc", nulls: "last" } }, { publishedAt: "desc" }] : [{ publishedAt: "desc" }];
-  const [total, rows] = await Promise.all([db.opportunity.count({ where }), db.opportunity.findMany({ where, orderBy, skip, take, select })]);
-  return pageOf(rows.map((r) => ({ ...r, match: null as MatchResult | null })), total, page);
+  const rows = await db.opportunity.findMany({ where, orderBy, skip, take, select });
+  return pageOf(redactPeople(viewer, rows.map((r) => ({ ...r, match: null as MatchResult | null }))), page);
 }
 
 // ───────────── Posts ─────────────
 
+/** Longest post query passed to websearch_to_tsquery. */
+const MAX_POST_QUERY = 200;
+
+/**
+ * Posts matching a websearch-style query ("quoted phrase", or, -exclude) against the GIN-indexed
+ * Post."searchVector" (tag names and slugs weighted above body; whole words, no stemming), newest first.
+ * With a tag filter the scan is driven by PostTag ("tagId", "createdAt" DESC, "postId" DESC).
+ * Prisma cannot express either, so the page of ids comes from raw SQL; visibility is visiblePostSql.
+ * Like the other searches there is no total: the query reads one extra row to set `hasMore`.
+ */
 export async function searchPosts(viewer: Viewer | null, f: { q?: string; tag?: string; page?: number }) {
   const { page, skip, take } = paged(f.page);
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
-  const and: Prisma.PostWhereInput[] = [visiblePostWhere(blocked), { repostOfId: null }];
-  for (const t of terms(f.q)) and.push({ OR: [{ body: { contains: t, mode: "insensitive" } }, { tags: { some: tagMatch(t) } }] });
-  if (f.tag) and.push({ tags: { some: { tag: { slug: tagSlug(f.tag) } } } });
-  const where = { AND: and };
-  const [total, rows] = await Promise.all([
-    db.post.count({ where }),
-    db.post.findMany({ where, orderBy: { createdAt: "desc" }, skip, take, select: postSelect }),
-  ]);
-  return pageOf(await hydratePosts(viewer, rows), total, page);
+  const q = terms(f.q).length ? f.q!.trim().slice(0, MAX_POST_QUERY) : "";
+  const slug = f.tag ? tagSlug(f.tag) : null;
+  const filters = Prisma.sql`p."repostOfId" IS NULL AND ${visiblePostSql(blocked)}
+    ${q ? Prisma.sql`AND p."searchVector" @@ websearch_to_tsquery('simple', ${q})` : Prisma.empty}`;
+  const [from, order] = slug !== null
+    ? [
+        Prisma.sql`"PostTag" pt JOIN "Post" p ON p.id = pt."postId" WHERE pt."tagId" = (SELECT id FROM "Tag" WHERE slug = ${slug}) AND`,
+        Prisma.sql`pt."createdAt" DESC, pt."postId" DESC`,
+      ]
+    : [Prisma.sql`"Post" p WHERE`, Prisma.sql`p."createdAt" DESC, p.id DESC`];
+  const rows = await db.$queryRaw<{ id: string }[]>`SELECT p.id FROM ${from} ${filters} ORDER BY ${order} LIMIT ${take} OFFSET ${skip}`;
+  // Hydrate only the visible page, not the look-ahead row.
+  const { items, hasMore } = pageOf(rows, page);
+  return { items: await hydratePostIds(viewer, items.map((r) => r.id)), page, hasMore };
 }
 
-/** Small mixed result set for the global search dropdown / overview. */
+/** Small mixed result set for the global search dropdown / overview. No totals: `more` says whether "see all" has more to show. */
 export async function quickSearch(viewer: Viewer | null, q: string) {
-  if (terms(q).length === 0) return { people: [], projects: [], organizations: [], opportunities: [] };
+  if (terms(q).length === 0) {
+    return { people: [], projects: [], organizations: [], opportunities: [], more: { people: false, projects: false, organizations: false, opportunities: false } };
+  }
   const [people, projects, organizations, opportunities] = await Promise.all([
     searchPeople(viewer, { q }),
     searchProjects(viewer, { q }),
@@ -310,6 +324,11 @@ export async function quickSearch(viewer: Viewer | null, q: string) {
     projects: projects.items.slice(0, 4),
     organizations: organizations.items.slice(0, 4),
     opportunities: opportunities.items.slice(0, 4),
-    totals: { people: people.total, projects: projects.total, organizations: organizations.total, opportunities: opportunities.total },
+    more: {
+      people: people.items.length > 4 || people.hasMore,
+      projects: projects.items.length > 4 || projects.hasMore,
+      organizations: organizations.items.length > 4 || organizations.hasMore,
+      opportunities: opportunities.items.length > 4 || opportunities.hasMore,
+    },
   };
 }

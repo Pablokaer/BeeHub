@@ -44,8 +44,7 @@ describe("Best match sort (precomputed scores)", () => {
     });
 
     const first = await searchOpportunities(viewerOf(viewer), { sort: "match" });
-    expect(first.total).toBe(321);
-    expect(first.pageCount).toBe(17);
+    expect(first.hasMore).toBe(true);
     expect(first.items[0].id).toBe(fit.id);
     expect(first.items[0].match?.reasons[0].text).toMatch(/requested skills/);
     // Equal scores fall back to the most recently published.
@@ -56,6 +55,7 @@ describe("Best match sort (precomputed scores)", () => {
 
     const last = await searchOpportunities(viewerOf(viewer), { sort: "match", page: 17 });
     expect(last.items.map((o) => o.title)).toEqual(["Filler 0"]);
+    expect(last.hasMore).toBe(false);
 
     // Scores are reused: a second search writes nothing new.
     const before = await db.opportunityMatchScore.findMany({ where: { userId: viewer.id }, select: { opportunityId: true, computedAt: true } });
@@ -73,7 +73,7 @@ describe("Best match sort (precomputed scores)", () => {
     await createOpportunity(owner, oppInput(["React"], { collaborationType: "PAID", compensationType: "FIXED" }), { announce: false });
     const res = await searchOpportunities(viewerOf(viewer), { sort: "match", collaborationType: ["VOLUNTEER"] });
     expect(res.items.map((o) => o.id)).toEqual([volunteer.id]);
-    expect(res.total).toBe(1);
+    expect(res.hasMore).toBe(false);
     expect(await db.opportunityMatchScore.count({ where: { userId: viewer.id } })).toBe(1);
   });
 
