@@ -7,7 +7,7 @@ import { collaborationLabels } from "@/lib/constants";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
-import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
+import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedWithAny } from "./authz";
 import { setOpportunityTags, TagUsageChanges } from "./tags";
 import { invalidateOpportunityMatchScores } from "./match-scores";
 import { explainMatch } from "./matching";
@@ -255,14 +255,15 @@ type OpportunityVisibilityRef = OpportunityOwnerRef & {
 
 /**
  * Whether a non-manager, non-staff viewer may open an opportunity: published, owner visible,
- * author not blocked. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ * creator and managers not blocked either way. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
  */
 export async function isOpportunityVisibleToOutsider(viewer: Pick<Viewer, "id"> | null, o: OpportunityVisibilityRef) {
   if (o.status === "REMOVED" || o.status === "DRAFT") return false;
   if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return false;
   if (o.organization && o.organization.status !== "ACTIVE") return false;
   if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return false;
-  if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return false;
+  // Same rule as applying: blocked either way with the creator or any current manager hides it.
+  if (viewer && (await isBlockedWithAny(viewer.id, [...(o.createdById ? [o.createdById] : []), ...(await opportunityManagers(o))]))) return false;
   return true;
 }
 
