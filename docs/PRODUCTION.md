@@ -28,6 +28,7 @@ Generate every secret with `openssl rand -base64 32` (44 characters). New secret
 
 - **Never** in `docker-compose.yml`, the Dockerfile or the repository. `.env` is git-ignored.
 - **Docker Compose** reads `${CRON_SECRET}`, `${EMAIL_WEBHOOK_SECRET}`, `${TWO_FACTOR_ENCRYPTION_KEY}` and `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` from the shell or from a `.env` file next to `docker-compose.yml`. All are optional for the local stack, except `TWO_FACTOR_ENCRYPTION_KEY`, which Compose requires (generate one and keep it in `.env`).
+- **VPS with Docker Compose** (the chosen target): git-ignored `deploy/.env.production` (app), `deploy/.env.migrate` (migration role) and `deploy/.env.postgres` (bundled Postgres) on the server, mode 600, created from the committed `*.example` files; see [deploy/vps.md](deploy/vps.md#5-configure-the-environment).
 - **Real hosts** (Kubernetes, ECS, Fly, Render, ...): use the platform's secret store and expose the values as environment variables to both the app and the worker, which share one environment.
 - **`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`** is read by `next build` and embedded in the build output, so it belongs to the **image build**, not only to the runtime. The Dockerfile takes it as an optional BuildKit secret (`id=server_actions_key`), which keeps it out of the image history:
 
