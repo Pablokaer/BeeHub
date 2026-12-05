@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { NextRequest } from "next/server";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
@@ -8,7 +7,8 @@ const cookieSet = vi.fn();
 vi.mock("next/headers", () => ({ cookies: async () => ({ set: cookieSet }) }));
 vi.mock("@/server/logger", () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
-const { assertSameOrigin, handleApi } = await import("@/server/http");
+const { handleApi } = await import("@/server/http");
+// assertSameOrigin (APP_URL / ALLOWED_ORIGINS, SEC-15) is covered in same-origin.test.ts.
 const { FLASH_COOKIE, parse, parseForm, runAction, setFlash } = await import("@/server/action-utils");
 const { orNotFound } = await import("@/server/page-utils");
 
@@ -31,21 +31,6 @@ describe("handleApi", () => {
 
   it("re-throws Next.js control flow", async () => {
     await expect(handleApi(async () => notFound())).rejects.toSatisfy(isNextSignal);
-  });
-});
-
-describe("assertSameOrigin", () => {
-  const req = (headers: Record<string, string>) => new NextRequest("http://app.test/api/x", { method: "POST", headers });
-
-  it("accepts same-origin requests, including behind a proxy", () => {
-    expect(() => assertSameOrigin(req({ origin: "http://app.test", host: "app.test" }))).not.toThrow();
-    expect(() => assertSameOrigin(req({ origin: "https://beehub.example", host: "internal:3000", "x-forwarded-host": "beehub.example" }))).not.toThrow();
-  });
-
-  it("blocks cross-site, missing and malformed origins", () => {
-    expect(() => assertSameOrigin(req({ origin: "http://evil.test", host: "app.test" }))).toThrow(ForbiddenError);
-    expect(() => assertSameOrigin(req({ host: "app.test" }))).toThrow(ForbiddenError);
-    expect(() => assertSameOrigin(req({ origin: "not a url", host: "app.test" }))).toThrow(ForbiddenError);
   });
 });
 
