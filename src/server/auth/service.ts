@@ -34,7 +34,7 @@ export async function lockCredentials(tx: Tx, userId: string) {
  * EMAIL_REVERT token, or a notice still waiting to be sent), so a hijacker can't squat it to block
  * the revert. Pass `exceptUserId` to ignore the account's own reservations.
  */
-async function isEmailReserved(client: Tx, email: string, exceptUserId?: string) {
+export async function isEmailReserved(client: Tx, email: string, exceptUserId?: string) {
   const other = exceptUserId ? { userId: { not: exceptUserId } } : {};
   const token = await client.authToken.findFirst({
     where: { type: "EMAIL_REVERT", email, usedAt: null, expiresAt: { gt: new Date() }, ...other },

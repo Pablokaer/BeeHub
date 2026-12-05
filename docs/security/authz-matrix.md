@@ -388,6 +388,11 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | MOD-13 | Open `/moderation/staff`, list moderators and admins | 401 | N | N | A | `src/app/(app)/moderation/staff/page.tsx` (`requireStaffPage`, then ADMIN only); `staff.ts (listStaff)` |
 | MOD-14 | Grant or withdraw MODERATOR / ADMIN by username (not one's own role; appointees must be ACTIVE and verified) | 401 | D | D | A | `actions/staff.ts (changeStaffRoleAction)`; `staff.ts (changeStaffRole)` → `moderation.ts (setSiteRole)`: audited, revokes the member's sessions |
 | MOD-15 | Bootstrap the first ADMIN (`npm run admin:bootstrap -- <email>`; CLI only, refused once any ADMIN exists) | — | — | — | — | `scripts/admin/bootstrap.ts`; `staff.ts (bootstrapFirstAdmin)`; covered by `tests/integration/staff.test.ts` |
+| MOD-16 | Open `/moderation/support`, list contact form requests (LAUNCH-10) | 401 | N | A | A | `src/app/(app)/moderation/support/page.tsx` (`requireStaffPage`); `support.ts` `listSupportRequests` (`assertStaff`) |
+| MOD-17 | Mark a contact form request handled / reopen it (audited) | 401 | D | A | A | `actions/support.ts` `setSupportRequestHandledAction`; `support.ts` `setSupportRequestHandled` |
+| MOD-18 | Open `/moderation/recovery` and look up an account by exact username or email | 401 | N | N | A | `src/app/(app)/moderation/recovery/page.tsx` (`requireStaffPage`, then ADMIN only); `auth/recovery.ts` `findAccountForRecovery` |
+| MOD-19 | Recover an account: turn off two-factor and/or replace the email; revokes sessions and links, clears the password, notifies the member, audits the reason (fresh code required) | 401 | D | D | A | `actions/recovery.ts` `recoverAccountAction` (ADMIN check, then `confirmStepUp`); `auth/recovery.ts` `recoverAccount` (ADMIN, step-up within 5 minutes) |
+| MOD-20 | Recover one's own account | — | — | — | D | `auth/recovery.ts` `recoverAccount` (another admin must do it; docs/ops/account-recovery.md §7) |
 
 ## 17. MediaAsset (`MED`)
 
@@ -418,6 +423,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-08 | `POST /api/csp-report` (browser CSP violation reports; logs a scrubbed summary, increments a counter) | A | A | `src/app/api/csp-report/route.ts` → `src/server/csp-reports.ts` (public by design: no cookie read, rate-limited per client address, 16 KB body cap) |
 | EP-09 | `POST /api/webhooks/email-events` and `/api/webhooks/email-events/<provider>` (bounce and complaint suppression) | D unless the endpoint's credential: `Bearer EMAIL_WEBHOOK_SECRET`, basic-auth password `EMAIL_WEBHOOK_SECRET` (postmark) or a fresh `EMAIL_WEBHOOK_SIGNING_SECRET` signature (resend); D when unset | same | `src/app/api/webhooks/email-events/route.ts`; `src/app/api/webhooks/email-events/[provider]/route.ts` → `src/server/mail/webhook-adapters.ts` (verifiers) |
 | EP-10 | `POST /api/email/unsubscribe?token=` (RFC 8058 one-click unsubscribe; also the `/unsubscribe` page's button) | A only with a valid signed token, and only for the token's user and scope (D otherwise); no session or origin check by design | same (a session never widens it) | `src/app/api/email/unsubscribe/route.ts`; `src/server/mail/unsubscribe.ts (unsubscribeWithToken)`; token: `src/server/mail/unsubscribe-token.ts` |
+| EP-11 | Contact form (`/contact`, `submitSupportRequestAction`): open to everyone, rate-limited per client and sender address, honeypot (bot challenge hook for PR #155) | A | A | `actions/support.ts`; `support.ts` `submitSupportRequest`; `security/bot-check.ts` |
 
 ---
 

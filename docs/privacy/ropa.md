@@ -110,6 +110,17 @@ Retention periods for every activity are in [retention.md](retention.md).
 | Recipients | Staff, as weekly signup-cohort totals at `/admin/funnel` |
 | Notes | Included in the data export; erased with the account |
 
+### 9. Contact form, support and account recovery
+
+| Field | Value |
+| --- | --- |
+| Purpose | Answer support questions, abuse reports and takedown notices, privacy and security reports; recover accounts whose owners lost their email or second factor (`docs/ops/account-recovery.md`) |
+| Legal basis | Legitimate interest in answering people who contact us and in keeping accounts safe (Art. 6(1)(f)); legal obligation for data-rights requests and takedown notices (Art. 6(1)(c)) |
+| Data subjects | Anyone who writes, members or not; people named in a takedown notice |
+| Data | `SupportRequest`: name, email, subject, message, link to the content concerned (no IP stored; rate-limit counters keyed by IP and email expire within a day). Recoveries: audit entry with the administrator, their IP, the reason and hashes of the old and new address |
+| Recipients | Staff; email provider (the request is forwarded to the team mailbox) |
+| Retention | Open requests until handled, then 365 days (`purge-handled-support-requests`); the team mailbox follows its own retention; recovery audit entries follow `AUDIT_LOG_RETENTION_DAYS` |
+
 ## Security measures (Art. 32)
 
 Summarized from `docs/security/`: passwords hashed with scrypt; session and one-time tokens stored only as SHA-256; HTTP-only, `SameSite=Lax`, `Secure` cookies; TLS in production; Content Security Policy and security headers; same-origin checks on mutating endpoints; authorization checked in every service; rate limits stored in Postgres; uploads re-encoded and served only after an access check; production email bodies never stored; staff-visible error text stripped of addresses, URLs and tokens.

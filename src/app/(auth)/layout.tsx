@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Logo } from "@/components/shell/logo";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
@@ -7,6 +8,11 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <main id="main" tabIndex={-1} className="mt-8 w-full max-w-[400px]">
         {children}
       </main>
+      <footer className="mt-8 text-center text-xs text-muted">
+        <Link href="/contact" className="link">
+          Need help? Contact us
+        </Link>
+      </footer>
     </div>
   );
 }

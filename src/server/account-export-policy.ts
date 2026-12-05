@@ -135,6 +135,9 @@ export const MODELS: Record<string, ExportDecision> = {
   MediaAsset: { export: "media" },
   EmailOutbox: { export: "emails" },
   EmailSuppression: { export: "emailSuppressions" },
+  SupportRequest: {
+    exclude: "Not linked to an account: anyone can write through /contact with any address, so matching by email could hand one person's message to another. Senders get a copy of what they wrote through the privacy contact after their address is checked.",
+  },
   RateLimit: { exclude: "Not kept about the user: short-lived abuse counters that expire within minutes." },
   OpportunityMatchScore: { exclude: "Derived cache: Best match scores recomputed from the exported skills, interests and preferences." },
   Job: { exclude: "Not kept about the user: internal work queue; what the jobs produce (emails, notifications) is exported." },

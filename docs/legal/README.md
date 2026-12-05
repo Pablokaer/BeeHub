@@ -20,6 +20,8 @@ Placeholders render highlighted on both pages so reviewers can spot them. `tests
 - `[PRIVACY CONTACT EMAIL]` — privacy questions (may be the same as the DPO email)
 - `[DPO NAME]`, `[DPO EMAIL]` — encarregado (LGPD art. 41)
 - `[MODERATION / APPEALS EMAIL]` — where users contest moderation decisions
+
+The public `/contact` page and the emails do not read these placeholders: they read `SUPPORT_EMAIL`, `ABUSE_EMAIL`, `PRIVACY_EMAIL` and `SECURITY_EMAIL` from the environment (`src/lib/contact.ts`). When filling in the values above, set the matching environment variables to the same addresses, for example `PRIVACY_EMAIL` to the privacy or DPO address.
 - `[FORUM CITY/STATE]` — court venue in the Terms
 - **Minimum age** — `MINIMUM_AGE` (default `18`) with `MINIMUM_AGE_CONFIRMED = false`. 18 is recommended (paid work opportunities; avoids LGPD art. 14 parental-consent rules). Until counsel confirms the age and `MINIMUM_AGE_CONFIRMED` is set to `true`, the pages show `[MINIMUM AGE: 18 — pending counsel review]` and it counts as an unfilled placeholder. The signup checkbox uses `MINIMUM_AGE` either way.
 

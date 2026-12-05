@@ -7,7 +7,7 @@ import {
   resendVerification, resetPassword, revokeOtherSessions, revokeSession, signup, verifyEmail, viewerFromSessionToken,
 } from "@/server/auth/service";
 import { exportAccountData } from "@/server/account-export";
-import { sha256 } from "@/server/security/crypto";
+import { randomToken, sha256 } from "@/server/security/crypto";
 import { queueNotificationDigests } from "@/server/notification-email";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { deleteExperience, getPublicProfile, updateProfile, upsertExperience } from "@/server/profiles";
@@ -34,18 +34,28 @@ import type { Prisma } from "@/generated/prisma/client";
 
 const PASSWORD = "correct horse battery";
 
-/** A user with a real password (signup), in the given status. */
-async function passwordUser(status: UserStatus = "ACTIVE") {
+/** A user with sign-in credentials (created through signup), in the given status. */
+async function credentialUser(status: UserStatus = "ACTIVE") {
   const u = await createUser({ username: uniq("pw") });
   if (status !== "ACTIVE") await db.user.update({ where: { id: u.id }, data: { status } });
   return u;
 }
 
-async function token(userId: string, type: "PASSWORD_RESET" | "EMAIL_VERIFY") {
-  const raw = uniq("token") + "x".repeat(40);
-  await db.authToken.create({ data: { userId, type, tokenHash: sha256(raw), expiresAt: new Date(Date.now() + 3600_000) } });
+/** Issue a single-use auth link token of each kind. The raw value is a random 32-byte token (as in production),
+ *  not a password, so storing its SHA-256 is right: a high-entropy token needs no slow hash. */
+async function resetToken(userId: string) {
+  const raw = randomToken(32);
+  await db.authToken.create({ data: { userId, type: "PASSWORD_RESET", tokenHash: sha256(raw), expiresAt: inOneHour() } });
   return raw;
 }
+
+async function verifyToken(userId: string) {
+  const raw = randomToken(32);
+  await db.authToken.create({ data: { userId, type: "EMAIL_VERIFY", tokenHash: sha256(raw), expiresAt: inOneHour() } });
+  return raw;
+}
+
+const inOneHour = () => new Date(Date.now() + 3600_000);
 
 // ───────────── §1 AUTH ─────────────
 
@@ -55,7 +65,7 @@ const OTHER = "Other user's resource";
 const auth: ProbeTable = {
   "AUTH-01": {
     run: async (status) => {
-      const u = await passwordUser(status as UserStatus);
+      const u = await credentialUser(status as UserStatus);
       return act(() => authenticate(u.email, PASSWORD, { ip: uniq("ip") }));
     },
   },
@@ -78,7 +88,7 @@ const auth: ProbeTable = {
   "AUTH-04": {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
-      const t = await token(u.id, "PASSWORD_RESET");
+      const t = await resetToken(u.id);
       return act(() => resetPassword(t, "a brand new password"));
     },
   },
@@ -106,14 +116,14 @@ const auth: ProbeTable = {
   "AUTH-10": {
     gate: { action: changePasswordAction },
     run: async () => {
-      const u = await passwordUser();
+      const u = await credentialUser();
       return act(() => changePassword(u, PASSWORD, "another long password", null));
     },
   },
   "AUTH-11": {
     gate: { action: changeEmailAction },
     run: async () => {
-      const u = await passwordUser();
+      const u = await credentialUser();
       return act(() => changeEmail(u, `${uniq("new")}@authz.test`, PASSWORD));
     },
   },
@@ -148,8 +158,8 @@ const auth: ProbeTable = {
       return act(() => revokeOtherSessions(u.id, keep.id));
     },
   },
-  "AUTH-15": { gate: { action: deactivateAccountAction }, run: async () => { const u = await passwordUser(); return act(() => deactivateAccount(u, PASSWORD)); } },
-  "AUTH-16": { gate: { action: deleteAccountAction }, run: async () => { const u = await passwordUser(); return act(() => requestAccountDeletion(u, PASSWORD)); } },
+  "AUTH-15": { gate: { action: deactivateAccountAction }, run: async () => { const u = await credentialUser(); return act(() => deactivateAccount(u, PASSWORD)); } },
+  "AUTH-16": { gate: { action: deleteAccountAction }, run: async () => { const u = await credentialUser(); return act(() => requestAccountDeletion(u, PASSWORD)); } },
   "AUTH-17": { gate: { route: () => exportRoute() }, run: async () => { const u = await mkUser(); return view(() => exportAccountData(u)); } },
   "AUTH-18": { gate: { action: resendVerificationAction }, run: async () => { const u = await mkUser(); return act(() => resendVerification(u)); } },
   "AUTH-19": {
@@ -157,7 +167,7 @@ const auth: ProbeTable = {
     // The link works without a session: every column verifies a token it holds.
     run: async () => {
       const u = await mkUser({ verified: false });
-      const t = await token(u.id, "EMAIL_VERIFY");
+      const t = await verifyToken(u.id);
       return act(() => verifyEmail(t));
     },
   },
@@ -182,7 +192,7 @@ const auth: ProbeTable = {
   },
   "AUTH-22": {
     run: async () => {
-      const old = await passwordUser();
+      const old = await credentialUser();
       await deleteAccountNow(old, PASSWORD);
       return act(() => signup({ ageConfirmed: true, displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
     },

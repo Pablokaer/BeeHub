@@ -17,6 +17,7 @@ for (const [path, title] of [
   ["/login", "Sign in · BeeHub"],
   ["/opportunities", "Opportunities · BeeHub"],
   ["/discover", "Discover · BeeHub"],
+  ["/contact", "Contact us · BeeHub"],
   ["/posts/no-such-post", null],
   ["/no-such-page", null],
 ] as const) {

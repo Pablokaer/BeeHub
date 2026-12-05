@@ -32,6 +32,13 @@ export default async function TwoFactorLoginPage({ searchParams }: PageProps<"/l
           {recovery ? "Use your authenticator app instead" : "Lost your device? Use a recovery code"}
         </Link>
       </p>
+      {recovery && (
+        <p className="mt-2 text-center text-sm text-muted">
+          <Link href="/contact#account-recovery" className="link">
+            Lost your device and every recovery code?
+          </Link>
+        </p>
+      )}
       <p className="mt-2 text-center text-sm text-muted">
         <Link href="/login" className="link">
           Back to sign in

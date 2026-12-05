@@ -199,6 +199,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 | `purge-resolved-reports` | day | Deletes reports actioned or dismissed more than 365 days ago |
+| `purge-handled-support-requests` | day | Deletes contact form requests handled more than 365 days ago |
 | `purge-report-evidence` | day | Clears the copy of reported content kept on a report (`Report.evidence`) 180 days after the report was resolved, ahead of `purge-resolved-reports` deleting the report itself at 365 days; open reports keep it. Account erasure clears the copies of the erased member's content (PRIV-02) |
 | `clear-audit-log-ips` | day | Clears the IP address of audit log entries older than 183 days (the entries follow `purge-audit-log`) |
 | `erase-deleted-accounts` | hour | Erases accounts whose deletion grace period (`ACCOUNT_DELETION_GRACE_DAYS`) has ended |
@@ -222,6 +223,7 @@ Data that is no longer needed is deleted by the daily scheduled tasks above (the
 | Audit log | `AUDIT_LOG_RETENTION_DAYS` days (default 365; `0` keeps it forever; otherwise 183 to 3650, see below); `moderation.*` entries about an account that is still suspended are kept while the suspension lasts | `purge-audit-log` |
 | Audit log IP addresses | 183 days (the legal floor below), then cleared; the entry itself follows the row above | `clear-audit-log-ips` |
 | Reports | open: kept; actioned or dismissed: 365 days after resolution | `purge-resolved-reports` |
+| Contact form requests | open: kept; handled: 365 days after staff marked them handled | `purge-handled-support-requests` |
 | Accounts pending deletion | `ACCOUNT_DELETION_GRACE_DAYS` (default 14) after the request, then erased (none of the purges above touches the account itself) | `erase-deleted-accounts` |
 | Background jobs | `DONE`: 7 days; dead `scheduled-task` jobs: 30 days | `purge-jobs` |
 
@@ -288,6 +290,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` | Only during a key rotation: the old key, still read (never written with) until `npm run security:reencrypt-2fa` has re-encrypted every TOTP secret under the new one. Empty otherwise |
 | `ACCOUNT_DELETION_GRACE_DAYS` | Days (1 to 30, default 14) a deleted account can be restored before it is erased; see [docs/privacy/retention.md](docs/privacy/retention.md) |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
+| `SUPPORT_EMAIL` | Where people reach you: shown on `/contact` and in security emails, and where the contact form forwards messages. Required in production unless `MAIL_TRANSPORT=log`; must be a real address |
+| `ABUSE_EMAIL` / `PRIVACY_EMAIL` / `SECURITY_EMAIL` | Optional team addresses for abuse and takedown notices, LGPD requests and vulnerability reports; each falls back to `SUPPORT_EMAIL` |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile bot challenge on sign-up, password-reset requests and after 3 failed sign-ins for one account from one address, verified server-side (fails closed). Off unless both are set; when on, the CSP also allows `https://challenges.cloudflare.com` |
 | `PWNED_PASSWORDS_CHECK` | Reject new passwords found in Have I Been Pwned (k-anonymity range lookup, 2.5 s timeout, fails open). Default `true`; the e2e suite sets `false` |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
@@ -313,7 +317,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 
 **Rolling out the Content Security Policy** (a manual step for the first production deploy): deploy with `CSP_REPORT_ONLY=true` and let real traffic run. Browsers send every violation to `POST /api/csp-report` (via `report-to csp` and the `Reporting-Endpoints` header), which logs a scrubbed `csp.violation` line (directive, blocked host, route pattern, disposition) and increments `beehub_csp_violations_total{directive,disposition}` on `/api/metrics`. Watch that counter (for example `sum by (directive) (increase(beehub_csp_violations_total{disposition="report"}[1h]))`) and the `csp.violation` log lines, fix what shows up, then remove the variable (or set it to `false`) to enforce the policy; keep watching `disposition="enforce"` afterwards. Browser extensions also trigger reports (blocked host `chrome-extension`, `moz-extension`, ...): ignore those. See `docs/ARCHITECTURE.md`, *Content Security Policy*, and `docs/OBSERVABILITY.md`.
 
-In production (`NODE_ENV=production`) the app and the worker **exit at start-up** on a missing or unsafe setting: an http `APP_URL`, a placeholder or short secret, missing email delivery, an unset `TRUSTED_PROXY_HOPS`, `MAIL_STORE_BODIES`, incomplete S3 settings, an ambiguous `CSP_REPORT_ONLY`. [docs/PRODUCTION.md](docs/PRODUCTION.md) lists every check, where secrets belong and a deployment checklist.
+In production (`NODE_ENV=production`) the app and the worker **exit at start-up** on a missing or unsafe setting: an http `APP_URL`, a placeholder or short secret, missing email delivery or `SUPPORT_EMAIL`, an unset `TRUSTED_PROXY_HOPS`, `MAIL_STORE_BODIES`, incomplete S3 settings, an ambiguous `CSP_REPORT_ONLY`. [docs/PRODUCTION.md](docs/PRODUCTION.md) lists every check, where secrets belong and a deployment checklist.
 
 > In development, browse the app at the exact `APP_URL` (default `http://localhost:3000`). Opening it via `127.0.0.1` or a LAN IP sends a different `Origin`, so uploads fail with 403 unless that address is `APP_URL` or listed in `ALLOWED_ORIGINS` (e.g. `ALLOWED_ORIGINS=http://192.168.1.20:3000`).
 
@@ -580,5 +584,6 @@ docs/                   architecture, phases, audit, security, operations and de
 | [docs/privacy/retention.md](docs/privacy/retention.md) | Retention period of each data category, deletion grace period, terms acceptance records |
 | [docs/privacy/ropa.md](docs/privacy/ropa.md) | Record of processing activities (GDPR Art. 30), draft |
 | [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md) | Backup and restore runbook, RPO/RTO targets, restore drills |
+| [docs/ops/account-recovery.md](docs/ops/account-recovery.md) | Support requests and staff-assisted account recovery: identity verification, what staff may change, audit trail |
 | [docs/ops/incident-response.md](docs/ops/incident-response.md) | Incident response and breach notification (LGPD art. 48): severity, roles, first hour, evidence, secret rotation, ANPD and member notices, post-mortem |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |

@@ -21,6 +21,8 @@ x-app-env: &app-env
   SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
   UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:-}
   EMAIL_WEBHOOK_SIGNING_SECRET: ${EMAIL_WEBHOOK_SIGNING_SECRET:-}
+  # Shown on /contact; required by a real deployment (exempt here because of MAIL_TRANSPORT=log).
+  SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
   # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
   TRUSTED_PROXY_HOPS: "0"
   # Encrypts TOTP secrets at rest (AES-256-GCM). Required: set it in the shell or `.env` (openssl rand -base64 32),

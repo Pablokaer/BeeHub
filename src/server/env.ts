@@ -20,6 +20,14 @@ export function originOf(url: string): string | null {
   }
 }
 
+/** An optional email address: empty or unset means "not configured". */
+const optionalAddress = z
+  .string()
+  .optional()
+  .default("")
+  .transform((v) => v.trim())
+  .refine((v) => v === "" || /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(v), { message: "must be an email address" });
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
@@ -90,6 +98,11 @@ const schema = z.object({
   // HMAC key for the one-click unsubscribe links in notification digests (src/server/mail/unsubscribe.ts).
   // Production requires 32+ characters unless MAIL_TRANSPORT=log; development and test use a fixed public key.
   UNSUBSCRIBE_SECRET: z.string().optional().default(""),
+  // Optional team addresses (src/lib/contact.ts, the /contact page). Each falls back to SUPPORT_EMAIL; the
+  // contact form forwards each message to the address of its category.
+  ABUSE_EMAIL: optionalAddress,
+  PRIVACY_EMAIL: optionalAddress,
+  SECURITY_EMAIL: optionalAddress,
   // Bearer token for POST /api/webhooks/email-events (bounces and complaints). Empty disables the endpoint.
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
   // Standard Webhooks signing secret (`whsec_...`) of a provider that signs its bounce/complaint webhooks
@@ -157,6 +170,17 @@ export function mailFromAddress(from: string): string | null {
 
 export { decodeEncryptionKey };
 
+/** The first contact address (SUPPORT_EMAIL, ABUSE_EMAIL, …) set to a placeholder or local domain, for production. */
+export function contactAddressProblem(data: Pick<Env, "SUPPORT_EMAIL" | "ABUSE_EMAIL" | "PRIVACY_EMAIL" | "SECURITY_EMAIL">): string | null {
+  for (const name of ["SUPPORT_EMAIL", "ABUSE_EMAIL", "PRIVACY_EMAIL", "SECURITY_EMAIL"] as const) {
+    const value = data[name];
+    if (value && PLACEHOLDER_MAIL_DOMAINS.test(value.split("@")[1]!)) {
+      return `${name} must be a real address people can write to in production, not an example or local one (got ${value})`;
+    }
+  }
+  return null;
+}
+
 /** Parses and validates an environment (pure; `env()` applies it to `process.env`). */
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const parsed = schema.safeParse(source);
@@ -213,6 +237,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
         throw new Error("Invalid environment configuration: SUPPORT_EMAIL must be set in production to a real address members can write to, not the example or local default");
       }
     }
+    // SUPPORT_EMAIL has a local default; only an address the operator actually set is checked here.
+    const contact = contactAddressProblem({ ...data, SUPPORT_EMAIL: source.SUPPORT_EMAIL?.trim() ? data.SUPPORT_EMAIL : "" });
+    if (contact) throw new Error(`Invalid environment configuration: ${contact}`);
   }
   return data;
 }
