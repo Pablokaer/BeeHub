@@ -189,6 +189,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `reconcile-post-counters` | hour | Recounts the like, comment and share counters of posts touched (`updatedAt`) in the last 2 hours and fixes any that drifted (posts another transaction holds locked are skipped until the next run) |
 | `reconcile-all-post-counters` | day | The same for every post, in chunks of 500, for drift no service touched the post for (moderation, cascades) |
 | `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
+| `reconcile-tag-usage` | day | Recounts every tag's `usageCount` from its links, in chunks of 500, and fixes the counts that drifted (writes update counts by delta after their transaction commits, so a lost update or a cascade such as account deletion can leave them off; tags another transaction holds locked are skipped until the next run) |
 | `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
