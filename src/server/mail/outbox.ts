@@ -7,6 +7,7 @@ import { logger } from "../logger";
 import { randomToken, sha256 } from "../security/crypto";
 import { EmailDeliveryError, describeDeliveryError, sendEmail } from "./mailer";
 import { isSuppressed } from "./suppression";
+import { createUnsubscribeToken, listUnsubscribeHeaders, unsubscribePageUrl } from "./unsubscribe-token";
 import {
   accountDeletionTemplate,
   deletionCancelledTemplate,
@@ -113,7 +114,8 @@ export async function cancelQueuedEmails(tx: Tx, userId: string, kinds: EmailKin
   });
 }
 
-type Rendered = { subject: string; text: string; tokenHash?: string };
+/** `headers` are sent but never stored (only the digest has any: List-Unsubscribe, RFC 8058). */
+type Rendered = { subject: string; text: string; tokenHash?: string; headers?: Record<string, string> };
 /** A digest that no longer fits its recipient: cancel the email but release its notifications. */
 const RELEASE = Symbol("release");
 type OutboxRow = { id: string; kind: string; to: string; userId: string | null };
@@ -130,7 +132,7 @@ export async function deliverOutboxEmail(outboxId: string) {
 
   let status: "SENT" | "LOGGED" | "SUPPRESSED";
   try {
-    ({ status } = await sendEmail({ to: row.to, subject: rendered.subject, text: rendered.text, kind: row.kind }));
+    ({ status } = await sendEmail({ to: row.to, subject: rendered.subject, text: rendered.text, kind: row.kind, headers: rendered.headers }));
   } catch (err) {
     await discardToken(rendered);
     const error = err instanceof EmailDeliveryError ? err.message : describeDeliveryError(err);
@@ -232,10 +234,15 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       const items = await db.notification.findMany({
         where: { emailOutboxId: row.id, emailStatus: "QUEUED" },
         orderBy: { createdAt: "asc" },
-        select: { text: true, href: true },
+        select: { text: true, href: true, type: true },
       });
       if (items.length === 0) return null;
-      return notificationDigestTemplate(nameOf(user), items);
+      // Bulk mail: one-click unsubscribe from every notification email (header and body), plus a link
+      // per category in the body. Transactional kinds above get none of this.
+      const all = createUnsubscribeToken(row.userId, "ALL");
+      const categories = [...new Set(items.map((i) => i.type))].map((type) => ({ type, url: unsubscribePageUrl(createUnsubscribeToken(row.userId!, type)) }));
+      const tpl = notificationDigestTemplate(nameOf(user), items, { all: unsubscribePageUrl(all), categories });
+      return { ...tpl, headers: listUnsubscribeHeaders(all) };
     }
     default:
       throw new Error(`Unknown email kind "${row.kind}"`);

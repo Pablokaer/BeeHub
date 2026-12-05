@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import type { signupSchema } from "@/lib/validation";
 import { db, type Tx } from "../db";
-import { env } from "../env";
+import { env, supportEmail } from "../env";
 import { audit } from "../audit";
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError, isUniqueViolation } from "../errors";
 import { getDummyHash, hashPassword, randomToken, sha256, verifyPassword } from "../security/crypto";
@@ -190,7 +190,7 @@ export async function authenticate(email: string, password: string, ctx: Request
     }
     throw new ValidationError("Incorrect email or password.");
   }
-  if (user.status === "SUSPENDED") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
+  if (user.status === "SUSPENDED") throw new ForbiddenError(`This account has been suspended. Contact support at ${supportEmail()} if you think this is a mistake.`);
   await resetRateLimit("login", subject);
   await resetRateLimit("loginAccount", account);
   // With two-factor on, the password only opens the second step (its own per-account limit applies there);
@@ -223,7 +223,7 @@ export async function completeSignIn(userId: string, ctx: RequestContext = {}, l
     return { deletionCancelled, reactivated: count > 0 };
   });
   if (outcome === "gone") throw new ValidationError("Incorrect email or password.");
-  if (outcome === "suspended") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
+  if (outcome === "suspended") throw new ForbiddenError(`This account has been suspended. Contact support at ${supportEmail()} if you think this is a mistake.`);
   if (outcome.deletionCancelled) {
     await audit({ actorId: userId, action: "auth.deletion_cancelled", entityType: "User", entityId: userId, metadata: { via: "login" }, ip: ctx.ip });
   }
@@ -582,7 +582,7 @@ export async function confirmEmailChange(token: string, currentSessionToken: str
   return userId;
 }
 
-const RESTORE_TAKEN = "This address now belongs to another account, so it can't be restored. Please contact support.";
+const restoreTaken = () => `This address now belongs to another account, so it can't be restored. Please contact support at ${supportEmail()}.`;
 
 /**
  * "This wasn't me", from the notice sent to the previous address: cancels the pending change or, if
@@ -634,10 +634,10 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
       return { from: user.email, twoFactorRemoved };
     });
   } catch (e) {
-    if (isUniqueViolation(e)) throw new ConflictError(RESTORE_TAKEN);
+    if (isUniqueViolation(e)) throw new ConflictError(restoreTaken());
     throw e;
   }
-  if (outcome === "taken") throw new ConflictError(RESTORE_TAKEN);
+  if (outcome === "taken") throw new ConflictError(restoreTaken());
   await resetRateLimit("loginAccount", restore);
   await resetRateLimit("twoFactor", userId);
   await audit({

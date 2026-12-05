@@ -13,6 +13,8 @@ const base = {
   SMTP_URL: "smtps://u:p@smtp.provider.net:465",
   MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>",
   TWO_FACTOR_ENCRYPTION_KEY: KEY_32,
+  UNSUBSCRIBE_SECRET: STRONG,
+  SUPPORT_EMAIL: "support@beehub.app",
 };
 const make = (extra: Record<string, string | undefined>) => ({ ...base, ...extra }) as unknown as NodeJS.ProcessEnv;
 
