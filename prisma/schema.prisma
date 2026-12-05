@@ -379,6 +379,10 @@ model User {
   termsAcceptedAt   DateTime?
   privacyVersion    String?
   privacyAcceptedAt DateTime?
+  /// When the member confirmed at signup that they are at least the minimum age, and that age
+  /// (MINIMUM_AGE in src/lib/legal.ts at the time). Null for accounts created before LAUNCH-11.
+  ageConfirmedAt      DateTime?
+  ageConfirmedMinimum Int?
   /// Deletion requested and pending: the account is DEACTIVATED until then, and erased by the
   /// `erase-deleted-accounts` task once this time passes, unless the member cancels.
   deletionScheduledFor DateTime?

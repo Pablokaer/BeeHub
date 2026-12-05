@@ -254,24 +254,21 @@ With `VPS_HOST` set, the workflow:
 1. builds and pushes the images (`image` job);
 2. skips the runner migration (`migrate` job): the server migrates, so no database secret belongs in GitHub and the database stays private;
 3. uploads this commit's `deploy/`, `scripts/` and `prisma/migrations` to `VPS_DEPLOY_DIR`, then runs `deploy.sh --registry-token-stdin sha-<short>` over SSH with the workflow's `GITHUB_TOKEN` (valid only while the job runs, used through a throwaway Docker config);
-4. moves `latest` only if the deploy succeeded, then runs the public smoke check on `PUBLIC_URL`.
+4. moves `latest` only if the deploy succeeded, then runs the public smoke check on `PUBLIC_URL`: readiness must report this run's sha as `version`, and `/`, `/login` and `/terms` must answer 200 with a CSP header; on failure it prints a `deploy.sh --rollback` hint ([docs/deploy.md](../deploy.md#rollback)).
 
 Without `VPS_HOST` the step prints a notice and does nothing. The SSH step uses plain `ssh` with `StrictHostKeyChecking=yes`, no third-party action.
 
 ## 9. Create the first admin
 
-Sign up on the site with the operator's address and verify it. Then promote it once with `admin:bootstrap` (PR #169); it refuses once any admin exists, writes the change to the audit log and signs the account out. The worker image is a bundle without the sources or `tsx`, so run the script from a checkout of the **deployed commit** in a throwaway Node container on the stack's network, with the app's environment:
+Sign up on the site with the operator's address and verify it. Then promote it once with the admin bootstrap (`scripts/admin/bootstrap.ts`, `npm run admin:bootstrap` in development); it refuses once any admin exists, writes the change to the audit log and signs the account out. The worker image has no sources or `tsx`, but ships the script bundled as `dist/admin-bootstrap.cjs` (`scripts/build-worker.mjs`), so run it as a one-off container of the **deployed** worker image, with the app's environment (`.env.production`, the app role, never the migration role):
 
 ```bash
-cd ~ && git clone https://github.com/<owner>/BeeHub.git beehub-src && cd beehub-src
-git checkout "$(cat /opt/beehub/state/current-tag | sed 's/^sha-//')"
-docker run --rm -it --network beehub --env-file /opt/beehub/deploy/.env.production \
-  -v "$PWD:/src" -w /src node:22-bookworm-slim \
-  sh -c 'npm ci --include=dev && npm run admin:bootstrap -- you@your-domain'
-cd ~ && rm -rf beehub-src
+cd /opt/beehub
+IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+  run --rm --no-deps worker node --conditions=react-server dist/admin-bootstrap.cjs you@your-domain
 ```
 
-(A private repository needs a read-only token for the clone.) Sign in again, enrol two-factor authentication and appoint further staff on `/moderation/staff`. Never run `npm run db:seed` against production.
+It prints `@<username> is now an ADMIN` and exits 0, or `Refused: ...` and exits 1. Sign in again, enrol two-factor authentication and appoint further staff on `/moderation/staff`. Never run `npm run db:seed` against production.
 
 ## 10. Backups and the restore drill
 

@@ -48,12 +48,13 @@ export async function submitSignup(page: Page, a: Pick<TestAccount, "name" | "em
   await L(page, "Name", { exact: true }).fill(a.name);
   await L(page, "Email").fill(a.email);
   await L(page, "Password").fill(a.password);
+  await page.getByRole("checkbox", { name: /^I am at least \d+ years old$/ }).check();
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
 }
 
 /**
- * Signs up through the UI (name, email, password), confirms the email using the link from the outbox,
+ * Signs up through the UI (name, email, password, age attestation), confirms the email using the link from the outbox,
  * signs in and lands on the profile setup page, then opens the feed.
  */
 export async function signUpAndVerify(page: Page, a: TestAccount) {
