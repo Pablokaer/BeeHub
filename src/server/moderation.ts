@@ -2,6 +2,7 @@ import "server-only";
 import type { ReportReason, ReportStatus, ReportTarget, SiteRole } from "@/generated/prisma/enums";
 import { db } from "./db";
 import { audit } from "./audit";
+import { captureEvidence, captureMissingEvidence, privateMessageTitle, readEvidence } from "./moderation-evidence";
 import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
 import { hasRecentTwoFactor, isStaff, type Actor, type RequestContext } from "./auth/types";
@@ -71,7 +72,9 @@ export async function fileReport(actor: Actor, input: { targetType: ReportTarget
   if (input.targetType === "MESSAGE" && (await isOwnMessage(actor, input.targetId))) throw new ValidationError("You can't report your own message.");
   const open = await db.report.findFirst({ where: { reporterId: actor.id, targetType: input.targetType, targetId: input.targetId, status: "OPEN" } });
   if (open) throw new ConflictError("You've already reported this. Our moderators will review it.");
-  const r = await db.report.create({ data: { reporterId: actor.id, ...input, details: input.details ?? null } });
+  // Staff-only copy of the content as reported, kept as evidence after it changes or is removed (MOD-02).
+  const evidence = await captureEvidence(input.targetType, input.targetId);
+  const r = await db.report.create({ data: { reporterId: actor.id, ...input, details: input.details ?? null, evidence: evidence ?? undefined } });
   await audit({ actorId: actor.id, action: "report.filed", entityType: "Report", entityId: r.id, metadata: { targetType: input.targetType, targetId: input.targetId, reason: input.reason } });
   return r;
 }
@@ -120,7 +123,7 @@ async function previews(type: ReportTarget, ids: string[]): Promise<Map<string, 
     }
     case "MESSAGE": {
       // Private messages have no page a moderator could open: the preview carries the context instead
-      // (who wrote to whom, and when). Fuller evidence snapshots are MOD-02's concern (#149).
+      // (who wrote to whom, and when). A removed message is shown from the report's evidence (MOD-02).
       const rows = await db.message.findMany({
         where,
         select: {
@@ -132,7 +135,7 @@ async function previews(type: ReportTarget, ids: string[]): Promise<Map<string, 
       return byId(ids, rows, (m) => {
         if (!m) return { title: "Deleted message", body: null, href: null, status: "DELETED" };
         const to = m.conversation.participants.find((p) => p.userId !== m.senderId)?.user.username;
-        return { title: `Private message from @${m.sender.username} to ${to ? `@${to}` : "a deleted member"}, sent ${m.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC`, body: m.body, href: null, status: "PUBLISHED" };
+        return { title: privateMessageTitle(m.sender.username, to, m.createdAt), body: m.body, href: null, status: "PUBLISHED" };
       });
     }
   }
@@ -156,7 +159,16 @@ export async function listReports(actor: Actor, status: ReportStatus = "OPEN") {
     idsByType.set(r.targetType, ids.add(r.targetId));
   }
   const loaded = new Map(await Promise.all([...idsByType].map(async ([type, ids]) => [type, await previews(type, [...ids])] as const)));
-  return reports.map((r) => ({ ...r, target: loaded.get(r.targetType)!.get(r.targetId)! }));
+  return reports.map((r) => {
+    const target = loaded.get(r.targetType)!.get(r.targetId)!;
+    const evidence = readEvidence(r.evidence);
+    // Content that is gone (deleted, erased or a removed message) is shown from the report's evidence.
+    if (target.status === "DELETED" && evidence) {
+      const title = r.targetType === "MESSAGE" ? privateMessageTitle(evidence.authorUsername, evidence.recipientUsername, evidence.contentCreatedAt) : evidence.title ?? target.title;
+      return { ...r, evidence, target: { ...target, title, body: evidence.body, fromEvidence: true } };
+    }
+    return { ...r, evidence, target: { ...target, fromEvidence: false } };
+  });
 }
 
 export type ModerationAction = "dismiss" | "remove_content" | "suspend_user" | "restore";
@@ -166,7 +178,11 @@ export async function resolveReport(actor: Actor, reportId: string, action: Mode
   assertStaff(actor);
   const r = await db.report.findUnique({ where: { id: reportId } });
   if (!r) throw new NotFoundError();
-  if (action !== "dismiss") await applyAction(actor, r.targetType, r.targetId, action);
+  if (action !== "dismiss") {
+    // Reports filed before evidence was kept get a copy before the content changes or is deleted.
+    await captureMissingEvidence(r.targetType, r.targetId);
+    await applyAction(actor, r.targetType, r.targetId, action);
+  }
   await db.report.updateMany({
     where: { targetType: r.targetType, targetId: r.targetId, status: "OPEN" },
     data: { status: action === "dismiss" ? "DISMISSED" : "ACTIONED", resolvedById: actor.id, resolvedAt: new Date(), resolutionNote: note ?? null },

@@ -17,6 +17,7 @@ import {
 } from "@/server/moderation";
 import type { ReportTarget } from "@/generated/prisma/enums";
 import type { Actor } from "@/server/auth/types";
+import { readEvidence } from "@/server/moderation-evidence";
 import { createUser, resetDb, withRecentTwoFactor } from "../helpers";
 
 const post = (body: string) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [] });
@@ -60,6 +61,8 @@ describe("moderation", () => {
     await expect(fileReport(author, { targetType: "MESSAGE", targetId: m.id, reason: "SPAM" })).rejects.toMatchObject({ code: "VALIDATION" });
     const r = await fileReport(reporter, { targetType: "MESSAGE", targetId: m.id, reason: "SPAM", details: "Unsolicited ad" });
     expect(r.details).toBe("Unsolicited ad");
+    // Like any report, a DM report keeps a staff-only copy (MOD-02), here with both sides of the conversation.
+    expect(readEvidence(r.evidence)).toMatchObject({ authorId: author.id, authorUsername: "msg-author", recipientId: reporter.id, recipientUsername: "reporter", body: "Buy cheap followers!", conversationId: conv });
 
     const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const [queued] = await listReports(mod);
@@ -70,6 +73,8 @@ describe("moderation", () => {
     expect(await db.message.findUnique({ where: { id: m.id } })).toBeNull();
     const [done] = await listReports(mod, "ACTIONED");
     expect(done.target.status).toBe("DELETED");
+    // The removed message is shown from its evidence, with the same context as before.
+    expect(done.target).toMatchObject({ title: `Private message from @msg-author to @reporter, sent ${sent} UTC`, body: "Buy cheap followers!", fromEvidence: true });
     expect(done.resolvedBy?.username).toBe(mod.username);
   });
 

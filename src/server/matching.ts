@@ -20,9 +20,13 @@ const personSelect = {
   },
 } as const;
 
-type PersonRow = { skills: { kind: string; tag: { slug: string; name: string } }[]; profile: { location: string | null; availability: MatchPerson["availability"]; preferredCollabs: MatchPerson["preferredCollabs"]; preferredWorkModes: MatchPerson["preferredWorkModes"]; experienceLevel: MatchPerson["experienceLevel"] } | null };
+type PersonRow = { skills: { kind: string; tag: { slug: string; name: string } }[]; profile: { location: string | null; showLocation: boolean; availability: MatchPerson["availability"]; preferredCollabs: MatchPerson["preferredCollabs"]; preferredWorkModes: MatchPerson["preferredWorkModes"]; experienceLevel: MatchPerson["experienceLevel"] } | null };
 
-function toPerson(u: PersonRow): MatchPerson {
+/**
+ * `forOthers`: the result is shown to someone other than the person (candidate suggestions),
+ * so a hidden location must not influence it. A member's own matches may use it.
+ */
+function toPerson(u: PersonRow, { forOthers }: { forOthers: boolean }): MatchPerson {
   return {
     skills: u.skills.filter((s) => s.kind === "SKILL").map((s) => s.tag),
     interests: u.skills.filter((s) => s.kind === "INTEREST").map((s) => s.tag),
@@ -30,7 +34,7 @@ function toPerson(u: PersonRow): MatchPerson {
     preferredCollabs: u.profile?.preferredCollabs ?? [],
     preferredWorkModes: u.profile?.preferredWorkModes ?? [],
     experienceLevel: u.profile?.experienceLevel ?? null,
-    location: u.profile?.location ?? null,
+    location: (forOthers && !u.profile?.showLocation ? null : u.profile?.location) ?? null,
   };
 }
 
@@ -60,7 +64,7 @@ async function loadPerson(userId: string) {
 /** The member's matching inputs, or null if the user doesn't exist. */
 export async function loadMatchPerson(userId: string): Promise<MatchPerson | null> {
   const person = await loadPerson(userId);
-  return person ? toPerson(person) : null;
+  return person ? toPerson(person, { forOthers: false }) : null;
 }
 
 export async function explainMatch(userId: string, opportunityId: string): Promise<MatchResult | null> {
@@ -69,7 +73,7 @@ export async function explainMatch(userId: string, opportunityId: string): Promi
     db.opportunity.findUnique({ where: { id: opportunityId }, select: { collaborationType: true, workMode: true, experienceLevel: true, location: true, tags: { select: { kind: true, tag: { select: { slug: true, name: true } } } } } }),
   ]);
   if (!person || !opp) return null;
-  return scoreMatch(toPerson(person), toOpportunity(opp));
+  return scoreMatch(toPerson(person, { forOthers: false }), toOpportunity(opp));
 }
 
 /** Open opportunities ranked for a member, with the reasons behind each score. */
@@ -97,7 +101,7 @@ export async function recommendOpportunities(userId: string, take = 5) {
     take: 200,
     select: opportunityCardSelect,
   });
-  const p = toPerson(person);
+  const p = toPerson(person, { forOthers: false });
   return candidates
     .map((o) => ({ opportunity: o, match: scoreMatch(p, toOpportunity(o)) }))
     .filter((r) => r.match.score >= MATCH_THRESHOLDS.recommend)
@@ -136,10 +140,16 @@ export async function recommendCandidates(opportunityId: string, excludeUserIds:
   });
   const o = toOpportunity(opp);
   return candidates
-    .map((u) => ({ user: u, match: scoreMatch(toPerson(u), o) }))
+    .map((u) => ({ user: u, match: scoreMatch(toPerson(u, { forOthers: true }), o) }))
     .filter((r) => r.match.score >= MATCH_THRESHOLDS.recommend && !r.user.profile?.availability.includes("UNAVAILABLE"))
     .sort((a, b) => b.match.score - a.match.score)
     .slice(0, take);
+}
+
+/** Candidate suggestions for the opportunity page: never the viewer, nor anyone blocked either way with them. */
+export async function suggestCandidatesFor(viewerId: string, opportunityId: string, take = 6) {
+  const blocked = await blockedUserIds(viewerId);
+  return recommendCandidates(opportunityId, [viewerId, ...blocked], take);
 }
 
 /** Notifies the best-matching members when an opportunity is published (runs as a background job). */

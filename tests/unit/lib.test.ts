@@ -6,6 +6,7 @@ import { isValidHandle, slugify, usernameBase } from "@/lib/slug";
 import { availablePresets, INTEREST_PRESETS, LANGUAGE_PRESETS, SKILL_PRESETS } from "@/lib/profile-presets";
 import { formToObject, opportunitySchema, signupSchema } from "@/lib/validation";
 import { resultCountLabel } from "@/lib/pagination";
+import { MINIMUM_AGE } from "@/lib/legal";
 
 describe("tag normalization", () => {
   it("maps common spellings to one canonical slug", () => {
@@ -66,12 +67,19 @@ describe("validation", () => {
   it("rejects weak signups", () => {
     const r = signupSchema.safeParse({ displayName: "A", email: "x", password: "short" });
     expect(r.success).toBe(false);
-    if (!r.success) expect(r.error.issues.map((i) => i.path[0]).sort()).toEqual(["displayName", "email", "password"]);
+    if (!r.success) expect(r.error.issues.map((i) => i.path[0]).sort()).toEqual(["ageConfirmed", "displayName", "email", "password"]);
   });
-  it("signs up with only name, email and password", () => {
-    const r = signupSchema.safeParse({ displayName: "Ana", email: "Ana@Example.test", password: "correct horse battery" });
+  it("signs up with only name, email, password and the age attestation", () => {
+    const r = signupSchema.safeParse({ displayName: "Ana", email: "Ana@Example.test", password: "correct horse battery", ageConfirmed: "on" });
     expect(r.success).toBe(true);
-    if (r.success) expect(r.data).toEqual({ displayName: "Ana", email: "ana@example.test", password: "correct horse battery" });
+    if (r.success) expect(r.data).toEqual({ displayName: "Ana", email: "ana@example.test", password: "correct horse battery", ageConfirmed: true });
+  });
+  it("requires the age attestation checkbox", () => {
+    for (const ageConfirmed of [undefined, "", false]) {
+      const r = signupSchema.safeParse({ displayName: "Ana", email: "ana@example.test", password: "correct horse battery", ageConfirmed });
+      expect(r.success).toBe(false);
+      if (!r.success) expect(r.error.issues).toEqual([expect.objectContaining({ path: ["ageConfirmed"], message: `Confirm that you are at least ${MINIMUM_AGE} years old` })]);
+    }
   });
   it("requires at least one skill on opportunities", () => {
     const r = opportunitySchema.safeParse({ owner: "user", title: "Need help", description: "x".repeat(30), category: "DESIGN", collaborationType: "VOLUNTEER", workMode: "REMOTE", skills: [] });

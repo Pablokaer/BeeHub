@@ -5,7 +5,7 @@ import type { organizationSchema } from "@/lib/validation";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { assertOrgPermission, canManageMember, getOrgRole } from "./authz";
+import { assertOrgPermission, blockedUserIds, canManageMember, getOrgRole, hasRank } from "./authz";
 import { assertHandleAvailable } from "./handles";
 import { setOrganizationTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
@@ -15,8 +15,10 @@ import { closeOpenOpportunities } from "./opportunities";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { opportunityCardSelect, personSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
+import { rateLimit } from "./security/rate-limit";
 
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
+  await rateLimit("organizationCreate", actor.id);
   await assertHandleAvailable(input.slug, "slug");
   const tagUsage = new TagUsageChanges();
   try {
@@ -119,10 +121,18 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
   if (!org || org.status === "REMOVED") return null;
   const viewerRole = await getOrgRole(viewer?.id, org.id);
   if (!canViewOrganization(viewer, org, viewerRole)) return null;
+  const blocked = new Set(viewer ? await blockedUserIds(viewer.id) : []);
 
   const [projects, opportunities, followers, followStatus, partners] = await Promise.all([
     db.project.findMany({
-      where: { organizationId: org.id, status: "ACTIVE", ...(viewerRole ? {} : { visibility: "PUBLIC" }) },
+      where: {
+        organizationId: org.id,
+        status: "ACTIVE",
+        // PRIVATE projects: org EDITOR+ (who manage them by delegation) or the project's own members.
+        ...(hasRank(viewerRole, "EDITOR")
+          ? {}
+          : { OR: [{ visibility: "PUBLIC" as const }, ...(viewer ? [{ members: { some: { userId: viewer.id } } }] : [])] }),
+      },
       orderBy: { updatedAt: "desc" },
       select: { id: true, slug: true, name: true, summary: true, logoKey: true, stage: true, category: true, visibility: true },
     }),
@@ -141,7 +151,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
   ]);
 
   return redactPeople(viewer, {
-    org: { ...org, members: org.members.filter((m) => m.user.status === "ACTIVE") },
+    org: { ...org, members: org.members.filter((m) => m.user.status === "ACTIVE" && !blocked.has(m.user.id)) },
     viewerRole,
     projects,
     opportunities,
