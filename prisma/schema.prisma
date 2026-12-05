@@ -1092,6 +1092,8 @@ model Notification {
   @@index([userId, readAt])
   @@index([userId, createdAt])
   @@index([emailOutboxId])
+  // Plus the partial index "Notification_email_queued_idx" on (createdAt, id) for the unclaimed QUEUED rows
+  // the digest reads, in SQL only (migration 20261204210000): Prisma needs a preview feature for partial indexes.
 }
 
 model NotificationPreference {
