@@ -8,7 +8,7 @@ import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { recordFunnelEvent } from "./funnel";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
-import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
+import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedWithAny } from "./authz";
 import { setOpportunityTags, TagUsageChanges } from "./tags";
 import { invalidateOpportunityMatchScores } from "./match-scores";
 import { explainMatch } from "./matching";
@@ -19,6 +19,7 @@ import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-v
 import { notify } from "./notifications";
 import { assertVerified } from "./auth/verified";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
+import { rateLimit } from "./security/rate-limit";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -140,6 +141,7 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
       { projectId: owner.kind === "project" ? owner.projectId : null, organizationId: owner.kind === "org" ? owner.organizationId : null },
       ", or save this as a draft",
     );
+    await rateLimit("opportunityPublish", actor.id);
   }
   if (input.deadline && input.deadline < new Date(Date.now() - 86400000)) throw new ValidationError(undefined, { deadline: "The deadline must be in the future" });
 
@@ -198,6 +200,7 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
   if (publishNow) {
     assertVerified(actor);
     await assertOwnersCanPublish(o);
+    await rateLimit("opportunityPublish", actor.id);
   }
   const tagUsage = new TagUsageChanges();
   await db.$transaction(async (tx) => {
@@ -233,6 +236,7 @@ export async function setOpportunityStatus(actor: Actor, opportunityId: string, 
     await assertOwnersCanPublish(o);
   }
   const firstPublish = o.status === "DRAFT" && status === "OPEN";
+  if (firstPublish) await rateLimit("opportunityPublish", actor.id);
   await db.$transaction(async (tx) => {
     await tx.opportunity.update({
       where: { id: opportunityId },
@@ -257,14 +261,15 @@ type OpportunityVisibilityRef = OpportunityOwnerRef & {
 
 /**
  * Whether a non-manager, non-staff viewer may open an opportunity: published, owner visible,
- * author not blocked. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ * creator and managers not blocked either way. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
  */
 export async function isOpportunityVisibleToOutsider(viewer: Pick<Viewer, "id"> | null, o: OpportunityVisibilityRef) {
   if (o.status === "REMOVED" || o.status === "DRAFT") return false;
   if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return false;
   if (o.organization && o.organization.status !== "ACTIVE") return false;
   if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return false;
-  if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return false;
+  // Same rule as applying: blocked either way with the creator or any current manager hides it.
+  if (viewer && (await isBlockedWithAny(viewer.id, [...(o.createdById ? [o.createdById] : []), ...(await opportunityManagers(o))]))) return false;
   return true;
 }
 

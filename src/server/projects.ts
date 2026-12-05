@@ -6,7 +6,7 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { recordFunnelEvent } from "./funnel";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { assertActiveOrgPermission, assertProjectPermission, canManageMember, getProjectRole } from "./authz";
+import { assertActiveOrgPermission, assertProjectPermission, blockedUserIds, canManageMember, getProjectRole } from "./authz";
 import { assertHandleAvailable } from "./handles";
 import { setProjectTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
@@ -16,6 +16,7 @@ import { closeOpenOpportunities } from "./opportunities";
 import { opportunityCardSelect, personSelect, projectCardSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
+import { rateLimit } from "./security/rate-limit";
 
 function projectData(input: z.infer<typeof projectSchema>) {
   return {
@@ -39,6 +40,7 @@ function projectData(input: z.infer<typeof projectSchema>) {
 
 export async function createProject(actor: Actor, input: z.infer<typeof projectSchema>) {
   if (input.organizationId) await assertActiveOrgPermission(actor, input.organizationId, "publish");
+  await rateLimit("projectCreate", actor.id);
   await assertHandleAvailable(input.slug, "slug");
   const tagUsage = new TagUsageChanges();
   try {
@@ -134,6 +136,7 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
   if (!project || project.status === "REMOVED") return null;
   const viewerRole = await getProjectRole(viewer?.id, project.id);
   if (!canViewProject(viewer, project, viewerRole)) return null;
+  const blocked = new Set(viewer ? await blockedUserIds(viewer.id) : []);
 
   const [opportunities, partners, followers, followStatus] = await Promise.all([
     db.opportunity.findMany({
@@ -147,7 +150,7 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
   ]);
 
   return redactPeople(viewer, {
-    project: { ...project, members: project.members.filter((m) => m.user.status === "ACTIVE") },
+    project: { ...project, members: project.members.filter((m) => m.user.status === "ACTIVE" && !blocked.has(m.user.id)) },
     viewerRole,
     opportunities,
     partners,

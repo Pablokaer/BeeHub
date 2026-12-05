@@ -1,0 +1,171 @@
+name: Nightly
+
+# Full accessibility sweep (docs/audit/a11y) and performance baseline (scripts/perf).
+# Report only: neither harness defines thresholds yet, so findings and slow numbers never fail
+# the run. A job goes red only when a harness itself breaks (crash, server down, missing data).
+# Results are uploaded as artifacts and summarized on the run page.
+# Schedule and manual runs only: this workflow never runs on pull requests and must not be a
+# required status check. Servers run the standalone build, as in CI e2e and the Docker image.
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      perf_scale:
+        description: "perf:seed --scale (1 ≈ 50k users, 1M posts; matches docs/AUDIT.md)"
+        default: "1"
+      perf_runs:
+        description: "Runs per measured path"
+        default: "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  a11y:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: collab_hub
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub
+      A11Y_DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub
+      A11Y_BASE_URL: http://localhost:3200
+      # Every route at 360 px, not only the main pages.
+      A11Y_ALL_ROUTES_360: "1"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run db:seed
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Start the production server
+        run: |
+          # Same production settings as the e2e server in playwright.config.ts.
+          PORT=3200 HOSTNAME=0.0.0.0 APP_URL=http://localhost:3200 RATE_LIMIT_MULTIPLIER=100 TRUSTED_PROXY_HOPS=0 \
+            MAIL_TRANSPORT=log JOBS_INLINE=1 TWO_FACTOR_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            UPLOAD_DIR="$PWD/storage/nightly-uploads" LOG_LEVEL=warn \
+            nohup npm run start:standalone > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:3200/api/health/ready > /dev/null && exit 0; sleep 2; done
+          cat server.log; exit 1
+      - name: Run the a11y harness (sweep, ARIA, keyboard)
+        id: harness
+        continue-on-error: true
+        run: npm run a11y:audit
+      - name: Summarize
+        if: always()
+        continue-on-error: true
+        run: |
+          npm run -s a11y:summary > a11y-summary.md || echo "summarize.mjs failed (no sweep results?)" > a11y-summary.md
+          {
+            echo "## Accessibility sweep (report only)"
+            echo
+            echo "Harness: ${{ steps.harness.outcome }}. Full tables and raw JSON are in the a11y-results artifact."
+            echo
+            head -c 900000 a11y-summary.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: a11y-results
+          path: |
+            docs/audit/a11y/results/
+            a11y-summary.md
+            server.log
+      - name: Fail if the harness broke
+        if: steps.harness.outcome == 'failure'
+        run: exit 1
+
+  perf:
+    runs-on: ubuntu-latest
+    # The seed alone took about 7 min locally at scale 1 (docs/AUDIT.md); check this against the
+    # first nightly run on a hosted runner and adjust.
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          # seed-large.ts truncates everything and refuses databases not ending in _perf.
+          POSTGRES_DB: collab_hub_perf
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub_perf
+      PERF_SCALE: ${{ inputs.perf_scale || '1' }}
+      PERF_RUNS: ${{ inputs.perf_runs || '20' }}
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run perf:seed -- --scale="$PERF_SCALE"
+      - run: npm run build
+      - name: Start the production server
+        run: |
+          # Same production settings as the e2e server in playwright.config.ts.
+          PORT=3300 HOSTNAME=0.0.0.0 APP_URL=http://localhost:3300 RATE_LIMIT_MULTIPLIER=100 TRUSTED_PROXY_HOPS=0 \
+            MAIL_TRANSPORT=log JOBS_INLINE=1 TWO_FACTOR_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            UPLOAD_DIR="$PWD/storage/nightly-uploads" LOG_LEVEL=warn \
+            nohup npm run start:standalone > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:3300/api/health/ready > /dev/null && exit 0; sleep 2; done
+          cat server.log; exit 1
+      - run: mkdir -p perf-results
+      - name: HTTP latency
+        id: http
+        continue-on-error: true
+        run: |
+          # The median reference viewer (seed-large.ts gives it a session): u<users/2>.
+          VIEWER="u$(node -e 'const u = Math.max(1, Math.round(50000 * Number(process.argv[1]))); console.log(Math.ceil(u / 2))' "$PERF_SCALE")"
+          npm run perf:http -- --base=http://localhost:3300 --runs="$PERF_RUNS" --viewer="$VIEWER" --json=perf-results/http.json | tee perf-results/http.log
+      - name: Service latency
+        id: services
+        continue-on-error: true
+        run: |
+          npm run perf:services -- --runs="$PERF_RUNS" --json=perf-results/services.json | tee perf-results/services.log
+      - name: Summarize
+        if: always()
+        continue-on-error: true
+        run: |
+          {
+            echo "## Performance baseline (report only, scale $PERF_SCALE)"
+            echo
+            echo "HTTP: ${{ steps.http.outcome }}, services: ${{ steps.services.outcome }}. Compare with docs/AUDIT.md §4 (scale 1)."
+            echo
+            npm run -s perf:summary -- --http=perf-results/http.json --services=perf-results/services.json || echo "summarize.mjs failed."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: perf-results
+          path: |
+            perf-results/
+            server.log
+      - name: Fail if a harness broke
+        if: steps.http.outcome == 'failure' || steps.services.outcome == 'failure'
+        run: exit 1

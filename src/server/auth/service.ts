@@ -15,7 +15,7 @@ import { assertHandleAvailable } from "../handles";
 import { recordFunnelEvent } from "../funnel";
 import { eraseMedia, eraseTraces, releaseEngagement } from "./erasure";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
-import { PRIVACY_VERSION, TERMS_VERSION, hasAcceptedCurrentTerms } from "@/lib/legal";
+import { MINIMUM_AGE, PRIVACY_VERSION, TERMS_VERSION, hasAcceptedCurrentTerms } from "@/lib/legal";
 import { randomInt } from "node:crypto";
 import { requirePassword } from "./password";
 import { issueLoginChallenge } from "./two-factor";
@@ -79,6 +79,11 @@ function usernameCandidate(base: string, attempt: number) {
  * an outbox email, so their timing stays alike.
  */
 export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
+  // The age attestation is required of every caller, not only the form (LAUNCH-11). Checked before any
+  // lookup, so the answer reveals nothing about the address.
+  if (raw.ageConfirmed !== true) {
+    throw new ValidationError("Please check the highlighted fields.", { ageConfirmed: `Confirm that you are at least ${MINIMUM_AGE} years old` });
+  }
   // Without a trusted client address, fall back to a much larger site-wide budget.
   if (ctx.ip) await rateLimit("signup", ctx.ip);
   else await rateLimit("signup", "*", RATE_RULES.signupGlobal);
@@ -98,7 +103,8 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
     if (!chosen && (await db.handle.findUnique({ where: { handle: username }, select: { handle: true } }))) continue;
     try {
       const user = await db.$transaction(async (tx) => {
-        // Signing up is accepting the current Terms and Privacy Policy (stated on the form).
+        // Signing up is accepting the current Terms and Privacy Policy (stated on the form), and
+        // attesting the minimum age (the form's required checkbox) — recorded together.
         const now = new Date();
         const u = await tx.user.create({
           data: {
@@ -109,6 +115,8 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
             termsAcceptedAt: now,
             privacyVersion: PRIVACY_VERSION,
             privacyAcceptedAt: now,
+            ageConfirmedAt: now,
+            ageConfirmedMinimum: MINIMUM_AGE,
             profile: { create: { displayName: raw.displayName, links: raw.links ?? [] } },
           },
         });
@@ -824,6 +832,8 @@ export async function eraseAccount(userId: string, now = new Date()) {
         termsAcceptedAt: null,
         privacyVersion: null,
         privacyAcceptedAt: null,
+        ageConfirmedAt: null,
+        ageConfirmedMinimum: null,
       },
     });
     return true;

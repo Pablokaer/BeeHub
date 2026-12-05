@@ -390,6 +390,10 @@ model User {
   termsAcceptedAt   DateTime?
   privacyVersion    String?
   privacyAcceptedAt DateTime?
+  /// When the member confirmed at signup that they are at least the minimum age, and that age
+  /// (MINIMUM_AGE in src/lib/legal.ts at the time). Null for accounts created before LAUNCH-11.
+  ageConfirmedAt      DateTime?
+  ageConfirmedMinimum Int?
   /// Deletion requested and pending: the account is DEACTIVATED until then, and erased by the
   /// `erase-deleted-accounts` task once this time passes, unless the member cancels.
   deletionScheduledFor DateTime?
@@ -564,6 +568,7 @@ model Profile {
 
   @@index([displayName])
   @@index([searchVector], type: Gin)
+  @@index([updatedAt, userId])
 }
 
 model Experience {
@@ -709,6 +714,7 @@ model Organization {
 
   @@index([status])
   @@index([type])
+  @@index([updatedAt, id])
 }
 
 model OrganizationMember {
@@ -768,6 +774,7 @@ model Project {
   @@index([stage])
   @@index([organizationId])
   @@index([createdAt])
+  @@index([updatedAt, id])
 }
 
 model ProjectMember {
@@ -965,6 +972,8 @@ model Post {
   linkUrl        String?
   opportunityId  String?
   repostOfId     String?
+  /// SHA-256 of the normalized body, for duplicate detection (null for an empty body).
+  contentHash    String?
   status         ContentStatus @default(PUBLISHED)
   likeCount      Int           @default(0)
   commentCount   Int           @default(0)
@@ -1155,11 +1164,14 @@ model Message {
   conversationId String
   senderId       String
   body           String
+  /// SHA-256 of the normalized body, for duplicate detection across conversations.
+  contentHash    String?
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt, id])
+  @@index([senderId, createdAt])
 }
 
 // ───────────────────────────── Notifications ─────────────────────────────
@@ -1206,6 +1218,8 @@ model NotificationPreference {
 model Report {
   id             String       @id @default(cuid())
   reporterId     String?
+  /// Filed by the spam check (src/server/security/spam.ts), not by a member.
+  automatic      Boolean      @default(false)
   targetType     ReportTarget
   targetId       String
   reason         ReportReason

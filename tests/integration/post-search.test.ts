@@ -56,7 +56,7 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     const all = await searchPosts(null, {});
     expect(ids(all)).toEqual([c.id, b.id, a.id]);
     expect(all).toMatchObject({ page: 1, hasMore: false });
-    expect((await searchPosts(null, { q: "climate", page: 2 })).items).toEqual([]);
+    expect(all.nextCursor).toBeNull();
   });
 
   it("finds posts by tag slug words, not only tag names", async () => {
@@ -98,10 +98,18 @@ describe("PERF-01: full-text post search and indexed tag pages", () => {
     const r = await searchPosts(null, { q: "common" });
     expect(r).toMatchObject({ page: 1, hasMore: true });
     expect(r.items).toHaveLength(20);
-    const last = await searchPosts(null, { q: "common", page: 2 });
+    const last = await searchPosts(null, { q: "common", cursor: r.nextCursor! });
     expect(last).toMatchObject({ page: 2, hasMore: false });
     expect(last.items).toHaveLength(5);
     expect(await searchPosts(null, { q: "common zzqx" })).toMatchObject({ items: [], hasMore: false });
+
+    // The tag path seeks on PostTag ("createdAt", "postId"); every bulk row shares one createdAt, so only the id tiebreak splits them.
+    const tag = await db.tag.create({ data: { slug: "bulky", name: "bulky" } });
+    await db.$executeRaw`INSERT INTO "PostTag" ("postId", "tagId") SELECT id, ${tag.id} FROM "Post" WHERE id LIKE 'bulk%'`;
+    const t1 = await searchPosts(null, { tag: "bulky" });
+    const t2 = await searchPosts(null, { tag: "bulky", cursor: t1.nextCursor! });
+    expect([t1.items.length, t2.items.length, t2.page, t2.nextCursor]).toEqual([20, 5, 2, null]);
+    expect(new Set([...ids(t1), ...ids(t2)]).size).toBe(25);
   });
 
   it("applies the same visibility rules as visiblePostWhere", async () => {
