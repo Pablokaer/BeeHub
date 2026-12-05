@@ -91,7 +91,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 - **For you** (ranked) and **Latest from your network** modes. Each post shows why it is in your feed ("From your network", "Matches your skills"…).
 
 ### Messaging and notifications
-- One-to-one conversations with unread state, respecting message permissions and blocks.
+- One-to-one conversations with unread state, respecting message permissions and blocks. New messages are pushed over server-sent events (Postgres LISTEN/NOTIFY, one listening connection per server process), with backed-off polling as the fallback. The DATABASE_URL must allow LISTEN (not a transaction-mode pooler such as PgBouncer).
 - In-app notifications for connections, follows, comments, replies, likes, shares, mentions, messages, applications, matches, invitations, partnerships and updates from followed entities, with per-type preferences and optional **email digests**.
 
 ### Settings, data and safety
@@ -484,7 +484,7 @@ src/app/                routes
                         notifications, profiles (/u), projects (/p), organizations (/o),
                         management pages, settings, saved, analytics, moderation
   actions/              server actions (session → validate → service → refresh)
-  api/                  uploads, media, tag and mention autocomplete, message polling,
+  api/                  uploads, media, tag and mention autocomplete, message stream + polling,
                         data export, health, cron
 src/server/             domain services: auth, authz, profiles, organizations, projects,
                         opportunities, applications, posts, feed, search, matching,
