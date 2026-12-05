@@ -3,25 +3,14 @@ import type { NextConfig } from "next";
 const isDev = process.env.NODE_ENV !== "production";
 
 /**
- * Content Security Policy. Scripts are limited to our own origin; Next.js needs inline
- * bootstrap scripts (React Server Components payload), and dev mode needs eval for HMR.
- * User content is never rendered as HTML, which is the primary XSS defence.
+ * Pages get a per-request, nonce-based Content Security Policy from `src/proxy.ts` (see
+ * `src/lib/csp.ts`). API routes skip the proxy and get this fixed policy: they serve JSON,
+ * never pages that run scripts. The avatar and media routes are left out because they set
+ * their own (a header set here would take precedence over the route's).
  */
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join("; ");
+const fallbackCsp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 const securityHeaders = [
-  { key: "Content-Security-Policy", value: csp },
   ...(isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
@@ -56,7 +45,10 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/api/:path((?!avatars/|media/).*)", headers: [{ key: "Content-Security-Policy", value: fallbackCsp }] },
+    ];
   },
 };
 
