@@ -330,7 +330,7 @@ Target is user T. Columns are the viewer.
 | NTF-01 | List notifications | 401 | A (own only) | N | `src/server/notifications.ts:49-52` |
 | NTF-02 | Mark one as read by id | 401 | A | N (no-op: scoped by `userId`) | `actions/social.ts:191`; `notifications.ts:68-70` |
 | NTF-03 | Mark all as read | 401 | A | — | `notifications.ts:72-74` |
-| NTF-04 | Redirect after mark-read to a form-supplied `href` | — | A* (`/\host` not rejected) | — | `actions/social.ts:193-194` — F-17 |
+| NTF-04 | Redirect after mark-read to the notification's stored `href` (a form-supplied `href` is ignored) | — | A (same-origin only) | — | `notifications.ts` (`markNotificationRead` + `safeRedirect`) — F-17 resolved |
 | NTF-05 | Receive a notification from a blocked actor | — | N | — | `notifications.ts:27` (central) |
 | NTF-06 | Receive notifications while not ACTIVE | — | N | — | `notifications.ts:26` |
 
@@ -593,6 +593,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: validate action against target type; store the pre-removal status and restore to it; only restore REMOVED/SUSPENDED; consider ADMIN-only audit log and an ADMIN-only lift for ADMIN-imposed suspensions.
 
 ### F-17 (P3) Open redirect in `markNotificationReadAction`
+- **Resolved** (checked by `tests/authz`, NTF-04, and `tests/integration/networking.test.ts`): the action ignores the form's `href`, reads the target from the viewer's own notification row and passes it through `safeRedirect`; anything off-site falls back to `/notifications`.
 - Location: `src/app/actions/social.ts:193-194` accepts `href` values like `/\evil.example` (browsers treat `\` as `/`). `src/app/actions/auth.ts:14` (`safeNext`) already rejects this form.
 - Exploitability: low (Server Actions are Origin-checked, so it needs a same-origin form submission).
 - Fix: reuse `safeNext`, or look up `href` from the notification row instead of the form.
