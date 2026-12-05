@@ -28,6 +28,8 @@ const { POST } = await import("@/app/api/uploads/route");
 
 const MB = 1024 * 1024;
 const CHUNK = 64 * 1024;
+/** What the Request/NextRequest stream wrapping may pull before the handler reads anything. */
+const READ_AHEAD = CHUNK;
 const BOUNDARY = "----beehub-test-boundary";
 const viewer = (emailVerified: boolean): Viewer => ({
   id: "user-1",
@@ -65,7 +67,8 @@ function endlessBody(bytes = Infinity) {
         c.enqueue(new Uint8Array(CHUNK));
       },
     },
-    // Nothing is read before the handler asks for it.
+    // Nothing is buffered on our side; the Request/NextRequest wrapping may still pull one chunk
+    // ahead on its own (READ_AHEAD), so the assertions allow that much and no more.
     { highWaterMark: 0 },
   );
   return { stream, read };
@@ -104,7 +107,7 @@ describe("/api/uploads route", () => {
     const res = await POST(upload(stream, { "content-type": `multipart/form-data; boundary=${BOUNDARY}`, "content-length": String(2 * MB) }));
     expect(res.status).toBe(413);
     expect((await res.json()).error).toMatchObject({ code: "PAYLOAD_TOO_LARGE", message: "Images must be smaller than 1 MB." });
-    expect(read.bytes).toBe(0);
+    expect(read.bytes).toBeLessThanOrEqual(READ_AHEAD);
     expect(storeImage).not.toHaveBeenCalled();
   });
 
@@ -113,9 +116,9 @@ describe("/api/uploads route", () => {
     const res = await POST(upload(stream, { "content-type": `multipart/form-data; boundary=${BOUNDARY}` }));
     expect(res.status).toBe(413);
     expect((await res.json()).error.code).toBe("PAYLOAD_TOO_LARGE");
-    // At most one chunk past the limit (1 MB plus the multipart allowance) was ever read.
+    // At most one chunk past the limit (1 MB plus the multipart allowance), plus the wrapper's read-ahead, was ever read.
     expect(read.bytes).toBeGreaterThan(MB);
-    expect(read.bytes).toBeLessThanOrEqual(MB + 64 * 1024 + CHUNK);
+    expect(read.bytes).toBeLessThanOrEqual(MB + 64 * 1024 + CHUNK + READ_AHEAD);
     expect(storeImage).not.toHaveBeenCalled();
   });
 
@@ -138,7 +141,7 @@ describe("/api/uploads route", () => {
     const res = await POST(upload(stream, { "content-type": `multipart/form-data; boundary=${BOUNDARY}` }));
     expect(res.status).toBe(403);
     expect((await res.json()).error.code).toBe("EMAIL_NOT_VERIFIED");
-    expect(read.bytes).toBe(0);
+    expect(read.bytes).toBeLessThanOrEqual(READ_AHEAD);
     expect(storeImage).not.toHaveBeenCalled();
 
     settings.REQUIRE_EMAIL_VERIFICATION = false;

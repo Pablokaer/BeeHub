@@ -387,7 +387,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 
 | ID | Action | ANON | MBR | Uploader | Enforced at |
 | --- | --- | --- | --- | --- | --- |
-| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: A) | — | `src/app/api/uploads/route.ts:13-14`; `src/server/http.ts:26-35`; `uploads.ts:34-71` |
+| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: V) | — | `src/app/api/uploads/route.ts:14-16 (requireVerifiedViewer, readFormDataWithLimit)`; `src/server/http.ts`; `uploads.ts` |
 | MED-02 | Reference a key in profile/org/project/post/gallery | — | D (not own) | A | `uploads.ts:74-83`; callers `profiles.ts:125`, `organizations.ts:19,58`, `projects.ts:40,76,187`, `posts.ts:151` |
 | MED-03 | Fetch `/api/media/<key>` of an image in a PRIVATE project's gallery | N | N | A | `src/app/api/media/[...key]/route.ts:6-8` → `src/server/media-access.ts (canReadMedia)`: owner, or an image attached to something the viewer can see |
 
