@@ -1,5 +1,4 @@
 import "server-only";
-import { truncate } from "@/lib/text";
 import { db } from "./db";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { isBlockedEitherWay } from "./authz";
@@ -9,6 +8,9 @@ import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
 import type { Actor } from "./auth/types";
 import type { UserStatus } from "@/generated/prisma/enums";
+
+/** The NEW_MESSAGE notification text: who wrote, never what (see sendMessage). */
+export const messageNotificationText = (senderName: string | null | undefined) => `${senderName ?? "Someone"} sent you a message`;
 
 export const conversationKey = (a: string, b: string) => [a, b].sort().join(":");
 
@@ -119,12 +121,13 @@ export async function sendMessage(actor: Actor, conversationId: string, body: st
     await tx.conversationParticipant.update({ where: { conversationId_userId: { conversationId, userId: actor.id } }, data: { lastReadAt: now } });
     return m;
   });
-  // One unread notification per conversation is enough.
+  // One unread notification per conversation is enough. It never quotes the message: notification
+  // text is shown outside the conversation and mailed in digests, so private content stays here.
   const href = `/messages/${conversationId}`;
   const pending = await db.notification.count({ where: { userId: other.userId, type: "NEW_MESSAGE", href, readAt: null } });
   if (pending === 0) {
     const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
-    await notify({ userId: other.userId, type: "NEW_MESSAGE", actorId: actor.id, href, text: `${me?.displayName ?? "Someone"}: ${truncate(body, 80)}` });
+    await notify({ userId: other.userId, type: "NEW_MESSAGE", actorId: actor.id, href, text: messageNotificationText(me?.displayName) });
   }
   return msg;
 }

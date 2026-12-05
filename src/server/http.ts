@@ -1,8 +1,9 @@
 import "server-only";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { unstable_rethrow } from "next/navigation";
 import { ForbiddenError, isAppError, PayloadTooLargeError, ValidationError } from "./errors";
 import { logger } from "./logger";
+import { env, originOf, type Env } from "./env";
 import { runWithContext } from "./observability/context";
 import { reportError } from "./observability/reporter";
 import { incomingRequestId, outcomeOf, recordRequest, withRequestIdHeader } from "./observability/request";
@@ -35,19 +36,21 @@ export async function handleApi(fn: () => Promise<Response>): Promise<Response> 
   });
 }
 
+/** Origins a cookie-authenticated mutation may come from: APP_URL plus ALLOWED_ORIGINS. */
+export function trustedOrigins(config: Pick<Env, "APP_URL" | "ALLOWED_ORIGINS"> = env()): Set<string> {
+  return new Set([originOf(config.APP_URL), ...config.ALLOWED_ORIGINS].filter((o): o is string => !!o));
+}
+
 /**
  * CSRF defence for cookie-authenticated mutations in route handlers (server actions
- * get the same check from Next.js): the Origin must match the Host.
+ * get the same check from Next.js): the Origin must be the configured site origin
+ * (APP_URL, or one of ALLOWED_ORIGINS). Host and X-Forwarded-Host are not consulted,
+ * since a client or a misconfigured proxy can set them.
  */
-export function assertSameOrigin(req: NextRequest) {
+export function assertSameOrigin(req: Request) {
   const origin = req.headers.get("origin");
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  if (!origin || !host) throw new ForbiddenError("Cross-site request blocked.");
-  try {
-    if (new URL(origin).host !== host) throw new ForbiddenError("Cross-site request blocked.");
-  } catch {
-    throw new ForbiddenError("Cross-site request blocked.");
-  }
+  const normalized = origin ? originOf(origin) : null;
+  if (!normalized || !trustedOrigins().has(normalized)) throw new ForbiddenError("Cross-site request blocked.");
 }
 
 /**

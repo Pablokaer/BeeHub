@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { decodeEncryptionKey, productionSecurityProblem } from "./env-secrets";
+import { allowedOriginsProblem, decodeEncryptionKey, productionSecurityProblem } from "./env-secrets";
 
 const bool = z
   .string()
@@ -10,9 +10,36 @@ const bool = z
 /** Legal floor for the audit log: 6 months of access logs (Marco Civil da Internet, Lei 12.965/2014, art. 15), rounded up. */
 export const AUDIT_LOG_MIN_RETENTION_DAYS = 183;
 
+/** The `scheme://host[:port]` of an http(s) URL, or null when it is not one. */
+export function originOf(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
+  // Extra origins (comma-separated, e.g. preview deployments) accepted by the CSRF origin check besides APP_URL.
+  ALLOWED_ORIGINS: z
+    .string()
+    .optional()
+    .default("")
+    .transform((v, ctx) => {
+      const origins: string[] = [];
+      for (const entry of v.split(",").map((s) => s.trim()).filter(Boolean)) {
+        const origin = originOf(entry);
+        if (!origin) {
+          ctx.addIssue({ code: "custom", message: `"${entry}" is not an http(s) origin` });
+          return z.NEVER;
+        }
+        origins.push(origin);
+      }
+      return origins;
+    }),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   // Connection pool per process (src/server/db.ts). Size it so (app instances + workers) x max stays
   // below the database's max_connections, with room for migrations and admin sessions.
@@ -22,7 +49,10 @@ const schema = z.object({
   DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).default(15_000),
   DATABASE_IDLE_TX_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
+  // Absolute session lifetime: a session never outlives this, however active.
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // Idle timeout: a session unused for this long expires (activity slides it forward, up to the TTL).
+  SESSION_IDLE_DAYS: z.coerce.number().int().min(1).max(365).default(7),
   // 32-byte key (base64 or 64 hex characters) that encrypts TOTP secrets at rest with AES-256-GCM.
   // Required in production; development and test fall back to a fixed, public key.
   TWO_FACTOR_ENCRYPTION_KEY: z.string().optional().default(""),
@@ -109,7 +139,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
     // Missing https, placeholder or short secrets (src/server/env-secrets.ts; docs/PRODUCTION.md).
-    const security = productionSecurityProblem(source, data.APP_URL);
+    const security = productionSecurityProblem(source, data.APP_URL) ?? allowedOriginsProblem(data.ALLOWED_ORIGINS);
     if (security) throw new Error(`Invalid environment configuration: ${security}`);
     if (data.STORAGE_DRIVER === "s3" && (!data.S3_BUCKET.trim() || !data.S3_REGION.trim())) {
       throw new Error("Invalid environment configuration: S3_BUCKET and S3_REGION must be set when STORAGE_DRIVER=s3");

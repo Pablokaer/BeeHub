@@ -15,7 +15,8 @@ vi.mock("@/server/auth/service", () => ({
   deleteSessionByToken: vi.fn(),
 }));
 
-const settings = vi.hoisted(() => ({ UPLOAD_MAX_MB: 1, REQUIRE_EMAIL_VERIFICATION: true }));
+// assertSameOrigin accepts only the APP_URL origin (SEC-15); the requests below come from http://localhost.
+const settings = vi.hoisted(() => ({ UPLOAD_MAX_MB: 1, REQUIRE_EMAIL_VERIFICATION: true, APP_URL: "http://localhost", ALLOWED_ORIGINS: [] as string[] }));
 vi.mock("@/server/env", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/env")>();
   return { ...actual, env: () => ({ ...actual.env(), ...settings }) };
