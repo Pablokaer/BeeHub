@@ -10,7 +10,7 @@ import { buttonClass } from "@/components/ui/button";
 type Action = (prev: ActionState<AuditNetworkRow[]>, formData: FormData) => Promise<ActionState<AuditNetworkRow[]>>;
 
 /** ADMIN-only: loads IP addresses and user agents on demand. Each reveal is recorded in the audit log. */
-export function AuditNetwork({ action }: { action: Action }) {
+export function AuditNetwork({ action, ipRetentionDays }: { action: Action; ipRetentionDays: number }) {
   const [state, formAction, pending] = useActionState(action, null);
   const rows = state?.ok ? state.data : undefined;
   return (
@@ -20,7 +20,7 @@ export function AuditNetwork({ action }: { action: Action }) {
           {pending && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
           {rows ? "Reload IP addresses" : "Show IP addresses"}
         </button>
-        <p className="text-xs text-muted">Admins only. Viewing IP addresses and user agents is itself recorded in the audit log.</p>
+        <p className="text-xs text-muted">Admins only. Viewing IP addresses and user agents is itself recorded in the audit log. IP addresses are cleared after {ipRetentionDays} days.</p>
       </form>
       {state && !state.ok && <p role="alert" className="mt-2 text-xs text-danger">{state.message}</p>}
       {rows && (

@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { db, type Tx } from "./db";
 import { logger } from "./logger";
+import { currentContext } from "./observability/context";
 
 export type AuditEntry = {
   actorId?: string | null;
@@ -10,7 +11,7 @@ export type AuditEntry = {
   entityId?: string | null;
   metadata?: Prisma.InputJsonValue;
   ip?: string | null;
-  /** Defaults to the current request's `x-request-id` header, if any. */
+  /** Defaults to the current request's id (the log context's, else its `x-request-id` header), if any. */
   requestId?: string | null;
   /** Defaults to the current request's `User-Agent` header, if any. */
   userAgent?: string | null;
@@ -25,7 +26,8 @@ async function requestFields(): Promise<{ requestId: string | null; userAgent: s
   try {
     const { headers } = await import("next/headers");
     const h = await headers();
-    const id = h.get("x-request-id");
+    // Route handlers are not proxied: handleApi's id lives only in the log context.
+    const id = currentContext().requestId ?? h.get("x-request-id");
     return { requestId: id && SAFE_REQUEST_ID.test(id) ? id : null, userAgent: h.get("user-agent") };
   } catch {
     return { requestId: null, userAgent: null };

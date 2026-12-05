@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
-import { requireViewerPage } from "@/server/auth/viewer";
-import { isStaff } from "@/server/auth/types";
+import { requireStaffPage } from "@/server/auth/viewer";
 import { backgroundJobsOverview, listAuditLog, listReports, moderationStats } from "@/server/moderation";
 import { reportReasonLabels } from "@/lib/constants";
 import { timeAgo } from "@/lib/format";
 import { resolveReportAction, revealAuditNetworkAction } from "@/app/actions/social";
 import { AuditNetwork } from "./audit-network";
+import { AUDIT_LOG_IP_RETENTION_DAYS } from "@/server/retention";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, EmptyState, PageHeader, Panel, Stat, Tabs } from "@/components/ui/misc";
 import type { ReportStatus } from "@/generated/prisma/enums";
@@ -17,9 +16,9 @@ export const metadata: Metadata = { title: "Moderation" };
 
 export default async function ModerationPage({ searchParams }: PageProps<"/moderation">) {
   const sp = await searchParams;
-  const viewer = await requireViewerPage("/moderation");
-  if (!isStaff(viewer)) notFound();
   const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : "open";
+  // Staff only, with two-factor on and a code entered in the last few minutes (SEC-09).
+  const viewer = await requireStaffPage(tab === "open" ? "/moderation" : `/moderation?tab=${tab}`);
   const stats = await moderationStats(viewer);
   return (
     <div className="mx-auto max-w-5xl">
@@ -134,7 +133,7 @@ async function Audit({ viewerPromise }: { viewerPromise: Parameters<typeof listA
           </tbody>
         </table>
       </Panel>
-      {viewerPromise.role === "ADMIN" && <AuditNetwork action={revealAuditNetworkAction} />}
+      {viewerPromise.role === "ADMIN" && <AuditNetwork action={revealAuditNetworkAction} ipRetentionDays={AUDIT_LOG_IP_RETENTION_DAYS} />}
     </>
   );
 }

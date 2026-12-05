@@ -4,6 +4,7 @@ import pg from "pg";
 import { db } from "../db";
 import { env } from "../env";
 import { logger } from "../logger";
+import { reportError } from "../observability/reporter";
 import { enqueue } from "./queue";
 import { SCHEDULED_HEARTBEAT_MS } from "./constants";
 import type { JobContext } from "./registry";
@@ -94,6 +95,7 @@ export async function runScheduledTask(task: ScheduledTask, opts: RunTaskOptions
         if (lockLost) return;
         lockLost = true;
         logger.error("scheduled_task.lock_lost", { err, task: task.name });
+        void reportError(err, { source: "scheduler", event: "scheduled_task.lock_lost", tags: { task: task.name } });
       });
       opts.heartbeat?.().catch((err) => logger.warn("scheduled_task.heartbeat_failed", { err, task: task.name }));
     }, opts.heartbeatMs ?? SCHEDULED_HEARTBEAT_MS);

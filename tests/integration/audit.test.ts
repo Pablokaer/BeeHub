@@ -3,7 +3,7 @@ import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { authenticate } from "@/server/auth/service";
 import { listAuditLog, listAuditLogNetwork } from "@/server/moderation";
-import { createUser, resetDb } from "../helpers";
+import { createUser, resetDb, withRecentTwoFactor } from "../helpers";
 
 // Outside a request `headers()` throws; a test sets `request` to simulate one.
 const scope = vi.hoisted(() => ({ request: null as Record<string, string> | null }));
@@ -102,7 +102,7 @@ describe("audit log access by role", () => {
   });
 
   it("never gives a moderator IP addresses, user agents or metadata", async () => {
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     await append("a1");
     const rows = await listAuditLog(mod);
     expect(rows.length).toBeGreaterThan(0);
@@ -118,8 +118,10 @@ describe("audit log access by role", () => {
     expect(rows.find((r) => r.id === "a1")).toMatchObject({ action: "x.test", entityType: "User", entityId: "u1" });
   });
 
-  it("keeps the network view from moderators and members, and writes no entry for refused calls", async () => {
-    const mod = await createUser({ role: "MODERATOR" });
+  it("keeps the network view from moderators, members and admins without a recent second factor, and writes no entry for refused calls", async () => {
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
+    const staleAdmin = await createUser({ role: "ADMIN" });
+    await expect(listAuditLogNetwork(staleAdmin)).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
     const member = await createUser();
     await expect(listAuditLogNetwork(mod)).rejects.toThrow();
     await expect(listAuditLogNetwork(member)).rejects.toThrow();
@@ -128,7 +130,7 @@ describe("audit log access by role", () => {
   });
 
   it("shows an admin the IP addresses and records the access", async () => {
-    const admin = await createUser({ role: "ADMIN" });
+    const admin = withRecentTwoFactor(await createUser({ role: "ADMIN" }));
     await append("a1");
     scope.request = { "x-request-id": "lb-reveal-0001", "user-agent": "AdminBrowser/1" };
     const rows = await listAuditLogNetwork(admin, 50, { ip: "3.3.3.3" });
