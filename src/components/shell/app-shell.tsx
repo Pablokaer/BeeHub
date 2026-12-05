@@ -94,7 +94,7 @@ export async function TopBar() {
                     [
                       { href: "/analytics", label: "Your analytics" },
                       { href: "/settings", label: "Settings" },
-                      ...(isStaff(viewer) ? [{ href: "/moderation", label: "Moderation" }] : []),
+                      ...(isStaff(viewer) ? [{ href: "/moderation", label: "Moderation" }, { href: "/admin/funnel", label: "Activation funnel" }] : []),
                     ],
                   ]}
                 />

@@ -346,6 +346,17 @@ enum EmailStatus {
   LOGGED // no transport configured (development)
 }
 
+/// Activation funnel steps, in funnel order (see src/server/funnel.ts).
+enum FunnelEventType {
+  SIGNUP
+  EMAIL_VERIFIED
+  PROFILE_COMPLETED
+  PROJECT_CREATED
+  OPPORTUNITY_PUBLISHED
+  APPLICATION_SENT
+  APPLICATION_ACCEPTED
+}
+
 // ───────────────────────────── Identity & auth ─────────────────────────────
 
 model User {
@@ -400,6 +411,7 @@ model User {
   mediaAssets           MediaAsset[]
   mentions              Mention[]
   filledOpportunities   Opportunity[]            @relation("OpportunityFilledBy")
+  funnelEvents          FunnelEvent[]
   handle                Handle?
 
   @@index([status])
@@ -1127,6 +1139,19 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([actorId])
   @@index([createdAt])
+}
+
+/// First time a member reached an activation funnel step. First-party only: no IP, user
+/// agent or content is stored, and the rows go with the account (see deleteAccount).
+model FunnelEvent {
+  id        String          @id @default(cuid())
+  userId    String
+  type      FunnelEventType
+  createdAt DateTime        @default(now())
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+  @@index([type, createdAt])
 }
 
 model MediaAsset {

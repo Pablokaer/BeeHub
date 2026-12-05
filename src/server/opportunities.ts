@@ -6,6 +6,7 @@ import type { opportunitySchema } from "@/lib/validation";
 import { collaborationLabels } from "@/lib/constants";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
+import { recordFunnelEvent } from "./funnel";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
 import { setOpportunityTags } from "./tags";
@@ -106,6 +107,7 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
 }
 
 async function afterPublish(actor: Actor, opportunityId: string, announce: boolean) {
+  await recordFunnelEvent(actor.id, "OPPORTUNITY_PUBLISHED");
   const o = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, select: { title: true, collaborationType: true, projectId: true, organizationId: true } });
   if (announce) {
     await db.post.create({

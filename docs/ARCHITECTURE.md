@@ -50,6 +50,7 @@ Prisma schema: `prisma/schema.prisma`. Constraints Prisma can't express live in 
 | Messaging | `Conversation`, `ConversationParticipant`, `Message` | 1:1 conversations keyed by the sorted participant pair (no duplicates). Read state is `lastReadAt` per participant. |
 | Notifications | `Notification`, `NotificationPreference` | Snapshot text + link, so notifications stay readable after edits. `emailStatus` queues email delivery. |
 | Ops | `Report`, `AuditLog`, `MediaAsset`, `EmailOutbox`, `RateLimit` | |
+| Product | `FunnelEvent` | Activation funnel: the first time each member reached a step (signup, email verified, profile completed, project created, opportunity published, application sent, application accepted). Unique per user and step; no IP, user agent or content. Recorded best-effort by `recordFunnelEvent` in `src/server/funnel.ts` (a failure only logs a warning); deleted with the account and included in the data export. Staff see weekly signup cohorts at `/admin/funnel`. |
 
 **Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived.
 
@@ -67,7 +68,7 @@ Prisma schema: `prisma/schema.prisma`. Constraints Prisma can't express live in 
 | manage members, partnerships | ADMIN+ (only roles below their own) | ADMIN+ |
 | change handle, archive, transfer ownership | OWNER | OWNER |
 
-Project roles are **delegated** from the owning organization: org owners/admins act as project admins, org editors as project editors. Opportunities are managed by editors of their owner (or their creator for personal ones). Private projects behave as not-found for non-members, and their opportunities can't be published. Blocks are checked in profile views, follows, connections, messaging, comments, likes, mentions and notifications. Site roles (MODERATOR, ADMIN) unlock the moderation console only.
+Project roles are **delegated** from the owning organization: org owners/admins act as project admins, org editors as project editors. Opportunities are managed by editors of their owner (or their creator for personal ones). Private projects behave as not-found for non-members, and their opportunities can't be published. Blocks are checked in profile views, follows, connections, messaging, comments, likes, mentions and notifications. Site roles (MODERATOR, ADMIN) unlock the moderation console and the activation funnel report only.
 
 ## 5. Discovery
 

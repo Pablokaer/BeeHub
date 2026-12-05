@@ -10,6 +10,7 @@ import { rateLimit, resetRateLimit } from "../security/rate-limit";
 import { sendEmail } from "../mail/mailer";
 import { passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "../mail/templates";
 import { assertHandleAvailable } from "../handles";
+import { recordFunnelEvent } from "../funnel";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { randomInt } from "node:crypto";
 import type { Actor, RequestContext, Viewer } from "./types";
@@ -60,6 +61,7 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
         return u;
       });
       await audit({ actorId: user.id, action: "auth.signup", entityType: "User", entityId: user.id, ip: ctx.ip });
+      await recordFunnelEvent(user.id, "SIGNUP");
       await issueEmailVerification(user.id);
       return user;
     } catch (e) {
@@ -214,6 +216,7 @@ export async function verifyEmail(token: string) {
     await tx.user.update({ where: { id: record.userId }, data: { emailVerifiedAt: new Date() } });
   });
   await audit({ actorId: record.userId, action: "auth.email_verified", entityType: "User", entityId: record.userId });
+  await recordFunnelEvent(record.userId, "EMAIL_VERIFIED");
   return record.userId;
 }
 
@@ -261,6 +264,7 @@ export async function resetPassword(token: string, password: string, ctx: Reques
     });
   });
   await audit({ actorId: user.id, action: "auth.password_reset", entityType: "User", entityId: user.id, ip: ctx.ip });
+  await recordFunnelEvent(user.id, "EMAIL_VERIFIED"); // the emailed link verified the address
   const tpl = passwordChangedTemplate(user.profile?.displayName ?? user.username);
   await sendEmail({ to: user.email, subject: tpl.subject, text: tpl.text, kind: "password-changed" });
   return user;
@@ -370,6 +374,7 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
     await tx.authToken.deleteMany({ where: { userId } });
     await tx.externalAccount.deleteMany({ where: { userId } });
     await tx.notificationPreference.deleteMany({ where: { userId } });
+    await tx.funnelEvent.deleteMany({ where: { userId } });
     await tx.profile.deleteMany({ where: { userId } });
     await tx.handle.deleteMany({ where: { userId } });
     await tx.user.update({
@@ -404,6 +409,7 @@ export async function exportAccountData(actor: Actor) {
       messages: { select: { id: true, conversationId: true, body: true, createdAt: true } },
       following: { select: { userId: true, organizationId: true, projectId: true, createdAt: true } },
       sessions: { select: { createdAt: true, lastSeenAt: true, ip: true, userAgent: true } },
+      funnelEvents: { select: { type: true, createdAt: true } },
     },
   });
   if (!user) throw new NotFoundError();
