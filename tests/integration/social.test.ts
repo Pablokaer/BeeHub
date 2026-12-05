@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import {
-  areConnected, blockUser, cancelConnectionRequest, follow, listConnectionRequests, mutualConnections,
-  removeConnection, respondToConnectionRequest, respondToFollowRequest, sendConnectionRequest, unfollow,
+  areConnected, blockUser, cancelConnectionRequest, connectionCount, follow, listConnectionRequests, listConnections,
+  listFollowers, listFollowing, mutualConnections, pair, removeConnection, respondToConnectionRequest, respondToFollowRequest, sendConnectionRequest, unfollow,
 } from "@/server/social/graph";
 import { addComment, createPost, deletePost, getPost, listComments, toggleLike, toggleSave, listSavedPosts } from "@/server/posts";
 import { getFeed } from "@/server/feed";
@@ -77,6 +77,145 @@ describe("Scenario D: connections and follows", () => {
     expect(await getPublicProfile(viewerOf(b), "blocker")).toBeNull();
     expect(await canMessage(b.id, a.id)).toMatchObject({ allowed: false });
     await expect(sendConnectionRequest(b, a.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("network lists", () => {
+  beforeEach(resetDb);
+
+  const connect = (a: { id: string }, b: { id: string }) =>
+    db.connection.create({ data: { ...pair(a.id, b.id), requesterId: a.id, status: "ACCEPTED" } });
+
+  it("pages connections by display name with a keyset cursor", async () => {
+    const owner = await createUser({ name: "Owner" });
+    const names = ["Zoe", "adam", "Bea", "Carl", "Bea", "Dana", "Eli"];
+    const others = [];
+    for (const name of names) {
+      const u = await createUser({ name });
+      await connect(owner, u);
+      others.push(u);
+    }
+    // Inactive members and pending requests are not listed.
+    await db.user.update({ where: { id: others[6].id }, data: { status: "SUSPENDED" } });
+    const pending = await createUser({ name: "Aaron" });
+    await db.connection.create({ data: { ...pair(owner.id, pending.id), requesterId: pending.id } });
+
+    const expected = (await db.profile.findMany({
+      where: { userId: { in: others.slice(0, 6).map((u) => u.id) } },
+      orderBy: [{ displayName: "asc" }, { userId: "asc" }],
+      select: { userId: true },
+    })).map((p) => p.userId);
+
+    const seen: string[] = [];
+    let after: string | undefined;
+    for (let i = 0; i < 5; i++) {
+      const page = await listConnections(owner.id, { viewerId: owner.id, after, take: 2 });
+      expect(page).not.toBeNull();
+      seen.push(...page!.items.map((u) => u.id));
+      if (!page!.nextCursor) break;
+      after = page!.nextCursor;
+    }
+    expect(seen).toEqual(expected);
+    expect(await connectionCount(owner.id)).toBe(6); // matches the listed members: no pending or inactive ones
+
+    // A garbled cursor starts from the top instead of failing.
+    const first = await listConnections(owner.id, { viewerId: owner.id, after: "not-a-cursor", take: 2 });
+    expect(first!.items.map((u) => u.id)).toEqual(expected.slice(0, 2));
+  });
+
+  it("computes mutual connections in SQL", async () => {
+    const [a, b, m1, m2, m3, onlyA] = await Promise.all(["A", "B", "Mia", "Leo", "Kai", "Solo"].map((name) => createUser({ name })));
+    for (const m of [m1, m2, m3]) {
+      await connect(a, m);
+      await connect(b, m);
+    }
+    await connect(a, onlyA);
+    await db.user.update({ where: { id: m3.id }, data: { status: "SUSPENDED" } });
+    const r = await mutualConnections(a.id, b.id, 1);
+    expect(r.count).toBe(2);
+    expect(r.users.map((u) => u.id)).toEqual([m2.id]); // "Leo" before "Mia"
+    expect(await mutualConnections(a.id, a.id)).toEqual({ count: 0, users: [] });
+    expect((await mutualConnections(a.id, onlyA.id)).count).toBe(0);
+  });
+
+  it("hides members blocked either way with the viewer, but not from the owner", async () => {
+    const owner = await createUser();
+    const viewer = await createUser();
+    const blockedByViewer = await createUser();
+    const blockerOfViewer = await createUser();
+    const friend = await createUser();
+    for (const u of [blockedByViewer, blockerOfViewer, friend]) {
+      await connect(owner, u);
+      await follow(u, { userId: owner.id });
+      await follow(owner, { userId: u.id });
+    }
+    await blockUser(viewer, blockedByViewer.id);
+    await blockUser(blockerOfViewer, viewer.id);
+
+    const ids = (users: { id: string }[] | null | undefined) => (users ?? []).map((u) => u.id).sort();
+    const followingIds = (rows: Awaited<ReturnType<typeof listFollowing>>) => ids((rows ?? []).flatMap((r) => (r.user ? [r.user] : [])));
+    const all = ids([blockedByViewer, blockerOfViewer, friend]);
+
+    expect(ids((await listConnections(owner.id, { viewerId: viewer.id }))?.items)).toEqual([friend.id]);
+    expect(ids(await listFollowers(owner.id, { viewerId: viewer.id }))).toEqual([friend.id]);
+    expect(followingIds(await listFollowing(owner.id, { viewerId: viewer.id }))).toEqual([friend.id]);
+
+    expect(ids((await listConnections(owner.id, { viewerId: owner.id }))?.items)).toEqual(all);
+    expect(ids(await listFollowers(owner.id, { viewerId: owner.id }))).toEqual(all);
+    expect(followingIds(await listFollowing(owner.id, { viewerId: owner.id }))).toEqual(all);
+    expect(ids((await listConnections(owner.id, { viewerId: null }))?.items)).toEqual(all);
+
+    // Followed projects and organizations are unaffected by the block filter.
+    const project = await createProject(owner, { name: "Hive", slug: "hive-net", summary: "A project the owner follows", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    await follow(owner, { projectId: project.id });
+    const rows = await listFollowing(owner.id, { viewerId: viewer.id });
+    expect(rows?.some((r) => r.project?.id === project.id)).toBe(true);
+
+    // A blocked viewer can't see the owner's network at all.
+    await blockUser(owner, viewer.id);
+    expect(await listConnections(owner.id, { viewerId: viewer.id })).toBeNull();
+    expect(await listFollowers(owner.id, { viewerId: viewer.id })).toBeNull();
+    expect(await listFollowing(owner.id, { viewerId: viewer.id })).toBeNull();
+  });
+
+  it("enforces the owner's network visibility in the service", async () => {
+    const owner = await createUser();
+    const connected = await createUser();
+    const stranger = await createUser();
+    await connect(owner, connected);
+    const lists = (viewerId: string | null) =>
+      Promise.all([
+        listConnections(owner.id, { viewerId }),
+        listFollowers(owner.id, { viewerId }),
+        listFollowing(owner.id, { viewerId }),
+      ]).then((r) => r.map((x) => x !== null));
+    const setting = (data: { connectionsVisible?: "EVERYONE" | "CONNECTIONS" | "ONLY_ME"; visibility?: "PUBLIC" | "MEMBERS" }) =>
+      db.profile.update({ where: { userId: owner.id }, data });
+
+    expect(await lists(null)).toEqual([true, true, true]);
+    expect(await lists(stranger.id)).toEqual([true, true, true]);
+
+    await setting({ connectionsVisible: "CONNECTIONS" });
+    expect(await lists(null)).toEqual([false, false, false]);
+    expect(await lists(stranger.id)).toEqual([false, false, false]);
+    expect(await lists(connected.id)).toEqual([true, true, true]);
+    expect(await lists(owner.id)).toEqual([true, true, true]);
+
+    await setting({ connectionsVisible: "ONLY_ME" });
+    expect(await lists(connected.id)).toEqual([false, false, false]);
+    expect(await lists(owner.id)).toEqual([true, true, true]);
+    // The profile hides the counts of lists it shows as private.
+    const seen = await getPublicProfile(viewerOf(connected), owner.username);
+    expect(seen && !seen.restricted && [seen.connectionCount, seen.followerCount, seen.followingCount]).toEqual([null, null, null]);
+
+    // Members-only profiles hide the network from signed-out visitors.
+    await setting({ connectionsVisible: "EVERYONE", visibility: "MEMBERS" });
+    expect(await lists(null)).toEqual([false, false, false]);
+    expect(await lists(stranger.id)).toEqual([true, true, true]);
+
+    // Inactive owners have no visible network.
+    await db.user.update({ where: { id: owner.id }, data: { status: "SUSPENDED" } });
+    expect(await lists(stranger.id)).toEqual([false, false, false]);
   });
 });
 

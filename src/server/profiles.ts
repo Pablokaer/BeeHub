@@ -56,8 +56,9 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
     }),
     Promise.all([
       canSeeConnections ? connectionCount(user.id) : Promise.resolve(null),
-      followerCount({ userId: user.id }),
-      followingCount(user.id),
+      // Same audience as the lists themselves (see canSeeNetwork): no counts for lists shown as private.
+      canSeeConnections ? followerCount({ userId: user.id }) : Promise.resolve(null),
+      canSeeConnections ? followingCount(user.id) : Promise.resolve(null),
     ]),
     viewer && !isSelf ? mutualConnections(viewer.id, user.id, 3) : Promise.resolve({ count: 0, users: [] }),
   ]);

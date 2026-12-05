@@ -16,7 +16,9 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
   const p = await getPublicProfile(viewer, decodeURIComponent(username));
   if (!p || p.restricted) notFound();
   const tab = sp.tab === "followers" ? "followers" : sp.tab === "following" ? "following" : "connections";
+  const after = typeof sp.after === "string" ? sp.after : undefined;
   const base = `/u/${p.username}/connections`;
+  const viewerId = viewer?.id ?? null;
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -25,36 +27,47 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
         label="Network"
         items={[
           { href: base, label: "Connections", active: tab === "connections" },
-          { href: `${base}?tab=followers`, label: "Followers", active: tab === "followers", count: p.followerCount },
-          { href: `${base}?tab=following`, label: "Following", active: tab === "following", count: p.followingCount },
+          { href: `${base}?tab=followers`, label: "Followers", active: tab === "followers", count: p.followerCount ?? undefined },
+          { href: `${base}?tab=following`, label: "Following", active: tab === "following", count: p.followingCount ?? undefined },
         ]}
       />
-      {tab === "connections" &&
-        (p.connectionCount === null ? (
-          <EmptyState title="Connections are private">{p.displayName} only shares their connections with selected people.</EmptyState>
-        ) : (
-          <ConnectionsList userId={p.id} />
-        ))}
-      {tab === "followers" && <Followers userId={p.id} />}
-      {tab === "following" && <Following userId={p.id} />}
+      {tab === "connections" && <ConnectionsList userId={p.id} viewerId={viewerId} after={after} base={base} displayName={p.displayName} />}
+      {tab === "followers" && <Followers userId={p.id} viewerId={viewerId} displayName={p.displayName} />}
+      {tab === "following" && <Following userId={p.id} viewerId={viewerId} displayName={p.displayName} />}
     </div>
   );
 }
 
-async function ConnectionsList({ userId }: { userId: string }) {
-  const { items } = await listConnections(userId, { take: 100 });
-  if (items.length === 0) return <EmptyState title="No connections yet" />;
+function NetworkPrivate({ displayName }: { displayName: string }) {
+  return <EmptyState title="Network is private">{displayName} only shares their network with selected people.</EmptyState>;
+}
+
+async function ConnectionsList({ userId, viewerId, after, base, displayName }: { userId: string; viewerId: string | null; after?: string; base: string; displayName: string }) {
+  const page = await listConnections(userId, { viewerId, after, take: 100 });
+  if (!page) return <NetworkPrivate displayName={displayName} />;
+  const { items, nextCursor } = page;
+  if (items.length === 0) return <EmptyState title={after ? "No more connections" : "No connections yet"} />;
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {items.map((u) => (
-        <PersonCard key={u.id} user={u} />
-      ))}
-    </div>
+    <>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {items.map((u) => (
+          <PersonCard key={u.id} user={u} />
+        ))}
+      </div>
+      {nextCursor && (
+        <p className="mt-4 text-center">
+          <Link href={`${base}?after=${encodeURIComponent(nextCursor)}`} className="link text-sm">
+            Show more connections
+          </Link>
+        </p>
+      )}
+    </>
   );
 }
 
-async function Followers({ userId }: { userId: string }) {
-  const users = await listFollowers(userId, 100);
+async function Followers({ userId, viewerId, displayName }: { userId: string; viewerId: string | null; displayName: string }) {
+  const users = await listFollowers(userId, { viewerId, take: 100 });
+  if (!users) return <NetworkPrivate displayName={displayName} />;
   if (users.length === 0) return <EmptyState title="No followers yet" />;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -65,8 +78,9 @@ async function Followers({ userId }: { userId: string }) {
   );
 }
 
-async function Following({ userId }: { userId: string }) {
-  const rows = await listFollowing(userId, 100);
+async function Following({ userId, viewerId, displayName }: { userId: string; viewerId: string | null; displayName: string }) {
+  const rows = await listFollowing(userId, { viewerId, take: 100 });
+  if (!rows) return <NetworkPrivate displayName={displayName} />;
   const visible = rows.filter((r) => r.user || (r.organization?.status === "ACTIVE") || (r.project?.status === "ACTIVE" && r.project.visibility === "PUBLIC"));
   if (visible.length === 0) return <EmptyState title="Not following anyone yet" />;
   return (
