@@ -6,7 +6,7 @@ import { applicationStatusLabels } from "@/lib/constants";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { assertOrgPermission, isBlockedEitherWay } from "./authz";
+import { assertActiveOrgPermission, blockedUserIds, isBlockedWithAny } from "./authz";
 import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
 import { canManageOpportunity, opportunityManagers } from "./opportunities";
@@ -31,14 +31,21 @@ export async function applyToOpportunity(actor: Actor, input: z.infer<typeof app
       id: true, title: true, status: true, deadline: true, projectId: true, organizationId: true, createdById: true,
       project: { select: { visibility: true, status: true } },
       organization: { select: { status: true } },
+      createdBy: { select: { status: true } },
     },
   });
   if (!o || o.status === "REMOVED" || o.status === "DRAFT") throw new NotFoundError("Opportunity not found.");
   if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) throw new NotFoundError("Opportunity not found.");
+  // Archived or removed owners take no new applications (same rule as getOpportunity's visibility).
+  if (o.organization && o.organization.status !== "ACTIVE") throw new NotFoundError("Opportunity not found.");
+  if (!o.project && !o.organization && o.createdBy && o.createdBy.status !== "ACTIVE") throw new NotFoundError("Opportunity not found.");
   if (!isAcceptingApplications(o)) throw new ValidationError("This opportunity is no longer accepting applications.");
   if (await canManageOpportunity(actor, o)) throw new ValidationError("You manage this opportunity, so you can't apply to it.");
-  if (o.createdById && (await isBlockedEitherWay(actor.id, o.createdById))) throw new NotFoundError("Opportunity not found.");
-  if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
+  // Blocked either way with the creator or any current manager: the opportunity doesn't exist for this applicant.
+  if (await isBlockedWithAny(actor.id, [...(o.createdById ? [o.createdById] : []), ...(await opportunityManagers(o))])) {
+    throw new NotFoundError("Opportunity not found.");
+  }
+  if (input.organizationId) await assertActiveOrgPermission(actor, input.organizationId, "publish");
   await rateLimit("application", actor.id);
 
   const existing = await db.application.findUnique({ where: { opportunityId_applicantId: { opportunityId: o.id, applicantId: actor.id } } });
@@ -90,10 +97,24 @@ export async function updateApplicationStatus(
 ) {
   const app = await db.application.findUnique({
     where: { id: applicationId },
-    include: { opportunity: { select: { id: true, title: true, projectId: true, organizationId: true, createdById: true, status: true, project: { select: { name: true, slug: true } } } } },
+    include: {
+      opportunity: {
+        select: {
+          id: true, title: true, projectId: true, organizationId: true, createdById: true, status: true,
+          project: { select: { name: true, slug: true, status: true } },
+          organization: { select: { status: true } },
+        },
+      },
+    },
   });
   if (!app) throw new NotFoundError("Application not found.");
   if (!(await canManageOpportunity(actor, app.opportunity))) throw new ForbiddenError();
+  if (app.opportunity.status === "REMOVED") throw new ValidationError("This opportunity was removed, so its applications can't be updated.");
+  // Decisions belong to live owners: an archived or removed project/organization can't accept or reject anyone.
+  const owner = app.opportunity.project ?? app.opportunity.organization;
+  if (owner && owner.status !== "ACTIVE") {
+    throw new ValidationError(`This ${app.opportunity.project ? "project" : "organization"} is no longer active, so its applications can't be updated.`);
+  }
   if (!STATUS_FLOW[app.status].includes(status)) {
     throw new ValidationError(`An application that is “${applicationStatusLabels[app.status]}” can't be changed to “${applicationStatusLabels[status]}”.`);
   }
@@ -154,8 +175,10 @@ export async function listReceivedApplications(actor: Actor, filter: { opportuni
   const orgIds = orgs.map((o) => o.organizationId);
   const orgProjects = orgIds.length ? await db.project.findMany({ where: { organizationId: { in: orgIds } }, select: { id: true } }) : [];
   const projectIds = [...new Set([...projects.map((p) => p.projectId), ...orgProjects.map((p) => p.id)])];
+  const blocked = await blockedUserIds(actor.id);
   return db.application.findMany({
     where: {
+      ...(blocked.length ? { applicantId: { notIn: blocked } } : {}),
       ...(filter.status ? { status: filter.status } : { status: { not: "WITHDRAWN" } }),
       ...(filter.opportunityId ? { opportunityId: filter.opportunityId } : {}),
       opportunity: {

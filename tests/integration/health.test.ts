@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
-import { checkLiveness, checkReadiness } from "@/server/health";
+import { appVersion, checkLiveness, checkReadiness } from "@/server/health";
 import { beginShutdown } from "@/server/shutdown";
 
 /** The shutdown state lives on globalThis (src/server/shutdown.ts). */
@@ -11,6 +11,7 @@ const migration = "99990101000000_health_probe_test";
 describe("health probes", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     shutdownState().stopping = false;
     await db.$executeRaw`DELETE FROM "_prisma_migrations" WHERE migration_name = ${migration}`;
   });
@@ -22,7 +23,26 @@ describe("health probes", () => {
   });
 
   it("readiness is ok when the database answers and migrations are applied", async () => {
-    expect(await checkReadiness()).toEqual({ status: 200, body: { status: "ok" } });
+    vi.stubEnv("APP_VERSION", "abc1234");
+    expect(await checkReadiness()).toEqual({ status: 200, body: { status: "ok", version: "abc1234" } });
+  });
+
+  it("reports the build version only when it is a git sha", () => {
+    vi.stubEnv("APP_VERSION", "0123456789abcdef0123456789abcdef01234567");
+    expect(appVersion()).toBe("0123456789abcdef0123456789abcdef01234567");
+    vi.stubEnv("APP_VERSION", " ABC1234\n");
+    expect(appVersion()).toBe("abc1234");
+    for (const value of ["", "unknown", "abc12", "v1.2.3", "abc1234; rm -rf /", "g".repeat(7)]) {
+      vi.stubEnv("APP_VERSION", value);
+      expect(appVersion()).toBe("unknown");
+    }
+    vi.stubEnv("APP_VERSION", undefined);
+    expect(appVersion()).toBe("unknown");
+  });
+
+  it("liveness does not expose the version", () => {
+    vi.stubEnv("APP_VERSION", "abc1234");
+    expect(checkLiveness().body).not.toHaveProperty("version");
   });
 
   it("readiness fails when the database is unavailable", async () => {

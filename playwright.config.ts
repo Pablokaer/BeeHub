@@ -10,6 +10,17 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = 3100;
 const E2E_DATABASE_URL = process.env.E2E_DATABASE_URL ?? "postgresql://hub:hub@localhost:5432/collab_hub_e2e";
 
+/**
+ * Firefox and WebKit (Safari, a large share of mobile traffic) run the account-flow, feed and phone specs. They
+ * are added only with E2E_CROSS_BROWSER=1, set by the scheduled `cross-browser` workflow (which installs
+ * those engines), so pull requests and local runs stay on Chromium and keep their time.
+ */
+const CROSS_BROWSER = process.env.E2E_CROSS_BROWSER === "1";
+const crossBrowserProjects = [
+  { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: /(auth-[\w-]+|feed-media)\.spec\.ts$/ },
+  { name: "webkit", use: { ...devices["iPhone 14"] }, testMatch: /(auth-[\w-]+|feed-media|mobile)\.spec\.ts$/ },
+];
+
 export default defineConfig({
   testDir: "tests/e2e",
   timeout: 90_000,
@@ -26,6 +37,7 @@ export default defineConfig({
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /mobile\.spec/ },
     { name: "mobile", use: { ...devices["Pixel 7"] }, testMatch: /mobile\.spec/ },
+    ...(CROSS_BROWSER ? crossBrowserProjects : []),
   ],
   webServer: {
     // Copies public and .next/static next to server.js, then starts it (see the script).
@@ -54,6 +66,9 @@ export default defineConfig({
       // server.js changes into .next/standalone, so a relative path would land there.
       UPLOAD_DIR: path.resolve("storage/e2e-uploads"),
       LOG_LEVEL: "warn",
+      // Test-only: turns on /e2e-error and /e2e-auth-error, pages that fail to render on the server, for
+      // tests/e2e/error-boundaries.spec.ts. Never set it on a real deployment (they are 404s without it).
+      E2E_ERROR_ROUTES: "1",
     },
   },
 });

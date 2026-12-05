@@ -6,15 +6,18 @@ import { extractHashtags, extractMentions, truncate } from "@/lib/text";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { blockedUserIds, getOrgRole, getProjectRole, hasRank, isBlockedEitherWay, resolveActingAs } from "./authz";
+import { blockedUserIds, getOrgRole, getProjectRole, hasRank, isBlockedEitherWay, isBlockedWithAny, resolveActingAs, type ActingAs } from "./authz";
 import { resolveHandles, type HandleTarget } from "./handles";
 import { alreadyNotified, notify, notifyBulk } from "./notifications";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
 import type { JobPayloads } from "./jobs/types";
 import { rateLimit } from "./security/rate-limit";
-import { setPostTags } from "./tags";
+import { accountTrust, assertContentCaps, checkDuplicatePost, contentHash, contentSignals, flagIfSpam, limitedAccountRateLimit } from "./security/spam";
+import { setPostTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
+import { canManageOpportunity } from "./opportunities";
+import { publicOpportunityWhere } from "./opportunity-visibility";
 import { redactPeople } from "./person-visibility";
 import { personSelect } from "./selects";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
@@ -210,23 +213,30 @@ export async function deliverMentionNotifications({ source, actorId, targets, hr
 export async function createPost(actor: Actor, input: z.infer<typeof postSchema>) {
   await rateLimit("post", actor.id);
   const acting = await resolveActingAs(actor, input.actingAs);
+  const trust = await accountTrust(actor);
+  const signals = contentSignals(input.body, [input.linkUrl]);
+  assertContentCaps(trust, signals, "post");
+  const hash = contentHash(input.body);
+  const duplicates = await checkDuplicatePost(actor.id, hash);
+  await limitedAccountRateLimit(trust, "post", actor.id);
 
   let repostOf: { id: string; authorId: string } | null = null;
   if (input.repostOfId) {
     const original = await db.post.findFirst({ where: { id: input.repostOfId, ...visiblePostWhere() }, select: { id: true, authorId: true, repostOfId: true } });
     if (!original) throw new NotFoundError("That post is no longer available.");
     if (await isBlockedEitherWay(actor.id, original.authorId)) throw new NotFoundError("That post is no longer available.");
-    // Sharing a share shares the original.
-    repostOf = original.repostOfId ? await db.post.findUnique({ where: { id: original.repostOfId }, select: { id: true, authorId: true } }) : original;
-    if (!repostOf) throw new NotFoundError("That post is no longer available.");
+    // Sharing a share shares the original, which must pass the same visibility and block checks.
+    repostOf = original.repostOfId
+      ? await db.post.findFirst({ where: { id: original.repostOfId, ...visiblePostWhere() }, select: { id: true, authorId: true } })
+      : original;
+    if (!repostOf || (await isBlockedEitherWay(actor.id, repostOf.authorId))) throw new NotFoundError("That post is no longer available.");
   }
-  if (input.opportunityId) {
-    const o = await db.opportunity.findUnique({ where: { id: input.opportunityId }, select: { status: true } });
-    if (!o || o.status !== "OPEN") throw new ValidationError("That opportunity is not open.");
-  }
+  if (input.opportunityId) await assertAttachableOpportunity(actor, acting, input.opportunityId);
+  const privateProject = acting.kind === "project" && (await db.project.findUnique({ where: { id: acting.projectId }, select: { visibility: true } }))?.visibility === "PRIVATE";
 
   const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
   const name = me?.displayName ?? "Someone";
+  const tagUsage = new TagUsageChanges();
   let post;
   try {
     post = await db.$transaction(async (tx) => {
@@ -241,15 +251,18 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
           linkUrl: input.linkUrl ?? null,
           opportunityId: input.opportunityId ?? null,
           repostOfId: repostOf?.id ?? null,
+          contentHash: hash,
           images: { create: input.imageKeys.map((key, i) => ({ key, position: i })) },
         },
       });
       if (repostOf) await tx.post.update({ where: { id: repostOf.id }, data: { shareCount: { increment: 1 } } });
-      await setPostTags(p.id, extractHashtags(input.body), tx);
+      await setPostTags(p.id, extractHashtags(input.body), tx, tagUsage);
       const targets = await storeMentions(tx, { postId: p.id }, extractMentions(input.body));
       // Outbox: the notification jobs commit (or roll back) with the post.
-      await enqueueMentions(tx, { postId: p.id }, actor, targets, `/posts/${p.id}`, `${name} mentioned you: “${truncate(input.body, 80)}”`);
-      if (acting.kind !== "user") {
+      // A PRIVATE project's posts are hidden from outsiders, so their text stays out of notifications and followers aren't pinged.
+      const mentionText = privateProject ? `${name} mentioned you in a post.` : `${name} mentioned you: “${truncate(input.body, 80)}”`;
+      await enqueueMentions(tx, { postId: p.id }, actor, targets, `/posts/${p.id}`, mentionText);
+      if (acting.kind !== "user" && !privateProject) {
         const entity = acting.kind === "org" ? { kind: "org" as const, organizationId: acting.organizationId } : { kind: "project" as const, projectId: acting.projectId };
         await enqueue("notify-entity-followers", { postId: p.id, actorId: actor.id, entity }, { tx, dedupeKey: `entity-followers:${p.id}:` });
       }
@@ -259,12 +272,31 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
     if (isUniqueViolation(e)) throw new ConflictError("You've already shared this post.");
     throw e;
   }
+  // After the commit: the post transaction never locks the (possibly popular) tag rows.
+  await tagUsage.apply();
 
+  await flagIfSpam({ type: "POST", id: post.id }, actor.id, { ...signals, duplicates, trust });
   if (repostOf && repostOf.authorId !== actor.id) {
     await notify({ userId: repostOf.authorId, type: "POST_SHARE", actorId: actor.id, href: `/posts/${post.id}`, text: `${name} shared your post.` });
   }
   await flushInlineJobs();
   return post;
+}
+
+/** A post may only attach a publicly visible opportunity that the identity it is published as manages. */
+async function assertAttachableOpportunity(actor: Actor, acting: ActingAs, opportunityId: string) {
+  const o = await db.opportunity.findFirst({
+    where: { id: opportunityId, ...publicOpportunityWhere() },
+    select: { id: true, projectId: true, organizationId: true, createdById: true },
+  });
+  const ok =
+    !!o &&
+    (acting.kind === "org"
+      ? o.organizationId === acting.organizationId
+      : acting.kind === "project"
+        ? o.projectId === acting.projectId
+        : await canManageOpportunity(actor, o));
+  if (!ok) throw new ValidationError("That opportunity is not open.");
 }
 
 /**
@@ -358,6 +390,7 @@ export async function toggleLike(actor: Actor, postId: string) {
   const post = await db.post.findFirst({ where: { id: postId, ...visiblePostWhere() }, select: { id: true, authorId: true } });
   if (!post) throw new NotFoundError("Post not found.");
   if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError("Post not found.");
+  await rateLimit("like", actor.id);
   const existing = await db.reaction.findUnique({ where: { postId_userId: { postId, userId: actor.id } } });
   if (existing) {
     await db.$transaction([
@@ -389,22 +422,28 @@ export async function toggleLike(actor: Actor, postId: string) {
 
 export async function addComment(actor: Actor, input: { postId: string; parentId?: string; body: string }) {
   await rateLimit("comment", actor.id);
+  assertContentCaps(await accountTrust(actor), contentSignals(input.body), "comment");
   const post = await db.post.findFirst({ where: { id: input.postId, ...visiblePostWhere() }, select: { id: true, authorId: true } });
   if (!post) throw new NotFoundError("Post not found.");
   if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError("Post not found.");
-  let parent: { id: string; authorId: string; parentId: string | null } | null = null;
+  let parent: { id: string; authorId: string; parentId: string | null; parent: { authorId: string } | null } | null = null;
   if (input.parentId) {
-    parent = await db.comment.findFirst({ where: { id: input.parentId, postId: post.id, status: "PUBLISHED" }, select: { id: true, authorId: true, parentId: true } });
+    parent = await db.comment.findFirst({
+      where: { id: input.parentId, postId: post.id, status: "PUBLISHED" },
+      select: { id: true, authorId: true, parentId: true, parent: { select: { authorId: true } } },
+    });
     if (!parent) throw new NotFoundError("That comment is no longer available.");
+    // No replying into a thread started or answered by someone blocked either way (replies attach to the top-level comment).
+    if (await isBlockedWithAny(actor.id, [parent.authorId, ...(parent.parent ? [parent.parent.authorId] : [])])) {
+      throw new NotFoundError("That comment is no longer available.");
+    }
   }
   // One level of threading: replies to replies attach to the top-level comment.
   const parentId = parent ? parent.parentId ?? parent.id : null;
   const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
   const name = me?.displayName ?? "Someone";
   // Notify the comment being answered and the author who started the thread.
-  const threadStarter = parent?.parentId
-    ? (await db.comment.findUnique({ where: { id: parent.parentId }, select: { authorId: true } }))?.authorId
-    : null;
+  const threadStarter = parent?.parent?.authorId ?? null;
   // Members who get a comment or reply notification below are not notified of a mention as well.
   const commentNotified = new Set([actor.id, post.authorId, ...(parent ? [parent.authorId] : []), ...(threadStarter ? [threadStarter] : [])]);
   const comment = await db.$transaction(async (tx) => {
@@ -506,10 +545,11 @@ async function listTagPosts(viewer: Viewer | null, slug: string, blocked: string
   return { items, nextCursor: ids.length > take ? ids[take - 1] : null };
 }
 
-/** Members who liked a post (visible to anyone who can see the post). */
+/** Members who liked a post (visible to anyone who can see the post), minus anyone blocked either way. */
 export async function listLikers(viewer: Viewer | null, postId: string, take = 50) {
+  const blocked = viewer ? await blockedUserIds(viewer.id) : [];
   const rows = await db.reaction.findMany({
-    where: { postId, user: { status: "ACTIVE" } },
+    where: { postId, user: { status: "ACTIVE" }, ...(blocked.length ? { userId: { notIn: blocked } } : {}) },
     orderBy: { createdAt: "desc" },
     take,
     select: { user: { select: personSelect } },

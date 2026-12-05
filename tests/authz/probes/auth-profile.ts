@@ -12,10 +12,10 @@ import { queueNotificationDigests } from "@/server/notification-email";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { deleteExperience, getPublicProfile, updateProfile, upsertExperience } from "@/server/profiles";
 import { searchPeople } from "@/server/search";
-import { recommendCandidates, suggestPeople } from "@/server/matching";
+import { suggestCandidatesFor, suggestPeople } from "@/server/matching";
 import { getPost } from "@/server/posts";
 import { getProjectPage } from "@/server/projects";
-import { setOpportunityTags, setUserTags } from "@/server/tags";
+import { setOpportunityTags, setUserTags, TagUsageChanges } from "@/server/tags";
 import { resendVerificationAction, verifyEmailAction } from "@/app/actions/auth";
 import {
   changeEmailAction, changePasswordAction, deactivateAccountAction, deleteAccountAction, revokeOtherSessionsAction, revokeSessionAction,
@@ -184,7 +184,7 @@ const auth: ProbeTable = {
     run: async () => {
       const old = await passwordUser();
       await deleteAccountNow(old, PASSWORD);
-      return act(() => signup({ displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
+      return act(() => signup({ ageConfirmed: true, displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
     },
   },
 };
@@ -253,23 +253,31 @@ async function mentionResults(viewer: U, q: string) {
   return body.results.map((r) => r.handle);
 }
 
+/** Runs a tag write outside a transaction and applies its usage deltas, as the services do. */
+async function withTagUsage(write: (u: TagUsageChanges) => Promise<void>) {
+  const u = new TagUsageChanges();
+  await write(u);
+  await u.apply();
+}
+
 /** A manager's opportunity and a candidate whose skills match it (PROF-12). */
 async function suggestedOnOpportunity(profile: Partial<Prisma.ProfileCreateWithoutUserInput>, blockedWithManager = false) {
   const [manager, candidate] = await Promise.all([mkUser(), mkUser({ profile: { availability: ["OPEN_TO_VOLUNTEER"], preferredCollabs: ["VOLUNTEER"], ...profile } })]);
   const skills = [uniq("Skill"), uniq("Skill"), uniq("Skill")];
-  await setUserTags(candidate.id, "SKILL", skills);
+  await withTagUsage((u) => setUserTags(candidate.id, "SKILL", skills, db, u));
   const o = await mkOpportunity({ createdById: manager.id });
-  await setOpportunityTags(o.id, "SKILL", skills);
+  await withTagUsage((u) => setOpportunityTags(o.id, "SKILL", skills, db, u));
   if (blockedWithManager) await block(candidate.id, manager.id);
-  return (await recommendCandidates(o.id, [], 6)).some((r) => r.user.id === candidate.id);
+  // What the opportunity page shows the manager (it excludes users blocked either way with them).
+  return (await suggestCandidatesFor(manager.id, o.id, 6)).some((r) => r.user.id === candidate.id);
 }
 
 /** "People you may know": the viewer shares skills with a target. */
 async function inPeopleYouMayKnow(profile: Partial<Prisma.ProfileCreateWithoutUserInput>, blocked = false) {
   const [viewer, target] = await Promise.all([mkUser(), mkUser({ profile })]);
   const tag = uniq("Interest");
-  await setUserTags(viewer.id, "INTEREST", [tag]);
-  await setUserTags(target.id, "INTEREST", [tag]);
+  await withTagUsage((u) => setUserTags(viewer.id, "INTEREST", [tag], db, u));
+  await withTagUsage((u) => setUserTags(target.id, "INTEREST", [tag], db, u));
   if (blocked) await block(target.id, viewer.id);
   return (await suggestPeople(viewer.id, 40)).some((s) => s.user.id === target.id);
 }
@@ -313,11 +321,16 @@ const profile: ProbeTable = {
   },
   "PROF-08": {
     subjects: PROFILE_SUBJECTS,
-    // The followers/following tabs render whenever the profile does, whatever `connectionsVisible` says.
-    run: (k) => asProfile(k, { profile: { connectionsVisible: "ONLY_ME" } }, async (t, v) => same([
-      await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "followers" }))),
-      await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "following" }))),
-    ])),
+    // The followers/following tabs list people only for the `connectionsVisible` audience (F-11, #53);
+    // otherwise the page renders the "Network is private" state.
+    run: (k) => asProfile(k, { profile: { connectionsVisible: "ONLY_ME" } }, async (t, v) => {
+      const page = same([
+        await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "followers" }))),
+        await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "following" }))),
+      ]);
+      if (page !== "A") return page;
+      return (await getPublicProfile(v as never, t.username))?.networkVisible ? "A" : "N";
+    }),
   },
   "PROF-09": {
     subjects: PROFILE_SUBJECTS,
@@ -361,8 +374,8 @@ const profile: ProbeTable = {
         expect(await suggestedOnOpportunity({ visibility: "MEMBERS" })).toBe(false);
         expect(await suggestedOnOpportunity({ availability: ["UNAVAILABLE"] })).toBe(false);
       },
-      // Pinned (F-09): a candidate blocked with the manager is still suggested.
-      "BLK (T↔viewer)": async () => expect(await suggestedOnOpportunity({}, true)).toBe(true),
+      // A candidate blocked with the manager is not suggested (F-09, #53).
+      "BLK (T↔viewer)": async () => expect(await suggestedOnOpportunity({}, true)).toBe(false),
     },
   },
   "PROF-13": {
@@ -387,14 +400,14 @@ const profile: ProbeTable = {
       return p.author.username === "" ? "R" : "N";
     }),
     custom: {
-      // "mostly A*": blocked users stay visible in team lists (§20a); their posts are hidden.
+      // Blocked either way: hidden from team member lists (SEC-08, #53) and their posts are hidden.
       "BLK (T↔viewer)": async () => {
         for (const k of ["BLK_BY", "BLK_OF"]) {
           const t = await mkUser({ profile: { visibility: "MEMBERS" } });
           const v = await profileViewer(k, t);
           const project = await db.project.create({ data: { slug: uniq("team"), name: "Team", summary: "Team list", members: { create: { userId: t.id, role: "MEMBER" } } } });
           const page = await getProjectPage(v as never, project.slug);
-          expect(page?.project.members.some((m) => m.user.id === t.id), k).toBe(true);
+          expect(page?.project.members.some((m) => m.user.id === t.id), k).toBe(false);
           const post = await mkPost({ authorId: t.id });
           expect(await getPost(v as never, post.id), k).toBeNull();
         }

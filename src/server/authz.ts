@@ -92,6 +92,18 @@ export async function assertOrgPermission(actor: Actor, organizationId: string, 
   return role!;
 }
 
+/**
+ * Like assertOrgPermission, but also rejects ARCHIVED organizations. Use it where the
+ * organization would gain something new (a project, an application sent on its behalf);
+ * managing an archived organization (editing, restoring it) still uses assertOrgPermission.
+ */
+export async function assertActiveOrgPermission(actor: Actor, organizationId: string, perm: OrgPermission, tx: Tx = db) {
+  const role = await assertOrgPermission(actor, organizationId, perm, tx);
+  const org = await tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { status: true } });
+  if (org.status !== "ACTIVE") throw new ValidationError("That organization is archived.");
+  return role;
+}
+
 /** Whether `actor` may change a member with `targetRole` to `newRole`. */
 export function canManageMember(actorRole: MemberRole, targetRole: MemberRole, newRole?: MemberRole) {
   if (actorRole === "OWNER") return true;
@@ -151,6 +163,17 @@ export async function isBlockedEitherWay(a: string, b: string, tx: Tx = db) {
     where: { OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
   });
   return n > 0;
+}
+
+/** True when `userId` and any of `others` have blocked each other (either direction). One query. */
+export async function isBlockedWithAny(userId: string, others: string[], tx: Tx = db) {
+  const ids = [...new Set(others)].filter((id) => id !== userId);
+  if (ids.length === 0) return false;
+  const row = await tx.block.findFirst({
+    where: { OR: [{ blockerId: userId, blockedId: { in: ids } }, { blockerId: { in: ids }, blockedId: userId }] },
+    select: { blockerId: true },
+  });
+  return !!row;
 }
 
 export async function blockedUserIds(userId: string): Promise<string[]> {

@@ -7,14 +7,18 @@ import { collaborationLabels } from "@/lib/constants";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
-import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
-import { setOpportunityTags } from "./tags";
+import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedWithAny } from "./authz";
+import { setOpportunityTags, TagUsageChanges } from "./tags";
+import { invalidateOpportunityMatchScores } from "./match-scores";
 import { explainMatch } from "./matching";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
 import { opportunityCardSelect, personSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
+import { notify } from "./notifications";
+import { assertVerified } from "./auth/verified";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
+import { rateLimit } from "./security/rate-limit";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -76,16 +80,71 @@ export async function opportunityManagers(o: OpportunityOwnerRef, tx: Tx = db): 
   return o.createdById ? [o.createdById] : [];
 }
 
+/**
+ * An opportunity can only be published or reopened while its owners are live: a project must be
+ * public and active, an organization active. Personal opportunities have no owner entity to check.
+ */
+async function assertOwnersCanPublish(o: { projectId: string | null; organizationId: string | null }, hint = "") {
+  if (o.projectId) {
+    const p = await db.project.findUniqueOrThrow({ where: { id: o.projectId }, select: { visibility: true, status: true } });
+    if (p.status !== "ACTIVE") throw new ValidationError("The project must be active to publish or reopen its opportunities.");
+    if (p.visibility === "PRIVATE") throw new ValidationError(`Make the project public before publishing opportunities for it${hint}.`);
+  }
+  if (o.organizationId) {
+    const org = await db.organization.findUniqueOrThrow({ where: { id: o.organizationId }, select: { status: true } });
+    if (org.status !== "ACTIVE") throw new ValidationError("The organization must be active to publish or reopen its opportunities.");
+  }
+}
+
+/** Applications that still wait on a decision, so their applicants should hear when the opportunity closes. */
+const PENDING_APPLICATION = ["RECEIVED", "IN_REVIEW", "CONTACTED"] as const;
+
+/**
+ * Closes every OPEN opportunity of a project or organization that is going private or being
+ * archived (`{ project: { organizationId } }` targets the projects an organization owns), and
+ * tells applicants still waiting on a decision.
+ */
+export async function closeOpenOpportunities(
+  owner: { projectId: string } | { organizationId: string } | { project: { organizationId: string } },
+  actorId: string,
+) {
+  const closed = await db.opportunity.updateManyAndReturn({
+    where: { ...owner, status: "OPEN" },
+    data: { status: "CLOSED", closedAt: new Date() },
+    select: { id: true, title: true },
+  });
+  if (closed.length === 0) return;
+  const titles = new Map(closed.map((o) => [o.id, o.title]));
+  const pending = await db.application.findMany({
+    where: { opportunityId: { in: [...titles.keys()] }, status: { in: [...PENDING_APPLICATION] } },
+    select: { applicantId: true, opportunityId: true },
+  });
+  for (const a of pending) {
+    await notify({
+      userId: a.applicantId,
+      type: "APPLICATION_STATUS",
+      actorId,
+      href: "/applications",
+      text: `“${titles.get(a.opportunityId)}” has closed and no longer accepts applications.`,
+    });
+  }
+}
+
 export async function createOpportunity(actor: Actor, input: OpportunityInput, opts: { announce?: boolean } = {}) {
   assertPosition(input);
   const owner = await resolveActingAs(actor, input.owner);
   const status: OpportunityStatus = input.publish ? "OPEN" : "DRAFT";
-  if (owner.kind === "project" && status === "OPEN") {
-    const p = await db.project.findUniqueOrThrow({ where: { id: owner.projectId }, select: { visibility: true } });
-    if (p.visibility === "PRIVATE") throw new ValidationError("Make the project public before publishing opportunities for it, or save this as a draft.");
+  if (status === "OPEN") {
+    assertVerified(actor);
+    await assertOwnersCanPublish(
+      { projectId: owner.kind === "project" ? owner.projectId : null, organizationId: owner.kind === "org" ? owner.organizationId : null },
+      ", or save this as a draft",
+    );
+    await rateLimit("opportunityPublish", actor.id);
   }
   if (input.deadline && input.deadline < new Date(Date.now() - 86400000)) throw new ValidationError(undefined, { deadline: "The deadline must be in the future" });
 
+  const tagUsage = new TagUsageChanges();
   const opp = await db.$transaction(async (tx) => {
     const o = await tx.opportunity.create({
       data: {
@@ -97,11 +156,12 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
         organizationId: owner.kind === "org" ? owner.organizationId : null,
       },
     });
-    await setOpportunityTags(o.id, "SKILL", input.skills, tx);
-    await setOpportunityTags(o.id, "TOPIC", input.topics, tx);
+    await setOpportunityTags(o.id, "SKILL", input.skills, tx, tagUsage);
+    await setOpportunityTags(o.id, "TOPIC", input.topics, tx, tagUsage);
     if (status === "OPEN") await enqueueMatching(tx, o.id, actor.id);
     return o;
   });
+  await tagUsage.apply();
   await audit({ actorId: actor.id, action: "opportunity.created", entityType: "Opportunity", entityId: opp.id, metadata: { status } });
   if (status === "OPEN") await afterPublish(actor, opp.id, opts.announce ?? true);
   return opp;
@@ -135,19 +195,23 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
   const o = await assertCanManageOpportunity(actor, opportunityId);
   const wasPublished = o.status !== "DRAFT";
   const publishNow = !wasPublished && input.publish;
-  if (publishNow && o.projectId) {
-    const p = await db.project.findUniqueOrThrow({ where: { id: o.projectId }, select: { visibility: true } });
-    if (p.visibility === "PRIVATE") throw new ValidationError("Make the project public before publishing opportunities for it.");
+  if (publishNow) {
+    assertVerified(actor);
+    await assertOwnersCanPublish(o);
+    await rateLimit("opportunityPublish", actor.id);
   }
+  const tagUsage = new TagUsageChanges();
   await db.$transaction(async (tx) => {
     await tx.opportunity.update({
       where: { id: opportunityId },
       data: { ...fields(input), ...(publishNow ? { status: "OPEN", publishedAt: new Date() } : {}) },
     });
-    await setOpportunityTags(opportunityId, "SKILL", input.skills, tx);
-    await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx);
+    await setOpportunityTags(opportunityId, "SKILL", input.skills, tx, tagUsage);
+    await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx, tagUsage);
+    await invalidateOpportunityMatchScores(opportunityId, tx);
     if (publishNow) await enqueueMatching(tx, opportunityId, actor.id);
   });
+  await tagUsage.apply();
   await audit({ actorId: actor.id, action: "opportunity.updated", entityType: "Opportunity", entityId: opportunityId });
   if (publishNow) await afterPublish(actor, opportunityId, true);
 }
@@ -165,11 +229,12 @@ const ALLOWED_STATUS: Record<OpportunityStatus, OpportunityStatus[]> = {
 export async function setOpportunityStatus(actor: Actor, opportunityId: string, status: OpportunityStatus) {
   const o = await assertCanManageOpportunity(actor, opportunityId);
   if (!ALLOWED_STATUS[o.status].includes(status)) throw new ValidationError(`This opportunity can't be moved from ${o.status.toLowerCase()} to ${status.toLowerCase()}.`);
-  if (status === "OPEN" && o.projectId) {
-    const p = await db.project.findUniqueOrThrow({ where: { id: o.projectId }, select: { visibility: true, status: true } });
-    if (p.visibility === "PRIVATE" || p.status !== "ACTIVE") throw new ValidationError("The project must be public and active to reopen this opportunity.");
+  if (status === "OPEN") {
+    assertVerified(actor);
+    await assertOwnersCanPublish(o);
   }
   const firstPublish = o.status === "DRAFT" && status === "OPEN";
+  if (firstPublish) await rateLimit("opportunityPublish", actor.id);
   await db.$transaction(async (tx) => {
     await tx.opportunity.update({
       where: { id: opportunityId },
@@ -194,14 +259,15 @@ type OpportunityVisibilityRef = OpportunityOwnerRef & {
 
 /**
  * Whether a non-manager, non-staff viewer may open an opportunity: published, owner visible,
- * author not blocked. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ * creator and managers not blocked either way. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
  */
 export async function isOpportunityVisibleToOutsider(viewer: Pick<Viewer, "id"> | null, o: OpportunityVisibilityRef) {
   if (o.status === "REMOVED" || o.status === "DRAFT") return false;
   if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return false;
   if (o.organization && o.organization.status !== "ACTIVE") return false;
   if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return false;
-  if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return false;
+  // Same rule as applying: blocked either way with the creator or any current manager hides it.
+  if (viewer && (await isBlockedWithAny(viewer.id, [...(o.createdById ? [o.createdById] : []), ...(await opportunityManagers(o))]))) return false;
   return true;
 }
 

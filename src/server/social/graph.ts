@@ -1,4 +1,5 @@
 import "server-only";
+import { Prisma } from "@/generated/prisma/client";
 import type { ConnectionStatus } from "@/generated/prisma/enums";
 import { db, type Tx } from "../db";
 import { audit } from "../audit";
@@ -6,14 +7,17 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUnique
 import { isBlockedEitherWay } from "../authz";
 import { notify } from "../notifications";
 import { rateLimit } from "../security/rate-limit";
+import { accountTrust, limitedAccountRateLimit } from "../security/spam";
 import type { Actor } from "../auth/types";
-import { userCardSelect } from "../selects";
+import { userCardSelect, type UserCardData } from "../selects";
 import { redactPeople } from "../person-visibility";
 
 export { userCardSelect };
 
 /** Declined requests can't be re-sent by the same requester for this long. */
 export const RE_REQUEST_COOLDOWN_DAYS = 14;
+/** A repeated follow (or follow request) from the same member notifies the target at most once in this window. */
+export const FOLLOW_NOTIFY_DEDUPE_MS = 24 * 60 * 60 * 1000;
 
 export function pair(a: string, b: string) {
   return a < b ? { userAId: a, userBId: b } : { userAId: b, userBId: a };
@@ -50,6 +54,7 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
   const target = await activeUser(targetUserId);
   if (await isBlockedEitherWay(actor.id, targetUserId)) throw new NotFoundError("This member is not available.");
   await rateLimit("connectionRequest", actor.id);
+  await limitedAccountRateLimit(await accountTrust(actor), "connectionRequest", actor.id);
   const key = pair(actor.id, targetUserId);
   const me = await displayNameOf(actor.id);
 
@@ -120,24 +125,122 @@ export async function connectionIds(userId: string, tx: Tx = db): Promise<string
   return rows.map((r) => (r.userAId === userId ? r.userBId : r.userAId));
 }
 
+/** Accepted connections with active members: the same set listConnections pages through. */
 export async function connectionCount(userId: string) {
-  return db.connection.count({ where: { status: "ACCEPTED", OR: [{ userAId: userId }, { userBId: userId }] } });
+  return db.connection.count({
+    where: {
+      status: "ACCEPTED",
+      OR: [
+        { userAId: userId, userB: { status: "ACTIVE" } },
+        { userBId: userId, userA: { status: "ACTIVE" } },
+      ],
+    },
+  });
 }
 
+/**
+ * The ids connected to `userId`, as a SQL fragment. Two index-backed halves (the primary key
+ * leads with userAId; userBId has its own index) instead of an OR across both columns.
+ */
+function connectedIdsSql(userId: string) {
+  return Prisma.sql`
+    SELECT "userBId" AS id FROM "Connection" WHERE "userAId" = ${userId} AND status = 'ACCEPTED'
+    UNION ALL
+    SELECT "userAId" AS id FROM "Connection" WHERE "userBId" = ${userId} AND status = 'ACCEPTED'`;
+}
 
-/** Someone's connections; members-only people are placeholders for signed-out viewers. */
-export async function listConnections(viewer: Pick<Actor, "id"> | null, userId: string, opts: { page?: number; take?: number } = {}) {
-  const take = opts.take ?? 30;
-  const page = Math.max(1, opts.page ?? 1);
-  const ids = await connectionIds(userId);
-  const users = await db.user.findMany({
-    where: { id: { in: ids }, status: "ACTIVE" },
-    select: userCardSelect,
-    orderBy: { profile: { displayName: "asc" } },
-    skip: (page - 1) * take,
-    take: take + 1,
+/** Excludes users blocked either way with the viewer; empty for anonymous viewers. */
+function notBlockedWithSql(viewerId: string | null, userIdColumn: Prisma.Sql) {
+  if (!viewerId) return Prisma.empty;
+  return Prisma.sql`AND NOT EXISTS (
+    SELECT 1 FROM "Block" b
+    WHERE (b."blockerId" = ${viewerId} AND b."blockedId" = ${userIdColumn})
+       OR (b."blockerId" = ${userIdColumn} AND b."blockedId" = ${viewerId}))`;
+}
+
+/** Prisma filter on a user relation: neither side has blocked the viewer. */
+function notBlockedWith(viewerId: string) {
+  return { blocksMade: { none: { blockedId: viewerId } }, blocksReceived: { none: { blockerId: viewerId } } };
+}
+
+/** Loads cards for ids and returns them in the order of `ids`. */
+async function cardsInOrder(ids: string[]) {
+  if (ids.length === 0) return [];
+  const users = await db.user.findMany({ where: { id: { in: ids } }, select: userCardSelect });
+  const byId = new Map(users.map((u) => [u.id, u]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
+/**
+ * Whether `viewerId` may see `ownerId`'s network lists (connections, followers, following).
+ * Owners always can. Others need an active profile not blocked either way, the profile's
+ * own visibility (members-only hides it from anonymous visitors), and its `connectionsVisible`
+ * audience. Mirrors the checks in getPublicProfile so the service enforces them on its own.
+ */
+export async function canSeeNetwork(viewerId: string | null, ownerId: string) {
+  if (viewerId === ownerId) return true;
+  const owner = await db.user.findUnique({
+    where: { id: ownerId },
+    select: { status: true, profile: { select: { visibility: true, connectionsVisible: true } } },
   });
-  return { items: redactPeople(viewer, users.slice(0, take)), hasMore: users.length > take, total: ids.length };
+  if (!owner || owner.status !== "ACTIVE" || !owner.profile) return false;
+  const { visibility, connectionsVisible } = owner.profile;
+  if (!viewerId) return visibility === "PUBLIC" && connectionsVisible === "EVERYONE";
+  if (await isBlockedEitherWay(viewerId, ownerId)) return false;
+  if (connectionsVisible === "EVERYONE") return true;
+  if (connectionsVisible === "CONNECTIONS") return areConnected(viewerId, ownerId);
+  return false;
+}
+
+/** Keyset cursor over (displayName, id): opaque to callers, so pages can pass it through a URL. */
+function encodeCursor(displayName: string, id: string) {
+  return Buffer.from(JSON.stringify([displayName, id])).toString("base64url");
+}
+
+function decodeCursor(cursor: string | undefined): [string, string] | null {
+  if (!cursor) return null;
+  try {
+    const v: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "string") return [v[0], v[1]];
+  } catch {}
+  return null;
+}
+
+export type ConnectionPage = { items: UserCardData[]; nextCursor: string | null };
+
+/**
+ * One page of `ownerId`'s connections, ordered by display name, as seen by `viewer`.
+ * Keyset-paginated in SQL, so the cost doesn't grow with the size of the network.
+ * Returns null when the viewer may not see this member's network (see canSeeNetwork).
+ * Viewers other than the owner never see members blocked either way with them, and
+ * members-only people are placeholders for signed-out viewers.
+ */
+export async function listConnections(
+  viewer: Pick<Actor, "id"> | null,
+  ownerId: string,
+  opts: { after?: string; take?: number } = {},
+): Promise<ConnectionPage | null> {
+  const viewerIdOrNull = viewer?.id ?? null;
+  if (!(await canSeeNetwork(viewerIdOrNull, ownerId))) return null;
+  const take = Math.min(Math.max(1, opts.take ?? 30), 100);
+  const after = decodeCursor(opts.after);
+  const viewerId = viewerIdOrNull === ownerId ? null : viewerIdOrNull;
+  const rows = await db.$queryRaw<{ id: string; displayName: string }[]>`
+    SELECT u.id, p."displayName"
+    FROM (${connectedIdsSql(ownerId)}) c
+    JOIN "User" u ON u.id = c.id
+    JOIN "Profile" p ON p."userId" = u.id
+    WHERE u.status = 'ACTIVE'
+      ${after ? Prisma.sql`AND (p."displayName", u.id) > (${after[0]}, ${after[1]})` : Prisma.empty}
+      ${notBlockedWithSql(viewerId, Prisma.sql`u.id`)}
+    ORDER BY p."displayName", u.id
+    LIMIT ${take + 1}`;
+  const page = rows.slice(0, take);
+  const last = page.at(-1);
+  return {
+    items: redactPeople(viewer, await cardsInOrder(page.map((r) => r.id))),
+    nextCursor: rows.length > take && last ? encodeCursor(last.displayName, last.id) : null,
+  };
 }
 
 export async function listConnectionRequests(actor: Actor) {
@@ -161,15 +264,19 @@ export async function listConnectionRequests(actor: Actor) {
   return { incoming, outgoing };
 }
 
+/** Mutual connections of `a` and `b`: the active total plus the first `take`, by display name. */
 export async function mutualConnections(a: string, b: string, take = 5) {
   if (a === b) return { count: 0, users: [] };
-  const [ca, cb] = await Promise.all([connectionIds(a), connectionIds(b)]);
-  const setB = new Set(cb);
-  const mutual = ca.filter((id) => setB.has(id));
-  const users = mutual.length
-    ? await db.user.findMany({ where: { id: { in: mutual.slice(0, take) }, status: "ACTIVE" }, select: userCardSelect })
-    : [];
-  return { count: mutual.length, users };
+  const rows = await db.$queryRaw<{ id: string; total: bigint }[]>`
+    SELECT u.id, count(*) OVER () AS total
+    FROM ((${connectedIdsSql(a)}) INTERSECT (${connectedIdsSql(b)})) m
+    JOIN "User" u ON u.id = m.id
+    JOIN "Profile" p ON p."userId" = u.id
+    WHERE u.status = 'ACTIVE'
+    ORDER BY p."displayName", u.id
+    LIMIT ${Math.max(1, take)}`;
+  const count = rows.length ? Number(rows[0].total) : 0;
+  return { count, users: take > 0 ? await cardsInOrder(rows.map((r) => r.id)) : [] };
 }
 
 // ───────────── Follows ─────────────
@@ -202,13 +309,16 @@ export async function follow(actor: Actor, target: FollowTarget) {
 
   const existing = await db.follow.findUnique({ where: targetWhere(actor.id, target) });
   if (existing) return existing.status;
+  await rateLimit("follow", actor.id);
   try {
     await db.follow.create({ data: { followerId: actor.id, ...target, status } });
   } catch (e) {
     if (isUniqueViolation(e)) return status;
     throw e;
   }
-  if (notifyUser) {
+  // Follow, unfollow, follow again: tell the member once a day at most.
+  const since = new Date(Date.now() - FOLLOW_NOTIFY_DEDUPE_MS);
+  if (notifyUser && (await db.notification.count({ where: { userId: notifyUser.userId, actorId: actor.id, type: notifyUser.type, createdAt: { gte: since } } })) === 0) {
     const me = await displayNameOf(actor.id);
     await notify({
       userId: notifyUser.userId,
@@ -254,21 +364,38 @@ export async function getFollowStatus(actorId: string | null | undefined, target
   return row?.status ?? null;
 }
 
-export async function listFollowers(viewer: Pick<Actor, "id"> | null, userId: string, take = 50) {
+/**
+ * Active followers of `ownerId`, newest first, as seen by `viewer`. Returns null when the
+ * viewer may not see this member's network; others never see members blocked either way with
+ * them, and members-only people are placeholders for signed-out viewers.
+ */
+export async function listFollowers(viewer: Pick<Actor, "id"> | null, ownerId: string, opts: { take?: number } = {}) {
+  if (!(await canSeeNetwork(viewer?.id ?? null, ownerId))) return null;
+  const viewerId = !viewer || viewer.id === ownerId ? null : viewer.id;
   const rows = await db.follow.findMany({
-    where: { userId, status: "ACTIVE", follower: { status: "ACTIVE" } },
+    where: { userId: ownerId, status: "ACTIVE", follower: { status: "ACTIVE", ...(viewerId ? notBlockedWith(viewerId) : {}) } },
     orderBy: { createdAt: "desc" },
-    take,
+    take: opts.take ?? 50,
     select: { follower: { select: userCardSelect } },
   });
   return redactPeople(viewer, rows.map((r) => r.follower));
 }
 
-export async function listFollowing(viewer: Pick<Actor, "id"> | null, userId: string, take = 50) {
+/**
+ * What `ownerId` follows (people, organizations, projects), newest first, as seen by `viewer`.
+ * Same visibility, block and redaction rules as listFollowers.
+ */
+export async function listFollowing(viewer: Pick<Actor, "id"> | null, ownerId: string, opts: { take?: number } = {}) {
+  if (!(await canSeeNetwork(viewer?.id ?? null, ownerId))) return null;
+  const viewerId = !viewer || viewer.id === ownerId ? null : viewer.id;
   const rows = await db.follow.findMany({
-    where: { followerId: userId, status: "ACTIVE" },
+    where: {
+      followerId: ownerId,
+      status: "ACTIVE",
+      ...(viewerId ? { OR: [{ userId: null }, { user: notBlockedWith(viewerId) }] } : {}),
+    },
     orderBy: { createdAt: "desc" },
-    take,
+    take: opts.take ?? 50,
     select: {
       user: { select: userCardSelect },
       organization: { select: { id: true, slug: true, name: true, logoKey: true, tagline: true, status: true } },

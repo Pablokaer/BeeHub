@@ -2,6 +2,7 @@ import { authProfileProbes } from "./auth-profile";
 import { oppAppProbes } from "./opp-app";
 import { orgProjectProbes } from "./org-project";
 import { socialProbes } from "./social";
+import { staffProbes } from "./staff";
 import { teamsModerationProbes } from "./teams-moderation";
 import type { ProbeTable } from "./types";
 
@@ -12,4 +13,5 @@ export const PROBES: ProbeTable = {
   ...oppAppProbes,
   ...socialProbes,
   ...teamsModerationProbes,
+  ...staffProbes,
 };
