@@ -223,7 +223,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string |
-| `APP_URL` | Public base URL (links in emails, metadata) |
+| `APP_URL` | Public base URL (links in emails, metadata). Its origin is the only one cookie-authenticated API mutations (`/api/uploads`) accept, so it must match the address users browse |
+| `ALLOWED_ORIGINS` | Optional comma-separated extra origins accepted by that check, e.g. preview deployments (`https://pr-7.preview.example.com`) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
@@ -235,6 +236,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `LOG_LEVEL` | Structured log level |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
+
+> In development, browse the app at the exact `APP_URL` (default `http://localhost:3000`). Opening it via `127.0.0.1` or a LAN IP sends a different `Origin`, so uploads fail with 403 unless that address is `APP_URL` or listed in `ALLOWED_ORIGINS` (e.g. `ALLOWED_ORIGINS=http://192.168.1.20:3000`).
 
 ### Production email
 

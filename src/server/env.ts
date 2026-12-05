@@ -6,9 +6,36 @@ const bool = z
   .optional()
   .transform((v) => (v === undefined ? undefined : ["1", "true", "yes"].includes(v.toLowerCase())));
 
+/** The `scheme://host[:port]` of an http(s) URL, or null when it is not one. */
+export function originOf(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
+  // Extra origins (comma-separated, e.g. preview deployments) accepted by the CSRF origin check besides APP_URL.
+  ALLOWED_ORIGINS: z
+    .string()
+    .optional()
+    .default("")
+    .transform((v, ctx) => {
+      const origins: string[] = [];
+      for (const entry of v.split(",").map((s) => s.trim()).filter(Boolean)) {
+        const origin = originOf(entry);
+        if (!origin) {
+          ctx.addIssue({ code: "custom", message: `"${entry}" is not an http(s) origin` });
+          return z.NEVER;
+        }
+        origins.push(origin);
+      }
+      return origins;
+    }),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
