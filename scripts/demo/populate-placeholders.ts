@@ -65,7 +65,7 @@ const png = (svg: Buffer) => sharp(svg).png().toBuffer();
 
 async function person(username: string, displayName: string, profile: Partial<P>): Promise<Actor> {
   const email = `${username}@placeholder.collabhub.local`;
-  const u = await quiet(() => signup({ displayName, username, email, password: PASSWORD }, { ip: `placeholder-${username}` }));
+  const u = await quiet(() => signup({ ageConfirmed: true, displayName, username, email, password: PASSWORD }, { ip: `placeholder-${username}` }));
   if (!u) throw new Error(`${email} is already registered`);
   await db.user.update({ where: { id: u.id }, data: { emailVerifiedAt: new Date() } });
   const actor: Actor = { id: u.id, username, role: "USER", status: "ACTIVE", emailVerified: true };

@@ -4,6 +4,7 @@ import { createOpportunity, updateOpportunity } from "@/server/opportunities";
 import { searchOpportunities } from "@/server/search";
 import { matchScoreStamp } from "@/server/match-scores";
 import { loadMatchPerson } from "@/server/matching";
+import { blockUser } from "@/server/social/graph";
 import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
 
 const oppInput = (skills: string[], extra: Record<string, unknown> = {}) => ({
@@ -74,6 +75,23 @@ describe("Best match sort (precomputed scores)", () => {
     const res = await searchOpportunities(viewerOf(viewer), { sort: "match", collaborationType: ["VOLUNTEER"] });
     expect(res.items.map((o) => o.id)).toEqual([volunteer.id]);
     expect(res.hasMore).toBe(false);
+    expect(await db.opportunityMatchScore.count({ where: { userId: viewer.id } })).toBe(1);
+  });
+
+  it("never scores or returns opportunities from someone blocked either way", async () => {
+    const viewer = await createUser();
+    const blocked = await createUser();
+    const blocker = await createUser();
+    const owner = await createUser();
+    await setSkills(viewer, ["React"]);
+    await createOpportunity(blocked, oppInput(["React"]), { announce: false });
+    await createOpportunity(blocker, oppInput(["React"]), { announce: false });
+    const visible = await createOpportunity(owner, oppInput(["React"]), { announce: false });
+    await blockUser(viewer, blocked.id);
+    await blockUser(blocker, viewer.id);
+
+    const res = await searchOpportunities(viewerOf(viewer), { sort: "match" });
+    expect(res.items.map((o) => o.id)).toEqual([visible.id]);
     expect(await db.opportunityMatchScore.count({ where: { userId: viewer.id } })).toBe(1);
   });
 
