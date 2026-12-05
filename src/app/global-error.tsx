@@ -1,12 +1,18 @@
 "use client";
 
+import { useEffect } from "react";
+import { reportClientError } from "@/lib/client-errors";
 import "./globals.css";
 
 /**
  * Replaces the root layout when it fails. Next.js's built-in version inlines a `<style>` element,
  * which the CSP blocks (it has no nonce), so this one uses only our stylesheet and classes.
+ * The error is reported through POST /api/client-errors (src/lib/client-errors.ts).
  */
-export default function GlobalError({ retry }: { error: unknown; retry: () => void }) {
+export default function GlobalError({ error, retry }: { error: unknown; retry: () => void }) {
+  useEffect(() => {
+    reportClientError(error, { kind: "boundary", boundary: "global" });
+  }, [error]);
   return (
     <html lang="en" data-theme="light">
       <body>

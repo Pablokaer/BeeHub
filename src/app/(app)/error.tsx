@@ -2,10 +2,13 @@
 
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { reportClientError } from "@/lib/client-errors";
 
 export default function ErrorBoundary({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  // Reported to the error tracker through POST /api/client-errors (a server error carries its digest).
   useEffect(() => {
     console.error(error);
+    reportClientError(error, { kind: "boundary", boundary: "app" });
   }, [error]);
   return (
     <div role="alert" className="mx-auto max-w-md py-16 text-center">

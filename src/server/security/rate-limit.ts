@@ -33,6 +33,10 @@ export const RATE_RULES = {
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
   // Each export reads every table about the user into memory.
   dataExport: { limit: 3, windowSec: 60 * 60 },
+  // Browser error reports (POST /api/client-errors), per hashed client address; each page load sends
+  // at most 10. The site-wide budget applies when the address is unknown (no trusted proxy).
+  clientError: { limit: 30, windowSec: 10 * 60 },
+  clientErrorGlobal: { limit: 300, windowSec: 10 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;

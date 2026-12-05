@@ -118,3 +118,19 @@ for (const path of ["/", "/login", "/signup", "/opportunities", "/discover"]) {
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`)).toEqual([]);
   });
 }
+
+test("browser errors are reported, scrubbed, to the same-origin endpoint only", async ({ page, request }) => {
+  await page.goto("/login");
+  const posted = page.waitForRequest((r) => r.url().endsWith("/api/client-errors") && r.method() === "POST");
+  const answered = page.waitForResponse((r) => r.url().endsWith("/api/client-errors"));
+  await page.evaluate(() => {
+    void Promise.reject(new Error("e2e boom for someone@example.com at /reset-password?token=abc123"));
+  });
+  const body = (await posted).postDataJSON();
+  expect(body).toMatchObject({ kind: "unhandledrejection", name: "Error", section: "/login" });
+  expect(body.message).toBe("e2e boom for [address] at /reset-password");
+  expect((await answered).status()).toBe(204);
+
+  const forged = await request.post("/api/client-errors", { headers: { origin: "https://evil.example" }, data: { kind: "error", name: "Error", message: "x" } });
+  expect(forged.status()).toBe(403);
+});

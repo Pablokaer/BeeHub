@@ -406,6 +406,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status only) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
+| EP-05 | `POST /api/client-errors` (browser error reports: kind, name, message, stack, digest, site section) | A only if same-origin (D otherwise) | same | `src/app/api/client-errors/route.ts:17-20` (`assertSameOrigin`, `Sec-Fetch-Site`, JSON only); 8 KB cap, schema and scrubbing in `src/server/observability/client-errors.ts`; rate limit `clientError` per hashed address (site-wide `clientErrorGlobal` without a trusted proxy) |
 
 ---
 
