@@ -22,7 +22,10 @@ const schema = z.object({
   DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).default(15_000),
   DATABASE_IDLE_TX_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
+  // Absolute session lifetime: a session never outlives this, however active.
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // Idle timeout: a session unused for this long expires (activity slides it forward, up to the TTL).
+  SESSION_IDLE_DAYS: z.coerce.number().int().min(1).max(365).default(7),
   // 32-byte key (base64 or 64 hex characters) that encrypts TOTP secrets at rest with AES-256-GCM.
   // Required in production; development and test fall back to a fixed, public key.
   TWO_FACTOR_ENCRYPTION_KEY: z.string().optional().default(""),

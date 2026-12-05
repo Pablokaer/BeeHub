@@ -145,7 +145,7 @@ const auth: ProbeTable = {
       const u = await mkUser();
       const keep = await createSession(u.id);
       await createSession(u.id);
-      return act(() => revokeOtherSessions(u, keep.token));
+      return act(() => revokeOtherSessions(u.id, keep.id));
     },
   },
   "AUTH-15": { gate: { action: deactivateAccountAction }, run: async () => { const u = await passwordUser(); return act(() => deactivateAccount(u, PASSWORD)); } },

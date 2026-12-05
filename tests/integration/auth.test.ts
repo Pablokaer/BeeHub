@@ -184,8 +184,8 @@ describe("authentication", () => {
     const u = await createUser();
     const a = await createSession(u.id);
     const b = await createSession(u.id);
-    await expect(changePassword(u, "wrong", "another good password", a.token)).rejects.toMatchObject({ fieldErrors: { currentPassword: expect.any(String) } });
-    await changePassword(u, "correct horse battery", "another good password", a.token);
+    await expect(changePassword(u, "wrong", "another good password", a.id)).rejects.toMatchObject({ fieldErrors: { currentPassword: expect.any(String) } });
+    await changePassword(u, "correct horse battery", "another good password", a.id);
     expect(await viewerFromSessionToken(a.token)).not.toBeNull();
     expect(await viewerFromSessionToken(b.token)).toBeNull();
   });
