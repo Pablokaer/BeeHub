@@ -115,7 +115,9 @@ describe("moderation", () => {
     await resolveReport(mod, reportFor("USER"), "suspend_user");
     expect((await db.user.findUniqueOrThrow({ where: { id: f.author.id } })).status).toBe("SUSPENDED");
     expect(await db.session.count({ where: { userId: f.author.id } })).toBe(0);
-    const again = await fileReport(reporter, { targetType: "POST", targetId: f.post.id, reason: "SPAM" });
+    // The author is suspended now, so members can't see (or report) the post; staff still can (SEC-19).
+    await expect(fileReport(reporter, { targetType: "POST", targetId: f.post.id, reason: "SPAM" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const again = await fileReport(mod, { targetType: "POST", targetId: f.post.id, reason: "SPAM" });
     await resolveReport(mod, again.id, "dismiss");
     expect((await db.report.findUniqueOrThrow({ where: { id: again.id } })).status).toBe("DISMISSED");
     await expect(resolveReport(mod, "missing", "dismiss")).rejects.toMatchObject({ code: "NOT_FOUND" });
