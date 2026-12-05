@@ -10,6 +10,7 @@ export type ErrorCode =
   | "CONFLICT"
   | "RATE_LIMITED"
   | "EMAIL_NOT_VERIFIED"
+  | "REAUTH_REQUIRED"
   | "INTERNAL";
 
 export class AppError extends Error {
@@ -59,6 +60,13 @@ export class RateLimitError extends AppError {
 export class EmailNotVerifiedError extends AppError {
   constructor(message = "Please verify your email address before doing that.") {
     super("EMAIL_NOT_VERIFIED", message, 403);
+  }
+}
+
+/** The action needs a recent password check (see requireRecentAuth). */
+export class ReauthRequiredError extends AppError {
+  constructor(message = "Please confirm your password to continue.") {
+    super("REAUTH_REQUIRED", message, 403);
   }
 }
 

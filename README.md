@@ -129,6 +129,8 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 
 ### Accounts and sessions
 - Passwords are hashed with **scrypt** (OWASP parameters); sessions are random tokens stored only as SHA-256 hashes, sent in an HTTP-only cookie.
+- Sessions expire after `SESSION_IDLE_DAYS` without use and `SESSION_TTL_DAYS` after sign-in at the latest. Signing in replaces the browser's previous session. A password or email change keeps only the current session (re-issued with a new token); a site role change or suspension signs the member out everywhere. Role-change revocation is provided by the `setSiteRole` helper (`src/server/moderation.ts`), which has no UI or action yet; any future action that uses it must also call `requireRecentAuth()`.
+- **Re-authentication.** Staff tools (`/moderation` and its actions) need a password check within `REAUTH_WINDOW_MINUTES`; otherwise the member is sent to `/confirm-password` and back. Server code uses `requireRecentAuth()` / `requireRecentAuthPage()` from `src/server/auth/viewer.ts`. Email change, password change, deactivation and deletion ask for the password inline instead.
 - Email verification and password reset use single-use, expiring tokens. Unverified members can browse but not publish, apply, connect or message.
 - Usernames (the `/u/…` address) are generated from the name at signup and share one namespace with organization and project handles.
 
@@ -225,7 +227,9 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `DATABASE_URL` | PostgreSQL connection string |
 | `APP_URL` | Public base URL (links in emails, metadata) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
-| `SESSION_TTL_DAYS` | Session lifetime |
+| `SESSION_TTL_DAYS` | Absolute session lifetime (default 30): a session never outlives it, however active |
+| `SESSION_IDLE_DAYS` | Idle timeout (default 7): a session unused this long expires; activity slides it forward, up to `SESSION_TTL_DAYS` |
+| `REAUTH_WINDOW_MINUTES` | How long a password check counts as recent (default 15) for actions that require re-authentication |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |

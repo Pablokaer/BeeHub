@@ -11,7 +11,12 @@ const schema = z.object({
   APP_URL: z.string().url().default("http://localhost:3000"),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REQUIRE_EMAIL_VERIFICATION: bool.default(true),
+  // Absolute session lifetime: a session never outlives this, however active.
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // Idle timeout: a session unused for this long expires (activity slides it forward, up to the TTL).
+  SESSION_IDLE_DAYS: z.coerce.number().int().min(1).max(365).default(7),
+  // Sensitive actions (staff moderation, 2FA changes) need a password check within this window.
+  REAUTH_WINDOW_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(15),
   SMTP_URL: z.string().optional().default(""),
   MAIL_FROM: z.string().default("BeeHub <no-reply@collabhub.local>"),
   // "log" records emails in the outbox without sending (development and test environments).

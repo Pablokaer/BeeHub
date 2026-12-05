@@ -177,8 +177,8 @@ describe("authentication", () => {
     const u = await createUser();
     const a = await createSession(u.id);
     const b = await createSession(u.id);
-    await expect(changePassword(u, "wrong", "another good password", a.token)).rejects.toMatchObject({ fieldErrors: { currentPassword: expect.any(String) } });
-    await changePassword(u, "correct horse battery", "another good password", a.token);
+    await expect(changePassword(u, "wrong", "another good password", a.id)).rejects.toMatchObject({ fieldErrors: { currentPassword: expect.any(String) } });
+    await changePassword(u, "correct horse battery", "another good password", a.id);
     expect(await viewerFromSessionToken(a.token)).not.toBeNull();
     expect(await viewerFromSessionToken(b.token)).toBeNull();
   });
@@ -246,7 +246,7 @@ describe("security regressions: recovery credentials", () => {
     await requestPasswordReset(u.email);
     const reset = await sentMail({ where: { to: u.email, kind: "password-reset" } });
     const verify = await sentMail({ where: { to: u.email, kind: "verify-email" } });
-    await changeEmail(u, "new-address@example.test", "correct horse battery");
+    await changeEmail(u, "new-address@example.test", "correct horse battery", null);
     await expect(resetPassword(tokenFrom(reset.text), "replacement password")).rejects.toThrow(/invalid/);
     await expect(verifyEmail(tokenFrom(verify.text))).rejects.toThrow(/invalid/);
     const fresh = await sentMail({ where: { to: "new-address@example.test", kind: "verify-email" } });

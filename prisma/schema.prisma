@@ -415,15 +415,18 @@ model User {
 }
 
 model Session {
-  id         String   @id @default(cuid())
-  userId     String
-  tokenHash  String   @unique
-  createdAt  DateTime @default(now())
-  expiresAt  DateTime
-  lastSeenAt DateTime @default(now())
-  ip         String?
-  userAgent  String?
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id              String   @id @default(cuid())
+  userId          String
+  tokenHash       String   @unique
+  createdAt       DateTime @default(now())
+  /// Slides forward with activity (idle timeout), never past createdAt + SESSION_TTL_DAYS.
+  expiresAt       DateTime
+  lastSeenAt      DateTime @default(now())
+  /// Last time this session's password was checked (sign-in or re-authentication).
+  authenticatedAt DateTime @default(now())
+  ip              String?
+  userAgent       String?
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])

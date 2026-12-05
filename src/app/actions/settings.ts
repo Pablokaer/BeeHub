@@ -8,7 +8,7 @@ import { notificationTypeLabels } from "@/lib/constants";
 import { changeEmailSchema, changePasswordSchema, confirmPasswordSchema, educationSchema, experienceSchema, privacySchema, profileSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
 import { changeEmail, changePassword, deactivateAccount, deleteAccount, revokeOtherSessions, revokeSession } from "@/server/auth/service";
-import { endSession, getSessionToken, requireViewer } from "@/server/auth/viewer";
+import { endSession, getSessionId, requireViewer, startSession } from "@/server/auth/viewer";
 import { deleteEducation, deleteExperience, updatePrivacy, updateProfile, upsertEducation, upsertExperience } from "@/server/profiles";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { unblockUser } from "@/server/social/graph";
@@ -85,7 +85,9 @@ export async function changePasswordAction(_prev: ActionState, formData: FormDat
   return runAction(async () => {
     const viewer = await requireViewer();
     const input = parseForm(changePasswordSchema, formData);
-    await changePassword(viewer, input.currentPassword, input.password, await getSessionToken());
+    await changePassword(viewer, input.currentPassword, input.password, await getSessionId());
+    // The credential changed: this browser gets a new session too.
+    await startSession(viewer.id);
     return { ok: true, message: "Password changed. Other sessions were signed out." };
   });
 }
@@ -94,9 +96,10 @@ export async function changeEmailAction(_prev: ActionState, formData: FormData):
   return runAction(async () => {
     const viewer = await requireViewer();
     const input = parseForm(changeEmailSchema, formData);
-    await changeEmail(viewer, input.email, input.currentPassword);
+    await changeEmail(viewer, input.email, input.currentPassword, await getSessionId());
+    await startSession(viewer.id);
     refresh();
-    return { ok: true, message: `Email updated. Confirm it using the link we sent to ${input.email}.` };
+    return { ok: true, message: `Email updated. Other sessions were signed out. Confirm it using the link we sent to ${input.email}.` };
   });
 }
 
@@ -112,7 +115,7 @@ export async function revokeSessionAction(_prev: ActionState, formData: FormData
 export async function revokeOtherSessionsAction(_prev: ActionState): Promise<ActionState> {
   return runAction(async () => {
     const viewer = await requireViewer();
-    await revokeOtherSessions(viewer, await getSessionToken());
+    await revokeOtherSessions(viewer.id, await getSessionId());
     refresh();
     return { ok: true, message: "Signed out of all other sessions." };
   });

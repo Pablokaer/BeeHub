@@ -4,10 +4,11 @@ import { safeRedirect } from "@/lib/safe-redirect";
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
-import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema } from "@/lib/validation";
+import { confirmPasswordSchema, forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { authenticate, requestPasswordReset, resendVerification, resetPassword, signup, verifyEmail } from "@/server/auth/service";
-import { endSession, getRequestContext, getViewer, requireViewer, startSession } from "@/server/auth/viewer";
+import { authenticate, confirmPassword, requestPasswordReset, resendVerification, resetPassword, signup, verifyEmail } from "@/server/auth/service";
+import { endSession, getRequestContext, getSessionId, getViewer, requireViewer, startSession } from "@/server/auth/viewer";
+import { UnauthenticatedError } from "@/server/errors";
 
 export async function signupAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
@@ -24,6 +25,18 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
     const input = parseForm(loginSchema, formData);
     const user = await authenticate(input.email, input.password, await getRequestContext());
     await startSession(user.id);
+    redirect(safeRedirect(formData.get("next")));
+  });
+}
+
+/** Re-authentication before a sensitive action: checks the password, then returns to `next`. */
+export async function confirmPasswordAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const viewer = await requireViewer();
+    const sessionId = await getSessionId();
+    if (!sessionId) throw new UnauthenticatedError();
+    const input = parseForm(confirmPasswordSchema, formData);
+    await confirmPassword(viewer, sessionId, input.currentPassword, await getRequestContext());
     redirect(safeRedirect(formData.get("next")));
   });
 }

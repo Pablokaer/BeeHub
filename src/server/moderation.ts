@@ -1,10 +1,11 @@
 import "server-only";
-import type { ReportReason, ReportStatus, ReportTarget } from "@/generated/prisma/enums";
+import type { ReportReason, ReportStatus, ReportTarget, SiteRole } from "@/generated/prisma/enums";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
 import { isStaff, type Actor } from "./auth/types";
+import { revokeOtherSessions } from "./auth/service";
 import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
 
@@ -141,6 +142,23 @@ export async function setUserSuspended(actor: Actor, userId: string, suspended: 
     ...(suspended ? [db.session.deleteMany({ where: { userId } })] : []),
   ]);
   await audit({ actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId });
+}
+
+/**
+ * Changes a member's site role (admins only). Every session of the member is revoked, so the new
+ * privileges, granted or withdrawn, only ever apply after a fresh sign-in.
+ */
+export async function setSiteRole(actor: Actor, userId: string, role: SiteRole) {
+  if (actor.role !== "ADMIN") throw new ForbiddenError();
+  if (userId === actor.id) throw new ForbiddenError("You can't change your own role.");
+  const target = await db.user.findUnique({ where: { id: userId }, select: { role: true, status: true } });
+  if (!target || target.status === "DELETED") throw new NotFoundError();
+  if (target.role === role) return;
+  await db.$transaction(async (tx) => {
+    await tx.user.update({ where: { id: userId }, data: { role } });
+    await revokeOtherSessions(userId, null, tx);
+  });
+  await audit({ actorId: actor.id, action: "moderation.role_changed", entityType: "User", entityId: userId, metadata: { from: target.role, to: role } });
 }
 
 export async function listAuditLog(actor: Actor, take = 100) {

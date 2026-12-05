@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
-import { requireViewerPage } from "@/server/auth/viewer";
+import { requireRecentAuthPage, requireViewerPage } from "@/server/auth/viewer";
 import { isStaff } from "@/server/auth/types";
 import { backgroundJobsOverview, listAuditLog, listReports, moderationStats } from "@/server/moderation";
 import { reportReasonLabels } from "@/lib/constants";
@@ -19,6 +19,8 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
   const viewer = await requireViewerPage("/moderation");
   if (!isStaff(viewer)) notFound();
   const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : "open";
+  // Staff tools need a recent password check, so a stolen session cookie alone can't moderate.
+  await requireRecentAuthPage(tab === "open" ? "/moderation" : `/moderation?tab=${tab}`);
   const stats = await moderationStats(viewer);
   return (
     <div className="mx-auto max-w-5xl">
