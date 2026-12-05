@@ -199,29 +199,62 @@ export async function completeSignIn(userId: string, ctx: RequestContext = {}, l
   if (outcome.deletionCancelled) await flushInlineJobs();
 }
 
-/** `twoFactorVerified`: the sign-in included a second factor, so staff tools are open for a few minutes. */
-export async function createSession(userId: string, ctx: RequestContext = {}, opts: { twoFactorVerified?: boolean } = {}) {
-  const token = randomToken(32);
-  const expiresAt = new Date(Date.now() + env().SESSION_TTL_DAYS * 86400 * 1000);
-  await db.session.create({
-    data: {
-      userId,
-      tokenHash: sha256(token),
-      expiresAt,
-      ip: ctx.ip?.slice(0, 64) ?? null,
-      userAgent: ctx.userAgent?.slice(0, 300) ?? null,
-      twoFactorVerifiedAt: opts.twoFactorVerified ? new Date() : null,
-    },
-  });
-  return { token, expiresAt };
+const DAY_MS = 86400 * 1000;
+/** Activity is written back (lastSeenAt and the sliding expiry) at most this often. */
+const SESSION_TOUCH_MS = 10 * 60 * 1000;
+
+/** When a session expires: SESSION_IDLE_DAYS after its last use, never later than SESSION_TTL_DAYS after it started. */
+export function sessionExpiry(createdAt: Date, lastSeenAt: Date) {
+  const { SESSION_IDLE_DAYS, SESSION_TTL_DAYS } = env();
+  const idle = lastSeenAt.getTime() + SESSION_IDLE_DAYS * DAY_MS;
+  const absolute = createdAt.getTime() + SESSION_TTL_DAYS * DAY_MS;
+  return { expiresAt: new Date(Math.min(idle, absolute)), absoluteExpiresAt: new Date(absolute) };
 }
 
-/** Resolves a raw session token to the viewer, or null if invalid/expired/inactive. */
-export async function viewerFromSessionToken(token: string): Promise<Viewer | null> {
+/**
+ * Starts a session right after a password check. `previousToken` is the session cookie this browser
+ * already carried: it is deleted in the same transaction, so signing in again (or as someone else)
+ * never leaves the old session usable. `twoFactorVerified`: the sign-in included a second factor, so
+ * staff tools are open for a few minutes.
+ */
+export async function createSession(
+  userId: string,
+  ctx: RequestContext = {},
+  opts: { twoFactorVerified?: boolean; previousToken?: string | null } = {},
+) {
+  const token = randomToken(32);
+  const now = new Date();
+  const { expiresAt, absoluteExpiresAt } = sessionExpiry(now, now);
+  const session = await db.$transaction(async (tx) => {
+    if (opts.previousToken) await tx.session.deleteMany({ where: { tokenHash: sha256(opts.previousToken) } });
+    return tx.session.create({
+      data: {
+        userId,
+        tokenHash: sha256(token),
+        createdAt: now,
+        lastSeenAt: now,
+        expiresAt,
+        ip: ctx.ip?.slice(0, 64) ?? null,
+        userAgent: ctx.userAgent?.slice(0, 300) ?? null,
+        twoFactorVerifiedAt: opts.twoFactorVerified ? now : null,
+      },
+      select: { id: true },
+    });
+  });
+  // The cookie may live until the absolute cap; the server enforces the idle timeout.
+  return { id: session.id, token, expiresAt, cookieExpiresAt: absoluteExpiresAt };
+}
+
+/** The session behind a cookie, by id (never the token). */
+export type SessionInfo = { id: string };
+
+/** Resolves a raw session token to its session and viewer, or null if invalid/expired/inactive. */
+export async function resolveSession(token: string): Promise<{ session: SessionInfo; viewer: Viewer } | null> {
   const session = await db.session.findUnique({
     where: { tokenHash: sha256(token) },
     select: {
       id: true,
+      createdAt: true,
       expiresAt: true,
       lastSeenAt: true,
       twoFactorVerifiedAt: true,
@@ -234,28 +267,38 @@ export async function viewerFromSessionToken(token: string): Promise<Viewer | nu
       },
     },
   });
-  if (!session || session.expiresAt < new Date()) return null;
+  const now = new Date();
+  if (!session || session.expiresAt <= now) return null;
   const u = session.user;
   if (u.status !== "ACTIVE") return null;
-  // Touch lastSeenAt at most every 10 minutes.
-  if (Date.now() - session.lastSeenAt.getTime() > 10 * 60 * 1000) {
-    await db.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
+  // Sliding expiry: record activity at most every 10 minutes, pushing the idle deadline forward.
+  if (now.getTime() - session.lastSeenAt.getTime() > SESSION_TOUCH_MS) {
+    const { expiresAt } = sessionExpiry(session.createdAt, now);
+    await db.session.update({ where: { id: session.id }, data: { lastSeenAt: now, expiresAt } }).catch(() => undefined);
   }
   const twoFactorEnabled = !!u.twoFactor?.enabledAt;
   return {
-    id: u.id,
-    email: u.email,
-    username: u.username,
-    role: u.role,
-    status: u.status,
-    emailVerified: !!u.emailVerifiedAt,
-    displayName: u.profile?.displayName ?? u.username,
-    avatarKey: u.profile?.avatarKey ?? null,
-    avatarArt: u.profile?.avatarArt ?? null,
-    headline: u.profile?.headline ?? null,
-    twoFactorEnabled,
-    twoFactorVerifiedAt: twoFactorEnabled ? session.twoFactorVerifiedAt : null,
+    session: { id: session.id },
+    viewer: {
+      id: u.id,
+      email: u.email,
+      username: u.username,
+      role: u.role,
+      status: u.status,
+      emailVerified: !!u.emailVerifiedAt,
+      displayName: u.profile?.displayName ?? u.username,
+      avatarKey: u.profile?.avatarKey ?? null,
+      avatarArt: u.profile?.avatarArt ?? null,
+      headline: u.profile?.headline ?? null,
+      twoFactorEnabled,
+      twoFactorVerifiedAt: twoFactorEnabled ? session.twoFactorVerifiedAt : null,
+    },
   };
+}
+
+/** Resolves a raw session token to the viewer, or null if invalid/expired/inactive. */
+export async function viewerFromSessionToken(token: string): Promise<Viewer | null> {
+  return (await resolveSession(token))?.viewer ?? null;
 }
 
 export async function deleteSessionByToken(token: string) {
@@ -275,10 +318,12 @@ export async function revokeSession(actor: Actor, sessionId: string) {
   await audit({ actorId: actor.id, action: "auth.session_revoked", entityType: "Session", entityId: sessionId });
 }
 
-export async function revokeOtherSessions(actor: Actor, currentToken: string | null) {
-  await db.session.deleteMany({
-    where: { userId: actor.id, ...(currentToken ? { tokenHash: { not: sha256(currentToken) } } : {}) },
-  });
+/**
+ * Signs the user out everywhere except `keepSessionId` (the session making the change), or
+ * everywhere when it is null. Call it after every credential or privilege change.
+ */
+export async function revokeOtherSessions(userId: string, keepSessionId: string | null, tx: Tx = db) {
+  await tx.session.deleteMany({ where: { userId, ...(keepSessionId ? { id: { not: keepSessionId } } : {}) } });
 }
 
 // ───────────── Email verification ─────────────
@@ -382,7 +427,11 @@ export async function resetPassword(token: string, password: string, ctx: Reques
   return user;
 }
 
-export async function changePassword(actor: Actor, currentPassword: string, password: string, currentToken: string | null) {
+/**
+ * `keepSessionId` is the session making the change: it stays signed in (the caller rotates it),
+ * every other session of the account is revoked. Null revokes them all.
+ */
+export async function changePassword(actor: Actor, currentPassword: string, password: string, keepSessionId: string | null) {
   await rateLimit("login", `change-password|${actor.id}`);
   await requirePassword(actor, currentPassword);
   const passwordHash = await hashPassword(password);
@@ -393,10 +442,10 @@ export async function changePassword(actor: Actor, currentPassword: string, pass
     // A pending email change was authorized with the old password: it must be requested again.
     await dropPendingEmailChange(tx, actor.id);
     const updated = await tx.user.update({ where: { id: actor.id }, data: { passwordHash }, select: { email: true } });
+    await revokeOtherSessions(actor.id, keepSessionId, tx);
     await queueEmail(tx, { kind: "password-changed", to: updated.email, userId: actor.id });
     return updated;
   });
-  await revokeOtherSessions(actor, currentToken);
   await resetRateLimit("loginAccount", user.email);
   await resetRateLimit("twoFactor", actor.id);
   await audit({ actorId: actor.id, action: "auth.password_changed", entityType: "User", entityId: actor.id });
