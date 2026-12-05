@@ -361,6 +361,7 @@ export async function toggleLike(actor: Actor, postId: string) {
   const post = await db.post.findFirst({ where: { id: postId, ...visiblePostWhere() }, select: { id: true, authorId: true } });
   if (!post) throw new NotFoundError("Post not found.");
   if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError("Post not found.");
+  await rateLimit("like", actor.id);
   const existing = await db.reaction.findUnique({ where: { postId_userId: { postId, userId: actor.id } } });
   if (existing) {
     await db.$transaction([

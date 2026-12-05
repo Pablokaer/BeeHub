@@ -15,6 +15,7 @@ import { closeOpenOpportunities } from "./opportunities";
 import { opportunityCardSelect, personSelect, projectCardSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
+import { rateLimit } from "./security/rate-limit";
 
 function projectData(input: z.infer<typeof projectSchema>) {
   return {
@@ -38,6 +39,7 @@ function projectData(input: z.infer<typeof projectSchema>) {
 
 export async function createProject(actor: Actor, input: z.infer<typeof projectSchema>) {
   if (input.organizationId) await assertActiveOrgPermission(actor, input.organizationId, "publish");
+  await rateLimit("projectCreate", actor.id);
   await assertHandleAvailable(input.slug, "slug");
   const tagUsage = new TagUsageChanges();
   try {
