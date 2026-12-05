@@ -1150,6 +1150,8 @@ model Notification {
   @@index([emailOutboxId])
   /// Retention purge of read notifications (src/server/retention.ts).
   @@index([readAt])
+  // Plus the partial index "Notification_email_queued_idx" on (createdAt, id) for the unclaimed QUEUED rows
+  // the digest reads, in SQL only (migration 20261205816500): Prisma needs a preview feature for partial indexes.
 }
 
 model NotificationPreference {
