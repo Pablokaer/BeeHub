@@ -28,9 +28,12 @@ test("two people exchange direct messages without reloading", async ({ page, bro
   // Well under the old 4 s polling interval: this arrives over the stream.
   await expect(T(page, "Yes! Pushed to you live.")).toBeVisible({ timeout: 3_000 });
 
+  // The box clears once each send succeeds; filling before that would be wiped by the reset.
+  const box = L(page, "Message", { exact: true });
   for (const text of ["One", "Two", "Three"]) {
-    await L(page, "Message", { exact: true }).fill(`Burst ${text}`);
+    await box.fill(`Burst ${text}`);
     await page.getByRole("button", { name: "Send" }).click();
+    await expect(box).toHaveValue("");
   }
   for (const text of ["One", "Two", "Three"]) await expect(T(b, `Burst ${text}`)).toBeVisible({ timeout: 3_000 });
 });
