@@ -10,6 +10,8 @@
  *   JOBS_POLL_MS                wait between polls when the queue is empty (default 1000)
  *   JOBS_BATCH_SIZE             jobs claimed per batch (default 10)
  *   WORKER_SHUTDOWN_TIMEOUT_MS  longest wait for the current batch on shutdown (default 25000)
+ *   WORKER_HEARTBEAT_FILE       file touched on every loop iteration, for a container health check
+ *                               (unset: none; the Docker `worker` image sets it and checks its age)
  *
  * Errors are logged and handed to the error reporter chosen by ERROR_REPORTER (default: the built-in
  * log/OpenTelemetry adapter, src/server/observability/reporters.ts), installed at the start of main(),
@@ -19,6 +21,7 @@
 import "dotenv/config";
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { logger } from "../src/server/logger";
 import { reportError } from "../src/server/observability/reporter";
 import { installErrorReporter } from "../src/server/observability/reporters";
@@ -31,6 +34,7 @@ const POLL_MS = Math.max(100, Number(process.env.JOBS_POLL_MS) || 1000);
 const BATCH_SIZE = Math.max(1, Number(process.env.JOBS_BATCH_SIZE) || 10);
 const SHUTDOWN_TIMEOUT_MS = Math.max(1000, Number(process.env.WORKER_SHUTDOWN_TIMEOUT_MS) || 25_000);
 const SCHEDULER_TICK_MS = 30_000;
+const HEARTBEAT_FILE = process.env.WORKER_HEARTBEAT_FILE?.trim() || null;
 const workerId = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 
 installProcessErrorHandlers({ fields: { workerId } });
@@ -68,11 +72,29 @@ function idle(ms: number) {
   });
 }
 
+/**
+ * Records that the loop is alive (also while it backs off from database errors: the health check is about a
+ * hung process, and the readiness of the database is reported by the app's /api/health/ready).
+ */
+let heartbeatFailed = false;
+async function heartbeat() {
+  if (!HEARTBEAT_FILE) return;
+  try {
+    await writeFile(HEARTBEAT_FILE, String(Date.now()));
+    heartbeatFailed = false;
+  } catch (err) {
+    // Log once per outage, not once per poll.
+    if (!heartbeatFailed) logger.warn("worker.heartbeat_failed", { err, workerId });
+    heartbeatFailed = true;
+  }
+}
+
 async function main() {
   await installErrorReporter();
   logger.info("worker.started", { workerId, pollMs: POLL_MS, batchSize: BATCH_SIZE });
   let lastTick = 0;
   while (!stopping) {
+    await heartbeat();
     try {
       if (Date.now() - lastTick >= SCHEDULER_TICK_MS) {
         lastTick = Date.now();
