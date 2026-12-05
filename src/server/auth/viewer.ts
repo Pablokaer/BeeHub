@@ -7,6 +7,7 @@ import { env } from "../env";
 import { clientIpFrom } from "../security/client-ip";
 import { UnauthenticatedError } from "../errors";
 import { assertVerified } from "./verified";
+import { sessionCookieSecure } from "./cookie-security";
 import { createSession, deleteSessionByToken, resolveSession } from "./service";
 import { hasRecentTwoFactor, isStaff, type RequestContext, type Viewer } from "./types";
 
@@ -90,7 +91,7 @@ export async function startSession(userId: string, opts: { twoFactorVerified?: b
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env().NODE_ENV === "production",
+    secure: sessionCookieSecure(env().NODE_ENV, env().APP_URL),
     path: "/",
     expires: cookieExpiresAt,
   });
@@ -107,7 +108,7 @@ export async function setLoginChallengeCookie(token: string, expiresAt: Date) {
   (await cookies()).set(TWO_FACTOR_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env().NODE_ENV === "production",
+    secure: sessionCookieSecure(env().NODE_ENV, env().APP_URL),
     path: "/login",
     expires: expiresAt,
   });
