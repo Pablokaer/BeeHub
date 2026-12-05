@@ -52,7 +52,7 @@ describe("moderation evidence (MOD-02)", () => {
     const r = await fileReport(reporter, { targetType: "POST", targetId: p.id, reason: "SPAM" });
     const profile = await fileReport(reporter, { targetType: "USER", targetId: author.id, reason: "SPAM" });
     await deletePost(author, p.id);
-    expect(await db.post.count({ where: { id: p.id } })).toBe(0);
+    expect((await db.post.findUniqueOrThrow({ where: { id: p.id } })).status).toBe("DELETED");
     expect(readEvidence((await db.report.findUniqueOrThrow({ where: { id: r.id } })).evidence)?.body).toBe("buy cheap followers at spam.example");
     const open = (await listReports(mod, "OPEN")).find((x) => x.id === r.id);
     expect(open!.target).toMatchObject({ status: "DELETED", body: "buy cheap followers at spam.example", fromEvidence: true });
