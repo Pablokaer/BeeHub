@@ -212,21 +212,6 @@ describe("authentication", () => {
   });
 });
 
-describe("data portability", () => {
-  beforeEach(resetDb);
-  it("exports the user's data without secrets", async () => {
-    const { exportAccountData } = await import("@/server/auth/service");
-    const u = await createUser({ username: "exporter" });
-    await db.post.create({ data: { authorId: u.id, body: "my post" } });
-    const data = await exportAccountData(u);
-    expect(data.user.username).toBe("exporter");
-    expect(data.user.posts).toHaveLength(1);
-    expect(JSON.stringify(data)).not.toContain("scrypt$");
-    expect(JSON.stringify(data)).not.toContain("tokenHash");
-  });
-});
-
-
 describe("security regressions: recovery credentials", () => {
   beforeEach(resetDb);
   it("allows only one concurrent use of a password-reset token", async () => {

@@ -55,6 +55,19 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Scans the exact image this run pushed (and is about to deploy). Report-only, like the Trivy job in
+      # security.yml, which scans the same Dockerfile on pull requests; see docs/security/supply-chain.md.
+      - name: Trivy scan of the pushed image (report-only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.repository_owner }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
 
   migrate:
     needs: image

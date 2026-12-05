@@ -36,6 +36,8 @@ const schema = z.object({
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
   UPLOAD_MAX_MB: z.coerce.number().positive().max(20).default(5),
+  // Image storage per member (the re-encoded files they own, attached or not); 0 disables the limit.
+  UPLOAD_QUOTA_MB: z.coerce.number().min(0).default(200),
   // Where uploaded media is stored: "local" (UPLOAD_DIR) or "s3" (any S3-compatible bucket; see README).
   STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   S3_BUCKET: z.string().optional().default(""),
@@ -62,6 +64,8 @@ const schema = z.object({
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCRYPT_FAST: bool.default(false),
   CRON_SECRET: z.string().optional().default(""),
+  // Bearer token for GET /api/metrics (Prometheus text). Empty disables the endpoint and DB query timing.
+  METRICS_TOKEN: z.string().optional().default(""),
   // Test environments only (e2e): run background jobs in the request right after they are enqueued,
   // so no worker process is needed. Real deployments run `npm run worker` or POST /api/cron/run-jobs.
   JOBS_INLINE: bool.default(false),

@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { env, type Env } from "./env";
 import { logger } from "./logger";
+import { dbQueryDuration } from "./observability/metrics";
 import { onShutdown } from "./shutdown";
 
 type PoolEnv = Pick<
@@ -35,7 +36,12 @@ export function createDbClient(e: PoolEnv = env()) {
     // instead of crashing the process. The pool discards that connection and opens a new one.
     onPoolError: (err) => logger.error("db.pool_error", { err }),
   });
-  return new PrismaClient({ adapter });
+  // Query timings feed beehub_db_query_duration_seconds, only when metrics are scraped (the event
+  // costs a little per query).
+  const timed = env().METRICS_TOKEN !== "";
+  const client = new PrismaClient({ adapter, log: timed ? [{ emit: "event" as const, level: "query" as const }] : [] });
+  if (timed) client.$on("query", (e) => dbQueryDuration.observe({}, e.duration / 1000));
+  return client;
 }
 
 const globalForPrisma = globalThis as unknown as { prisma?: ReturnType<typeof createDbClient> };

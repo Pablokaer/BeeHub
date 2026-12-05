@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { db, type Tx } from "../db";
 import { env } from "../env";
 import { logger } from "../logger";
+import { reportError } from "../observability/reporter";
 import type { JobPayloads, JobType } from "./types";
 
 export type EnqueueOptions = {
@@ -63,5 +64,6 @@ export async function flushInlineJobs() {
     await drainJobs({ workerId: "inline" });
   } catch (err) {
     logger.error("jobs.inline_failed", { err });
+    await reportError(err, { source: "job", event: "jobs.inline_failed" });
   }
 }

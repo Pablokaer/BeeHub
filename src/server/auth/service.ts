@@ -11,6 +11,7 @@ import { cancelQueuedEmails, queueEmail } from "../mail/outbox";
 import { flushInlineJobs } from "../jobs/queue";
 import { logger } from "../logger";
 import { assertHandleAvailable } from "../handles";
+import { eraseMedia, eraseTraces, releaseEngagement } from "./erasure";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { PRIVACY_VERSION, TERMS_VERSION, hasAcceptedCurrentTerms } from "@/lib/legal";
 import { randomInt } from "node:crypto";
@@ -639,6 +640,7 @@ export async function eraseDueAccounts(now = new Date(), limit = ERASE_BATCH) {
  */
 export async function eraseAccount(userId: string, now = new Date()) {
   const erased = await db.$transaction(async (tx) => {
+    // Uploads and likes in flight wait for this (see assertNotDeletedUnderLock) and then fail.
     await lockCredentials(tx, userId);
     const due = await tx.user.count({ where: { id: userId, deletionScheduledFor: { lte: now }, status: { not: "DELETED" } } });
     if (due === 0) return false;
@@ -661,8 +663,10 @@ export async function eraseAccount(userId: string, now = new Date()) {
       if (heir) await tx.organizationMember.update({ where: { organizationId_userId: { organizationId, userId: heir.userId } }, data: { role: "OWNER" } });
       else await tx.organization.update({ where: { id: organizationId }, data: { status: "ARCHIVED" } });
     }
+    // Counters of surviving posts stay right. Posts made as an org or project stay with it, on the tombstone.
+    await releaseEngagement(tx, userId);
     // Personal content and relationships.
-    await tx.post.deleteMany({ where: { authorId: userId } });
+    await tx.post.deleteMany({ where: { authorId: userId, organizationId: null, projectId: null } });
     await tx.comment.deleteMany({ where: { authorId: userId } });
     await tx.message.deleteMany({ where: { senderId: userId } });
     await tx.conversationParticipant.deleteMany({ where: { userId } });
@@ -685,6 +689,9 @@ export async function eraseAccount(userId: string, now = new Date()) {
     await tx.notificationPreference.deleteMany({ where: { userId } });
     await tx.profile.deleteMany({ where: { userId } });
     await tx.handle.deleteMany({ where: { userId } });
+    const { email } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });
+    await eraseTraces(tx, { id: userId, email });
+    await eraseMedia(tx, userId);
     await tx.user.update({
       where: { id: userId },
       data: {
@@ -703,7 +710,10 @@ export async function eraseAccount(userId: string, now = new Date()) {
     });
     return true;
   });
-  if (erased) await audit({ actorId: null, action: "auth.account_deleted", entityType: "User", entityId: userId });
+  if (erased) {
+    await audit({ actorId: null, action: "auth.account_deleted", entityType: "User", entityId: userId });
+    await flushInlineJobs();
+  }
   return erased;
 }
 
@@ -723,32 +733,4 @@ export async function acceptCurrentTerms(actor: Actor) {
 export async function needsTermsAcceptance(userId: string) {
   const u = await db.user.findUnique({ where: { id: userId }, select: { termsVersion: true, privacyVersion: true } });
   return !!u && !hasAcceptedCurrentTerms(u);
-}
-
-/** Data portability: everything we hold about the user, as JSON. */
-export async function exportAccountData(actor: Actor) {
-  const user = await db.user.findUnique({
-    where: { id: actor.id },
-    select: {
-      id: true, email: true, pendingEmail: true, username: true, createdAt: true, emailVerifiedAt: true,
-      profile: true,
-      skills: { select: { kind: true, tag: { select: { name: true } } } },
-      experiences: true,
-      educations: true,
-      orgMemberships: { select: { role: true, title: true, organization: { select: { name: true, slug: true } } } },
-      projectMemberships: { select: { role: true, title: true, project: { select: { name: true, slug: true } } } },
-      posts: { select: { id: true, body: true, type: true, createdAt: true, status: true } },
-      comments: { select: { id: true, postId: true, body: true, createdAt: true } },
-      applications: { select: { id: true, opportunityId: true, message: true, status: true, createdAt: true } },
-      messages: { select: { id: true, conversationId: true, body: true, createdAt: true } },
-      following: { select: { userId: true, organizationId: true, projectId: true, createdAt: true } },
-      sessions: { select: { createdAt: true, lastSeenAt: true, ip: true, userAgent: true } },
-    },
-  });
-  if (!user) throw new NotFoundError();
-  const connections = await db.connection.findMany({
-    where: { status: "ACCEPTED", OR: [{ userAId: actor.id }, { userBId: actor.id }] },
-    select: { userAId: true, userBId: true, createdAt: true },
-  });
-  return { exportedAt: new Date().toISOString(), user, connections };
 }

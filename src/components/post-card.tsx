@@ -19,6 +19,8 @@ const typeTone = (t: PostCore["type"]) => (t === "HELP_REQUEST" ? "warn" : t ===
 /** Author hierarchy: who, then (compact) what kind of post, when, and why it is in your feed. */
 function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | "md"; context?: string | null }) {
   const authorName = personName(post.author);
+  // An org or project post whose author deleted their account is shown as the entity's alone.
+  const anonymous = post.author.status === "DELETED";
   const entity = post.project
     ? { name: post.project.name, href: `/p/${post.project.slug}`, logo: <EntityLogo name={post.project.name} imageKey={post.project.logoKey} kind="project" size={size} /> }
     : post.organization
@@ -40,16 +42,18 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
         </span>
         <p className="text-xs text-muted [overflow-wrap:break-word]">
           {entity ? (
-            <>
-              by{" "}
-              <PersonLink person={post.author} className="link-subtle">
-                {authorName}
-              </PersonLink>
-            </>
+            !anonymous && (
+              <>
+                by{" "}
+                <PersonLink person={post.author} className="link-subtle">
+                  {authorName}
+                </PersonLink>
+              </>
+            )
           ) : (
             post.author.profile?.headline
           )}
-          {" · "}
+          {!(entity && anonymous) && " · "}
           <Link href={`/posts/${post.id}`} className="link-subtle">
             <time dateTime={post.createdAt.toISOString()}>{timeAgo(post.createdAt)}</time>
           </Link>
@@ -112,20 +116,33 @@ function Content({ post }: { post: PostCore }) {
   );
 }
 
+/** "Post by <author>", or by the organization or project alone when its author deleted their account. */
+function postLabel(post: PostCore) {
+  if (post.author.status === "DELETED") {
+    const entityName = post.project?.name ?? post.organization?.name;
+    if (entityName) return `Post by ${entityName}`;
+  }
+  return `Post by ${personName(post.author)}`;
+}
+
 export function PostCard({ post, signedIn, reason, standalone, className }: { post: HydratedPost; signedIn: boolean; reason?: string | null; standalone?: boolean; className?: string }) {
   const isPlainShare = !!post.repostOf && !post.body && post.images.length === 0;
   const main: PostCore = isPlainShare && post.repostOf ? post.repostOf : post;
-  const sharer = personName(post.author);
+  // A share made as an org or project whose author deleted their account is credited to the entity.
+  const sharerEntity = post.author.status === "DELETED"
+    ? post.project ? { name: post.project.name, href: `/p/${post.project.slug}` } : post.organization ? { name: post.organization.name, href: `/o/${post.organization.slug}` } : null
+    : null;
+  const sharer = sharerEntity?.name ?? personName(post.author);
   // Interactions on a plain share apply to the original post.
   const target = isPlainShare && post.repostOf ? { ...post.repostOf, liked: post.repostLiked, saved: post.repostSaved } : post;
   return (
-    <article className={cn("panel cm-post", className)} aria-label={`Post by ${personName(main.author)}`}>
+    <article className={cn("panel cm-post", className)} aria-label={postLabel(main)}>
       {isPlainShare && (
         <p className="mb-1.5 flex items-center gap-1.5 text-xs text-muted">
           <PixelIcon name="share" size={14} />
-          <PersonLink person={post.author} className="link-subtle font-semibold text-ink-2">
+          <MaybeLink href={sharerEntity?.href ?? personHref(post.author)} className="link-subtle font-semibold text-ink-2">
             {sharer}
-          </PersonLink>{" "}
+          </MaybeLink>{" "}
           shared this
         </p>
       )}
