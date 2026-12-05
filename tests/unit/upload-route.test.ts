@@ -10,7 +10,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), connection: async () => {} }));
 vi.mock("@/server/auth/service", () => ({
-  viewerFromSessionToken: async () => session.viewer,
+  resolveSession: async () => (session.viewer ? { session: { id: "session-1" }, viewer: session.viewer } : null),
   createSession: vi.fn(),
   deleteSessionByToken: vi.fn(),
 }));
