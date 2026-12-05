@@ -79,6 +79,14 @@ describe("SITE_INDEXABLE", () => {
     expect(parseEnv({ ...base, SITE_INDEXABLE: "false" }).SITE_INDEXABLE).toBe(false);
   });
 
+  it("reads the switch the way Caddy does: empty is true, anything but true or false is rejected", () => {
+    expect(parseEnv({ ...base, SITE_INDEXABLE: "" }).SITE_INDEXABLE).toBe(true);
+    expect(parseEnv({ ...base, SITE_INDEXABLE: "true" }).SITE_INDEXABLE).toBe(true);
+    for (const v of ["0", "no", "FALSE", "False"]) {
+      expect(() => parseEnv({ ...base, SITE_INDEXABLE: v })).toThrow(/SITE_INDEXABLE/);
+    }
+  });
+
   it("makes the proxy send X-Robots-Tag: noindex, and keeps the CSP nonce on metadata routes", async () => {
     site.indexable = true;
     const open = await proxy(new NextRequest("http://localhost/robots.txt"));
