@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
-import { authenticate, deleteAccount } from "@/server/auth/service";
+import { authenticate } from "@/server/auth/service";
 import { audit } from "@/server/audit";
 import { fileReport } from "@/server/moderation";
 import { createOrganization } from "@/server/organizations";
@@ -10,7 +10,7 @@ import { syntheticPortrait } from "../fixtures/portrait";
 import { updateProfile } from "@/server/profiles";
 import { getStorage } from "@/server/storage";
 import { searchPosts } from "@/server/search";
-import { createUser, drainJobs, resetDb, type TestUser } from "../helpers";
+import { createUser, deleteAccountNow, drainJobs, resetDb, type TestUser } from "../helpers";
 
 const PASSWORD = "correct horse battery";
 const IP = "203.0.113.77";
@@ -103,7 +103,7 @@ describe("account deletion erases personal data (PRIV-02)", () => {
     expect(await db.mention.count({ where: { userId: dora.id } })).toBe(1);
     expect(await db.notification.count({ where: { actorId: dora.id } })).toBeGreaterThan(0);
 
-    await deleteAccount(dora, PASSWORD);
+    await deleteAccountNow(dora, PASSWORD);
     // Files are erased by background jobs (written in the deletion transaction).
     expect(await db.job.count({ where: { type: "erase-media", status: "PENDING" } })).toBeGreaterThan(0);
     await drainJobs();
@@ -160,7 +160,7 @@ describe("account deletion erases personal data (PRIV-02)", () => {
     const key = await upload(dora);
     const del = vi.spyOn(getStorage(), "delete").mockRejectedValueOnce(new Error("storage unavailable"));
 
-    await deleteAccount(dora, PASSWORD);
+    await deleteAccountNow(dora, PASSWORD);
     expect(await db.mediaAsset.count({ where: { key } })).toBe(0);
     expect(await drainJobs()).toMatchObject({ failed: 1 });
     expect(await exists(key)).toBe(true);
@@ -179,7 +179,7 @@ describe("account deletion erases personal data (PRIV-02)", () => {
     const dora = await createUser();
     const org = await createOrganization(dora, { name: "Solo Org", slug: "solo-org", type: "COMPANY", tags: [] });
     const post = await createPost(dora, { actingAs: `org:${org.id}`, type: "TEXT", body: "Solo news", imageKeys: [] });
-    await deleteAccount(dora, PASSWORD);
+    await deleteAccountNow(dora, PASSWORD);
     expect(await db.organization.findUniqueOrThrow({ where: { id: org.id } })).toMatchObject({ status: "ARCHIVED" });
     expect(await db.post.findUnique({ where: { id: post.id }, select: { authorId: true } })).toEqual({ authorId: dora.id });
     // Hidden with its archived org.
@@ -195,7 +195,7 @@ describe("account deletion erases personal data (PRIV-02)", () => {
     const theirs = ["loginAccount:ab_c@example.test", "login:ab_c@example.test|10.0.0.1", "login:bxc@example.test|10.0.0.1", "passwordReset:bxc@example.test|*", `upload:${other.id}`, `login:sensitive-account|${other.id}`];
     await db.rateLimit.createMany({ data: [...mine, ...theirs].map((key) => ({ key, count: 3, windowStart: new Date() })) });
 
-    await deleteAccount(dora, PASSWORD);
+    await deleteAccountNow(dora, PASSWORD);
     expect((await db.rateLimit.findMany({ where: { key: { in: [...mine, ...theirs] } }, select: { key: true } })).map((r) => r.key).sort()).toEqual([...theirs].sort());
   });
 
@@ -203,7 +203,7 @@ describe("account deletion erases personal data (PRIV-02)", () => {
     const dora = await createUser();
     const bruno = await createUser();
     const post = await createPost(bruno, { actingAs: "user", type: "TEXT", body: "Like me", imageKeys: [] });
-    await deleteAccount(dora, PASSWORD);
+    await deleteAccountNow(dora, PASSWORD);
 
     await expect(toggleLike(dora, post.id)).rejects.toThrow();
     expect(await db.post.findUniqueOrThrow({ where: { id: post.id } })).toMatchObject({ likeCount: 0 });

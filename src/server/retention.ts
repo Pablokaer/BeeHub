@@ -16,6 +16,14 @@ import { logger } from "./logger";
 export const EMAIL_OUTBOX_RETENTION_DAYS = 30;
 /** Read notifications are kept this long after they were read. Unread ones are kept. */
 export const READ_NOTIFICATION_RETENTION_DAYS = 180;
+/** Resolved reports (actioned or dismissed) are kept this long after resolution. Open reports are kept until resolved. */
+export const RESOLVED_REPORT_RETENTION_DAYS = 365;
+/**
+ * IP addresses on audit log entries are cleared this long after the entry was written; the entry
+ * itself follows `AUDIT_LOG_RETENTION_DAYS`. Access logs (IP, date and time) must be kept at least
+ * 6 months (Marco Civil da Internet, art. 15), so this is the legal floor and no shorter.
+ */
+export const AUDIT_LOG_IP_RETENTION_DAYS = AUDIT_LOG_MIN_RETENTION_DAYS;
 /** Rows deleted per statement. */
 export const PURGE_BATCH_SIZE = 1000;
 
@@ -90,8 +98,10 @@ export async function purgeReadNotifications({ now = new Date(), days = READ_NOT
 /**
  * Deletes audit log entries older than `days` (the `AUDIT_LOG_RETENTION_DAYS` policy). 0 keeps the
  * audit log forever: nothing is deleted. The audit log holds the access logs, which must be kept at
- * least 6 months (Marco Civil da Internet, art. 15), so a shorter period is refused. Entries under
- * legal hold or kept as evidence are MOD-02's concern; until then, set 0 to keep everything.
+ * least 6 months (Marco Civil da Internet, art. 15), so a shorter period is refused. `moderation.*`
+ * entries about an account that is still suspended are kept for as long as the suspension lasts.
+ * Other entries under legal hold or kept as evidence are MOD-02's concern; until then, set 0 to keep
+ * everything.
  */
 export async function purgeAuditLog({ now = new Date(), days = env().AUDIT_LOG_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
   if (days <= 0) {
@@ -99,7 +109,39 @@ export async function purgeAuditLog({ now = new Date(), days = env().AUDIT_LOG_R
     return { deleted: 0 };
   }
   if (days < AUDIT_LOG_MIN_RETENTION_DAYS) throw new Error(`Audit log retention must be 0 or at least ${AUDIT_LOG_MIN_RETENTION_DAYS} days`);
-  const deleted = await deleteInBatches("AuditLog", Prisma.sql`"createdAt" < ${cutoff(now, days)}`, batchSize);
+  const deleted = await deleteInBatches(
+    "AuditLog",
+    Prisma.sql`"createdAt" < ${cutoff(now, days)}
+      AND NOT (action LIKE 'moderation.%' AND EXISTS (SELECT 1 FROM "User" u WHERE u.id = "AuditLog"."entityId" AND u.status = 'SUSPENDED'))`,
+    batchSize,
+  );
   logger.info("retention.purged", { table: "AuditLog", days, deleted });
   return { deleted };
+}
+
+/** Deletes reports actioned or dismissed more than `days` ago. Open reports are kept. */
+export async function purgeResolvedReports({ now = new Date(), days = RESOLVED_REPORT_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  const deleted = await deleteInBatches("Report", Prisma.sql`status <> 'OPEN' AND "resolvedAt" < ${cutoff(now, days)}`, batchSize);
+  logger.info("retention.purged", { table: "Report", days, deleted });
+  return { deleted };
+}
+
+/**
+ * Clears the IP address of audit log entries written more than `days` ago (never fewer than the
+ * 6-month legal floor). The entries themselves are kept (see purgeAuditLog). The append-only trigger
+ * on AuditLog allows this redaction.
+ */
+export async function clearAuditLogIps({ now = new Date(), days = AUDIT_LOG_IP_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  if (days < AUDIT_LOG_MIN_RETENTION_DAYS) throw new Error(`Audit log IP retention must be at least ${AUDIT_LOG_MIN_RETENTION_DAYS} days`);
+  const before = cutoff(now, days);
+  let cleared = 0;
+  for (;;) {
+    const count = await db.$executeRaw`
+      UPDATE "AuditLog" SET ip = NULL
+      WHERE id IN (SELECT id FROM "AuditLog" WHERE ip IS NOT NULL AND "createdAt" < ${before} LIMIT ${batchSize})`;
+    cleared += count;
+    if (count < batchSize) break;
+  }
+  logger.info("retention.purged", { table: "AuditLog", column: "ip", days, cleared });
+  return { cleared };
 }

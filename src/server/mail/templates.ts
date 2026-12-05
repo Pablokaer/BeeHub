@@ -22,6 +22,23 @@ export function resetPasswordTemplate(name: string, token: string) {
   };
 }
 
+export function accountDeletionTemplate(name: string, token: string, eraseAt: Date) {
+  const link = url(`/restore-account?token=${encodeURIComponent(token)}`);
+  const when = eraseAt.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
+  return {
+    subject: `Your ${siteConfig.name} account will be deleted`,
+    text: `Hi ${name},\n\nWe received your request to delete your account. It is deactivated now, and on ${when} (UTC) your profile, posts, messages and other personal data will be erased for good.\n\nChanged your mind? Keep your account with this link, or simply sign in again before then:\n\n${link}\n\nIf you didn't ask for this, use the link and then change your password.\n`,
+    link,
+  };
+}
+
+export function deletionCancelledTemplate(name: string) {
+  return {
+    subject: `Your ${siteConfig.name} account will not be deleted`,
+    text: `Hi ${name},\n\nSomeone signed in to your account, so its scheduled deletion was cancelled and the account is active again. If you still want to delete it, request it again from Settings: ${url("/settings/data")}\n\nIf this sign-in wasn't you, reset your password immediately: ${url("/forgot-password")}\n`,
+  };
+}
+
 export function passwordChangedTemplate(name: string) {
   return {
     subject: `Your ${siteConfig.name} password was changed`,

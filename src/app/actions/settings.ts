@@ -7,7 +7,7 @@ import type { ActionState } from "@/lib/action-state";
 import { notificationTypeLabels } from "@/lib/constants";
 import { changeEmailSchema, changePasswordSchema, confirmPasswordSchema, educationSchema, experienceSchema, privacySchema, profileSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { cancelEmailChange, changeEmail, changePassword, deactivateAccount, deleteAccount, revokeOtherSessions, revokeSession } from "@/server/auth/service";
+import { acceptCurrentTerms, cancelEmailChange, changeEmail, changePassword, deactivateAccount, requestAccountDeletion, revokeOtherSessions, revokeSession } from "@/server/auth/service";
 import { endSession, getRequestContext, getSessionToken, requireViewer } from "@/server/auth/viewer";
 import { deleteEducation, deleteExperience, updatePrivacy, updateProfile, upsertEducation, upsertExperience } from "@/server/profiles";
 import { updateNotificationPreferences } from "@/server/notifications";
@@ -153,9 +153,19 @@ export async function deleteAccountAction(_prev: ActionState, formData: FormData
     const viewer = await requireViewer();
     const input = parseForm(confirmPasswordSchema, formData);
     if (formData.get("confirm") !== "DELETE") return { ok: false, message: "Type DELETE to confirm.", fieldErrors: { confirm: "Type DELETE to confirm" } };
-    await deleteAccount(viewer, input.currentPassword);
+    const { scheduledFor } = await requestAccountDeletion(viewer, input.currentPassword);
     await endSession();
-    await setFlash("Your account and personal data were deleted.", "info");
+    const when = scheduledFor.toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" });
+    await setFlash(`Your account is deactivated and will be erased on ${when}. To keep it, sign in again before then or use the link we emailed you.`, "info");
     redirect("/");
+  });
+}
+
+export async function acceptTermsAction(_prev: ActionState): Promise<ActionState> {
+  return runAction(async () => {
+    const viewer = await requireViewer();
+    await acceptCurrentTerms(viewer);
+    refresh();
+    return { ok: true, message: "Thanks. You're all set." };
   });
 }

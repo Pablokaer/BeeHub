@@ -253,7 +253,7 @@ const sections: LegalSection[] = [
             [
               "Account, profile and content",
               <>
-                While your account exists. Most of it is erased immediately when you delete your account, with the exceptions listed under{" "}
+                While your account exists. Most of it is erased when you delete your account, after a {R.deletionGracePeriod} grace period, with the exceptions listed under{" "}
                 <a href="#after-deletion" className="link">
                   What happens when you delete your account
                 </a>{" "}
@@ -276,7 +276,8 @@ const sections: LegalSection[] = [
           What happens when you delete your account
         </h3>
         <p>
-          Deleting your account immediately and permanently erases your profile, skills, experience and education, posts, comments, likes, saved posts, the messages you sent,
+          When you delete your account it is deactivated and you are signed out at once, and we email you a link to restore it. For {R.deletionGracePeriod} you can change
+          your mind by following that link or simply signing in again. When the grace period ends, we permanently erase your profile, skills, experience and education, posts, comments, likes, saved posts, the messages you sent,
           your applications, connections, follows, blocks, team and organization memberships, notifications, sessions and preferences, and releases your username and email
           address. Projects and organizations you owned are handed over to another admin or, if there is none, archived (archived projects are also made private).
         </p>
@@ -291,6 +292,9 @@ const sections: LegalSection[] = [
           <li>Projects and organizations handed over to another admin, including the content you added to them, stay under the new owner.</li>
           <li>Invitations and partnership requests you sent remain in the recipients’ history.</li>
         </List>
+        <p>
+          We also record which version of the Terms of Service and of this Privacy Policy you accepted, and when; this record is erased with your account.
+        </p>
         <p>
           We keep an anonymous placeholder record (with no email, username or password) so that other members’ history stays consistent, together with the records we must keep
           for security, legal or moderation reasons for the periods above — for example security log entries and reports you filed.
