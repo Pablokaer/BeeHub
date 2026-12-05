@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { THEME_SCRIPT } from "@/components/shell/theme";
+import { CHALLENGE_ORIGIN } from "./challenge";
 
 /**
  * Content Security Policy for HTML pages, built per request by `src/proxy.ts`.
@@ -17,6 +18,11 @@ import { THEME_SCRIPT } from "@/components/shell/theme";
  * CSP has no way to allow a dynamic attribute other than 'unsafe-inline' (nonces never apply
  * to attributes; hashes need 'unsafe-hashes' and fixed values). Attribute styles can't run
  * script or use selectors, and url() loads still go through img-src/font-src.
+ *
+ * Bot challenge: with Cloudflare Turnstile on (`challenge`), its origin is allowed for scripts
+ * (the widget loads api.js from there; a host source works next to the nonce because
+ * 'strict-dynamic' is not used) and frames. It is the same on every page, because client-side
+ * navigation keeps the policy of the first page loaded.
  */
 const sha256Source = (script: string) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
 
@@ -37,28 +43,46 @@ export function createNonce(): string {
   return btoa(String.fromCharCode(...bytes));
 }
 
-export function buildCsp(nonce: string, { isDev = false }: { isDev?: boolean } = {}): string {
+export function buildCsp(nonce: string, { isDev = false, challenge = false }: { isDev?: boolean; challenge?: boolean } = {}): string {
+  const extra = challenge ? ` ${CHALLENGE_ORIGIN}` : "";
   return [
     "default-src 'self'",
     // Dev only: React uses eval to rebuild server error stacks in the browser.
-    `script-src 'self' 'nonce-${nonce}' ${THEME_SCRIPT_HASH} ${REACT_SHELL_TIME_SCRIPT_HASH}${isDev ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'nonce-${nonce}' ${THEME_SCRIPT_HASH} ${REACT_SHELL_TIME_SCRIPT_HASH}${isDev ? " 'unsafe-eval'" : ""}${extra}`,
     // Dev only: the dev overlay and HMR inject <style> tags without the nonce.
     `style-src 'self' ${isDev ? "'unsafe-inline'" : `'nonce-${nonce}'`}`,
     "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
+    // 'self' keeps what default-src allowed before the provider was added.
+    ...(challenge ? [`frame-src 'self'${extra}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    // Violations go to /api/csp-report: `report-to` names the Reporting-Endpoints entry (below),
+    // `report-uri` is the fallback for browsers without the Reporting API (ignored when report-to works).
+    `report-uri ${CSP_REPORT_PATH}`,
+    `report-to ${CSP_REPORT_GROUP}`,
   ].join("; ");
 }
 
+/** Where browsers send CSP violation reports (src/app/api/csp-report/route.ts). */
+export const CSP_REPORT_PATH = "/api/csp-report";
+/** The Reporting-Endpoints name the policy's `report-to` refers to. */
+export const CSP_REPORT_GROUP = "csp";
+/**
+ * The Reporting-Endpoints header sent with every page next to the policy. The URL is relative: the
+ * browser resolves it against the page, so it always points at the origin that served the page.
+ */
+export const REPORTING_ENDPOINTS = `${CSP_REPORT_GROUP}="${CSP_REPORT_PATH}"`;
+
 /**
  * `CSP_REPORT_ONLY=true` sends the policy as Content-Security-Policy-Report-Only, for a staged
- * rollout: violations show in the browser console without blocking anything. Next.js reads the
- * nonce from either header.
+ * rollout: violations show in the browser console without blocking anything, and either way the
+ * browser reports them to /api/csp-report (logged and counted). Next.js reads the nonce from either
+ * header.
  */
 export function cspHeaderName(reportOnly = process.env.CSP_REPORT_ONLY === "true"): string {
   return reportOnly ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy";

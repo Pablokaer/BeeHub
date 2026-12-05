@@ -17,6 +17,10 @@ x-app-env: &app-env
   # refuses placeholders and values under 32 characters: openssl rand -base64 32
   CRON_SECRET: ${CRON_SECRET:-}
   EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET:-}
+  # Optional here (MAIL_TRANSPORT=log); a real deployment must set both (docs/PRODUCTION.md).
+  SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+  UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:-}
+  EMAIL_WEBHOOK_SIGNING_SECRET: ${EMAIL_WEBHOOK_SIGNING_SECRET:-}
   # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
   TRUSTED_PROXY_HOPS: "0"
   # Encrypts TOTP secrets at rest (AES-256-GCM). Required: set it in the shell or `.env` (openssl rand -base64 32),

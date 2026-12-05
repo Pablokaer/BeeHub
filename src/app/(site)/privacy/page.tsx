@@ -96,6 +96,12 @@ const sections: LegalSection[] = [
           <li>Counters used to limit abuse (for example sign-in attempts per email address and IP address).</li>
           <li>Records of the emails we send you (recipient, subject, type and delivery status).</li>
         </List>
+        <H3>Product measurement</H3>
+        <p>
+          To learn whether {name} helps people get started, we record the first time your account reaches each of these steps, with the date: signing up, verifying your email,
+          completing your profile, creating a project, publishing an opportunity, sending an application and having one accepted. We store no IP address, device details or
+          content with these records, and only staff see them, as totals per signup week.
+        </p>
         <p>We do not use advertising or third-party analytics tools, and we do not buy data about you from others.</p>
       </>
     ),
@@ -130,6 +136,11 @@ const sections: LegalSection[] = [
               "Recommend people, projects and opportunities and rank your “For you” feed (see section 4)",
               "Skills, interests, availability, preferences, experience level, location, connections, projects",
               "Legitimate interest in offering relevant matches (LGPD art. 7, IX; GDPR art. 6(1)(f)); you can opt out",
+            ],
+            [
+              "Measure how many members reach each step of getting started (product measurement), shown to staff only as totals per signup week",
+              "The date your account first reached each step",
+              "Legitimate interest in improving the service (LGPD art. 7, IX; GDPR art. 6(1)(f))",
             ],
             [
               "Keep the platform safe: rate limits, fraud and abuse prevention, security logs, handling reports and moderation",
@@ -268,6 +279,7 @@ const sections: LegalSection[] = [
             ["Abuse-prevention counters", <Fact key="3" value={R.rateLimits} />],
             ["Email delivery records", <Fact key="4" value={R.emailRecords} />],
             ["Notifications", <Fact key="5" value={R.notifications} />],
+            ["Product measurement records (the date you first reached each step)", "While your account exists; erased with it."],
             ["Reports and moderation decisions", <Fact key="6" value={R.moderation} />],
             ["Uploaded images, after account deletion", <Fact key="7" value={R.mediaAfterDeletion} />],
             ["Backups", <Fact key="8" value={R.backups} />],
@@ -279,7 +291,7 @@ const sections: LegalSection[] = [
         <p>
           When you delete your account it is deactivated and you are signed out at once, and we email you a link to restore it. For {R.deletionGracePeriod} you can change
           your mind by following that link or simply signing in again. When the grace period ends, we permanently erase your profile, skills, experience and education, posts, comments, likes, saved posts, the messages you sent,
-          your applications, connections, follows, blocks, team and organization memberships, notifications, sessions and preferences, and releases your username and email
+          your applications, connections, follows, blocks, team and organization memberships, notifications, product measurement records, sessions and preferences, and releases your username and email
           address. Projects and organizations you owned are handed over to another admin or, if there is none, archived (archived projects are also made private).
         </p>
         <p>
@@ -287,7 +299,8 @@ const sections: LegalSection[] = [
         </p>
         <List>
           <li>
-            Images you uploaded (avatar, cover, post and project images) are detached from your account but the files are kept for <Fact value={R.mediaAfterDeletion} />.
+            Images you uploaded that an organization or project still shows (logos, covers, gallery images, images in its posts) stay with it, no longer linked to your
+            profile. Your other uploads, such as your avatar, cover and post images, are deleted: <Fact value={R.mediaAfterDeletion} />.
           </li>
           <li>Opportunities you published stay with the project or organization they belong to, no longer linked to your profile.</li>
           <li>Projects and organizations handed over to another admin, including the content you added to them, stay under the new owner.</li>

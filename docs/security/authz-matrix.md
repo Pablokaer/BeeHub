@@ -321,7 +321,9 @@ Target is user T. Columns are the viewer.
 | MSG-05 | Send message | 401 | A (UNV: V) | N | D | N | `actions/social.ts:179`; `messaging.ts:77-80` |
 | MSG-06 | Existing conversation after recipient switches to `CONNECTIONS` | — | A | — | D | — | `messaging.ts:34-35` (by design) |
 | MSG-07 | Open a conversation whose other participant deleted their account | — | A (read-only) | N | — | — | `messaging.ts:162-173` (`other: null`, `canSend: false`); `sendMessage :111` — F-13 resolved |
-| MSG-08 | Report a message | 401 | A | N | A | N | `src/server/moderation.ts:25-29` (participants only, staff included) |
+| MSG-08 | Report a received message (thread: flag button on each received message) | 401 | A | N | A | N | `src/server/moderation.ts:54-58` (participants only, staff included; a missing id and someone else's message answer alike); UI `src/app/(app)/messages/[id]/thread.tsx` |
+| MSG-09 | Report a message one sent | 401 | D | N | D | N | `moderation.ts:63-71` (`isOwnMessage`, checked after existence so it reveals nothing) |
+| MSG-10 | Block the other participant from the thread (header menu) | 401 | A | N | A | N | `actions/social.ts:110 (blockInConversationAction)`; `messaging.ts:205 (blockConversationMember)`: participant check first, then `blockUser` (staff targets D, see BLK-01); the thread then re-renders closed |
 
 ## 13. Notification (`NTF`)
 
@@ -370,16 +372,16 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 
 | ID | Action | ANON | MBR | MOD | ADM | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- |
-| MOD-01 | File a report (any target type; MESSAGE only by participants; not on self) | 401 | A (UNV: A) | A | A | `actions/social.ts:213`; `moderation.ts:21-34` |
+| MOD-01 | File a report (any target type; MESSAGE only by participants, and only messages they received; not on self) | 401 | A (UNV: A) | A | A | `actions/social.ts:213`; `moderation.ts:21-34` |
 | MOD-02 | Report a private project the reporter can't see (existence probe) | 401 | N (same error as a missing id) | A | A | `moderation.ts` `targetExists` — F-23 (fixed) |
 | MOD-03 | Open `/moderation`, list reports with previews | 401 | N | A | A | `src/app/(app)/moderation/page.tsx:19-20`; `moderation.ts:75-76` |
-| MOD-04 | Resolve report: dismiss / remove content / restore | 401 | D | A | A | `actions/social.ts:221`; `moderation.ts:92-96` |
-| MOD-05 | Action label matches what happens | — | — | A* (`suspend_user` on a POST removes the post; `restore` on ARCHIVED project activates it) | A* | `moderation.ts:96,104-130` — F-16 |
+| MOD-04 | Resolve report: dismiss / remove content / restore (not reports that involve the moderator) | 401 | D | A | A | `actions/social.ts:221`; `moderation.ts (resolveReport, assertNotInvolved)` |
+| MOD-05 | Action label matches what happens (each action only on its target type and expected prior status) | — | — | A | A | `moderation.ts (applyAction, ACTION_TARGETS, changeStatus)` — F-16 resolved |
 | MOD-06 | Suspend / restore a USER | 401 | D | A | A | `moderation.ts:132-142`; `actions/social.ts:232` |
 | MOD-07 | Suspend / restore a MODERATOR | 401 | D | D | A | `moderation.ts:136` |
 | MOD-08 | Suspend / restore an ADMIN | 401 | D | D | D | `moderation.ts:136` |
-| MOD-09 | Restore a user suspended by an ADMIN | — | — | A* | A | `moderation.ts:136` (no record of who suspended) — F-16 |
-| MOD-10 | Restore a DEACTIVATED (self-deactivated) user | — | — | A* | A* | `moderation.ts:138` — F-16 |
+| MOD-09 | Restore a user suspended by an ADMIN | — | — | D | A | `moderation.ts (setUserSuspended: suspendedByRole rank check)` — F-16 resolved |
+| MOD-10 | Restore a DEACTIVATED (self-deactivated) user | — | — | D | D | `moderation.ts (setUserSuspended: lifts only SUSPENDED)` — F-16 resolved |
 | MOD-11 | View audit log (all actors, IPs, metadata) | 401 | D / N | A | A | `moderation.ts:144-146`; `moderation/page.tsx:34` — F-16 (confirm intent) |
 | MOD-12 | Staff see REMOVED posts, private projects, drafts | — | — | A | A | `posts.ts:236`; `projects.ts:114`; `opportunities.ts:191`; `authz.ts:76` |
 | MOD-13 | Open `/moderation/staff`, list moderators and admins | 401 | N | N | A | `src/app/(app)/moderation/staff/page.tsx` (`requireStaffPage`, then ADMIN only); `staff.ts (listStaff)` |
@@ -390,7 +392,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 
 | ID | Action | ANON | MBR | Uploader | Enforced at |
 | --- | --- | --- | --- | --- | --- |
-| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: A) | — | `src/app/api/uploads/route.ts:13-14`; `src/server/http.ts:26-35`; `uploads.ts:34-71` |
+| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: V) | — | `src/app/api/uploads/route.ts:14-16 (requireVerifiedViewer, readFormDataWithLimit)`; `src/server/http.ts`; `uploads.ts` |
 | MED-02 | Reference a key in profile/org/project/post/gallery | — | D (not own) | A | `uploads.ts:74-83`; callers `profiles.ts:125`, `organizations.ts:19,58`, `projects.ts:40,76,187`, `posts.ts:151` |
 | MED-03 | Fetch `/api/media/<key>` of an image in a PRIVATE project's gallery | N | N | A | `src/app/api/media/[...key]/route.ts:6-8` → `src/server/media-access.ts (canReadMedia)`: owner, or an image attached to something the viewer can see |
 
@@ -410,6 +412,11 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
 | EP-05 | `POST /api/client-errors` (browser error reports: kind, name, message, stack, digest, site section) | A only if same-origin (D otherwise) | same | `src/app/api/client-errors/route.ts:17-20` (`assertSameOrigin`, `Sec-Fetch-Site`, JSON only); 8 KB cap, schema and scrubbing in `src/server/observability/client-errors.ts`; rate limit `clientError` per hashed address (site-wide `clientErrorGlobal` without a trusted proxy) |
+| EP-06 | `GET /sitemap.xml` (the same public list for every viewer: PUBLIC searchable ACTIVE members, PUBLIC ACTIVE projects, ACTIVE orgs, publicly listed opportunities; a team member's private project stays out) | A | A | `src/server/seo.ts (listSitemapEntries)`; route `src/app/sitemap.ts` (public by design) |
+| EP-07 | `GET /p/<slug>/opengraph-image`, `/opportunities/<id>/opengraph-image` (share card of a public project or listed opportunity; the generic site card for anything else, whoever asks) | A | A | `src/server/seo.ts (getPublicProjectCard, getPublicOpportunityCard)`; routes `src/app/(app)/p/[slug]/opengraph-image.tsx`, `src/app/(app)/opportunities/[id]/opengraph-image.tsx` |
+| EP-08 | `POST /api/csp-report` (browser CSP violation reports; logs a scrubbed summary, increments a counter) | A | A | `src/app/api/csp-report/route.ts` → `src/server/csp-reports.ts` (public by design: no cookie read, rate-limited per client address, 16 KB body cap) |
+| EP-09 | `POST /api/webhooks/email-events` and `/api/webhooks/email-events/<provider>` (bounce and complaint suppression) | D unless the endpoint's credential: `Bearer EMAIL_WEBHOOK_SECRET`, basic-auth password `EMAIL_WEBHOOK_SECRET` (postmark) or a fresh `EMAIL_WEBHOOK_SIGNING_SECRET` signature (resend); D when unset | same | `src/app/api/webhooks/email-events/route.ts`; `src/app/api/webhooks/email-events/[provider]/route.ts` → `src/server/mail/webhook-adapters.ts` (verifiers) |
+| EP-10 | `POST /api/email/unsubscribe?token=` (RFC 8058 one-click unsubscribe; also the `/unsubscribe` page's button) | A only with a valid signed token, and only for the token's user and scope (D otherwise); no session or origin check by design | same (a session never widens it) | `src/app/api/email/unsubscribe/route.ts`; `src/server/mail/unsubscribe.ts (unsubscribeWithToken)`; token: `src/server/mail/unsubscribe-token.ts` |
 
 ---
 
@@ -603,6 +610,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
   - A MODERATOR can lift a suspension imposed by an ADMIN (no record of who suspended).
   - Every MODERATOR reads the full audit log with IPs and admin actions (`:144-146`). ARCHITECTURE §4 says site roles unlock "the moderation console only", so confirm this is intended.
 - Fix: validate action against target type; store the pre-removal status and restore to it; only restore REMOVED/SUSPENDED; consider ADMIN-only audit log and an ADMIN-only lift for ADMIN-imposed suspensions.
+- **Resolved** (#59; checked by `tests/authz`, MOD-05, MOD-09, MOD-10, and `tests/integration/moderation.test.ts`): each action applies only to its target type and expected prior status (an ARCHIVED project or DRAFT opportunity is never restored); suspensions record `suspendedById`/`suspendedByRole` and lifting needs at least that rank; only SUSPENDED accounts are lifted, so a self-deactivated account stays DEACTIVATED; staff can't resolve reports or appeals that involve them; affected members get a notice with an appeal link. The audit-log question (MOD-11) is still open.
 
 ### F-17 (P3) Open redirect in `markNotificationReadAction`
 - **Resolved** (checked by `tests/authz`, NTF-04, and `tests/integration/networking.test.ts`): the action ignores the form's `href`, reads the target from the viewer's own notification row and passes it through `safeRedirect`; anything off-site falls back to `/notifications`.
@@ -722,6 +730,7 @@ Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `te
 | MSG-01, MSG-02 | `networking.test.ts:21-27`; `collaboration.test.ts:162-168` |
 | MSG-04 | `networking.test.ts:34-40` |
 | MSG-05 (BLK) | `networking.test.ts:42-44` |
+| MSG-08, MSG-09, MSG-10 | `moderation.test.ts` (message reports); `networking.test.ts` (block from the thread); `tests/e2e/messages-safety.spec.ts` |
 | NTF-01, NTF-03 | `networking.test.ts:61,70` |
 | AUTH-05, AUTH-21 | `networking.test.ts:55-75` |
 | MOD-01, MOD-04 | `social.test.ts:143-153` |
@@ -740,7 +749,7 @@ POST-01 (ANON/BLK cells), POST-02, POST-03, POST-04, POST-05, POST-07 (org/proje
 CMT-03, CMT-05;
 FOL-05;
 BLK-02, BLK-03, BLK-04;
-MSG-03, MSG-06, MSG-07, MSG-08;
+MSG-03, MSG-06, MSG-07;
 NTF-02, NTF-04, NTF-05, NTF-06;
 PSH-02, PSH-03, PSH-04, PSH-06, PSH-07, PSH-08, PSH-09;
 INV-01 (blocked/inactive invitee), INV-03, INV-04, INV-06, INV-07;

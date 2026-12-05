@@ -2,9 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
-import type { NotificationType } from "@/generated/prisma/enums";
 import type { ActionState } from "@/lib/action-state";
-import { notificationTypeLabels } from "@/lib/constants";
+import { configurableNotificationTypes } from "@/lib/constants";
 import { changeEmailSchema, changePasswordSchema, confirmPasswordSchema, educationSchema, experienceSchema, privacySchema, profileSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
 import { acceptCurrentTerms, cancelEmailChange, changeEmail, changePassword, deactivateAccount, requestAccountDeletion, revokeOtherSessions, revokeSession } from "@/server/auth/service";
@@ -71,7 +70,7 @@ export async function updatePrivacyAction(_prev: ActionState, formData: FormData
 export async function updateNotificationPrefsAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const viewer = await requireViewer();
-    const types = Object.keys(notificationTypeLabels) as NotificationType[];
+    const types = configurableNotificationTypes;
     await updateNotificationPreferences(
       viewer,
       types.map((type) => ({ type, inApp: formData.get(`inApp:${type}`) === "on", email: formData.get(`email:${type}`) === "on" })),

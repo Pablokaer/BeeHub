@@ -105,11 +105,18 @@ export async function eraseTraces(tx: Tx, user: { id: string; email: string }) {
     where: { OR: [{ reporterId: userId }, { targetType: "USER", targetId: userId }] },
     data: { details: null },
   });
+  // Appeals are the member's own words about a decision; the decision itself stays in the audit log.
+  await tx.appeal.deleteMany({ where: { userId } });
+  await tx.user.updateMany({ where: { id: userId }, data: { suspensionReason: null } });
   // Moderation evidence (MOD-02) copied from their content, or about their account, is cleared too.
   // Keeping it after erasure on legitimate-interest grounds awaits legal sign-off.
   await tx.$executeRaw`
     UPDATE "Report" SET evidence = NULL
     WHERE evidence IS NOT NULL AND (evidence->>'authorId' = ${userId} OR ("targetType" = 'USER' AND "targetId" = ${userId}))`;
+  // A private message they received keeps its evidence (it is the sender's content) but no longer names them.
+  await tx.$executeRaw`
+    UPDATE "Report" SET evidence = evidence - 'recipientId' - 'recipientUsername'
+    WHERE evidence IS NOT NULL AND evidence->>'recipientId' = ${userId}`;
 
   // Exact keys only: a substring match would also reset the counters of other accounts
   // (deleting b@x.test must not touch ab@x.test).

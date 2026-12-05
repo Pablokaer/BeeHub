@@ -1,6 +1,7 @@
 import "server-only";
-import { siteConfig } from "@/lib/constants";
-import { env } from "../env";
+import type { NotificationType } from "@/generated/prisma/enums";
+import { notificationTypeLabels, siteConfig } from "@/lib/constants";
+import { env, supportEmail } from "../env";
 
 const url = (path: string) => new URL(path, env().APP_URL).toString();
 
@@ -22,6 +23,15 @@ export function resetPasswordTemplate(name: string, token: string) {
   };
 }
 
+export function suspensionNoticeTemplate(name: string, reason: string, token: string) {
+  const link = url(`/appeal?token=${encodeURIComponent(token)}`);
+  return {
+    subject: `Your ${siteConfig.name} account was suspended`,
+    text: `Hi ${name},\n\nOur moderators suspended your ${siteConfig.name} account.\n\nReason: ${reason}\n\nIf you think this is a mistake, you can appeal within 30 days:\n\n${link}\n\nAnother moderator will review your appeal.\n`,
+    link,
+  };
+}
+
 export function accountDeletionTemplate(name: string, token: string, eraseAt: Date) {
   const link = url(`/restore-account?token=${encodeURIComponent(token)}`);
   const when = eraseAt.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
@@ -29,6 +39,13 @@ export function accountDeletionTemplate(name: string, token: string, eraseAt: Da
     subject: `Your ${siteConfig.name} account will be deleted`,
     text: `Hi ${name},\n\nWe received your request to delete your account. It is deactivated now, and on ${when} (UTC) your profile, posts, messages and other personal data will be erased for good.\n\nChanged your mind? Keep your account with this link, or simply sign in again before then:\n\n${link}\n\nIf you didn't ask for this, use the link and then change your password.\n`,
     link,
+  };
+}
+
+export function suspensionAppealUpheldTemplate(name: string, note: string | null) {
+  return {
+    subject: `Your ${siteConfig.name} appeal was reviewed`,
+    text: `Hi ${name},\n\nA moderator reviewed your appeal and the suspension of your account stays in place.${note ? `\n\nNote from the moderator: ${note}` : ""}\n`,
   };
 }
 
@@ -71,12 +88,22 @@ If it wasn't you, you can ignore this email.
   };
 }
 
-export function notificationDigestTemplate(name: string, items: { text: string; href: string }[]) {
+/** Unsubscribe links of a digest: every notification email, and one per category the digest contains. */
+export type DigestUnsubscribe = { all: string; categories: { type: NotificationType; url: string }[] };
+
+export function notificationDigestTemplate(name: string, items: { text: string; href: string }[], unsubscribe: DigestUnsubscribe) {
   const lines = items.slice(0, 20).map((i) => `• ${i.text}\n  ${url(i.href)}`);
   const more = items.length > 20 ? `\n…and ${items.length - 20} more.` : "";
+  const perCategory = unsubscribe.categories.map((c) => `  ${notificationTypeLabels[c.type]}: ${c.url}`).join("\n");
   return {
     subject: `${items.length} new update${items.length === 1 ? "" : "s"} on ${siteConfig.name}`,
-    text: `Hi ${name},\n\n${lines.join("\n\n")}${more}\n\nManage email notifications: ${url("/settings/notifications")}\n`,
+    text:
+      `Hi ${name},\n\n${lines.join("\n\n")}${more}\n\n` +
+      `You get this summary because you turned on email for these notifications.\n` +
+      `Stop emails about one kind of update:\n${perCategory}\n` +
+      `Unsubscribe from all notification emails: ${unsubscribe.all}\n` +
+      `Manage email notifications: ${url("/settings/notifications")}\n` +
+      `Questions? Write to ${supportEmail()}\n`,
   };
 }
 
@@ -108,7 +135,7 @@ export function emailChangeNoticeTemplate(name: string, newEmail: string, token:
 export function emailChangeRevertedTemplate() {
   return {
     subject: `A ${siteConfig.name} account no longer uses this email`,
-    text: `Hi,\n\nThe owner of a ${siteConfig.name} account that was recently moved to this address used the link sent to its previous address to undo the change. This address is no longer linked to that account, and every session was signed out.\n\nIf you think this is a mistake, contact support.\n`,
+    text: `Hi,\n\nThe owner of a ${siteConfig.name} account that was recently moved to this address used the link sent to its previous address to undo the change. This address is no longer linked to that account, and every session was signed out.\n\nIf you think this is a mistake, contact support at ${supportEmail()}.\n`,
   };
 }
 

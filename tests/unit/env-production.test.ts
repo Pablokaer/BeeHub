@@ -13,6 +13,8 @@ const base = {
   SMTP_URL: "smtps://u:p@smtp.provider.net:465",
   MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>",
   TWO_FACTOR_ENCRYPTION_KEY: KEY_32,
+  UNSUBSCRIBE_SECRET: STRONG,
+  SUPPORT_EMAIL: "support@beehub.app",
 };
 const make = (extra: Record<string, string | undefined>) => ({ ...base, ...extra }) as unknown as NodeJS.ProcessEnv;
 
@@ -94,6 +96,14 @@ describe("production configuration", () => {
     expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "your-s3-secret-here" }))).toThrow(/S3_SECRET_ACCESS_KEY is a placeholder/);
     expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: STRONG }))).not.toThrow();
     expect(() => parseEnv(make({ STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1" }))).not.toThrow();
+  });
+
+  it("refuses Cloudflare's Turnstile test secret, but not a real one or an unset challenge", () => {
+    const site = "not-a-real-site-key";
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: site, TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA" }))).toThrow(/TURNSTILE_SECRET_KEY is a placeholder/);
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: site, TURNSTILE_SECRET_KEY: "not-a-real-turnstile-secret-for-tests" }))).not.toThrow();
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "" }))).not.toThrow();
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: site, TURNSTILE_SECRET_KEY: "" }))).toThrow(/set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY/);
   });
 
   it("applies the secret rules to METRICS_TOKEN", () => {

@@ -5,7 +5,17 @@ import { logger } from "../logger";
 import { REDACT_MAX_INPUT, redactSecrets } from "../security/redact";
 import { isSuppressed } from "./suppression";
 
-export type OutgoingEmail = { to: string; subject: string; text: string; kind: string };
+export type OutgoingEmail = {
+  to: string;
+  subject: string;
+  text: string;
+  kind: string;
+  /**
+   * Extra headers, e.g. `List-Unsubscribe` and `List-Unsubscribe-Post` on notification digests
+   * (RFC 8058). Transactional mail (verification, reset, security notices) has none. Never stored.
+   */
+  headers?: Record<string, string>;
+};
 
 /**
  * What happened to an email that did not throw:
@@ -57,7 +67,9 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
   const transport = getTransport();
   if (!transport) return { status: "LOGGED" };
   try {
-    await transport.sendMail({ from: env().MAIL_FROM, to: email.to, subject: email.subject, text: email.text });
+    const { MAIL_FROM, SUPPORT_EMAIL } = env();
+    // Replies to the no-reply sender reach support instead of bouncing.
+    await transport.sendMail({ from: MAIL_FROM, replyTo: SUPPORT_EMAIL, to: email.to, subject: email.subject, text: email.text, ...(email.headers ? { headers: email.headers } : {}) });
   } catch (err) {
     const description = describeDeliveryError(err);
     logger.warn("mail.transport_failed", { kind: email.kind, error: description });
