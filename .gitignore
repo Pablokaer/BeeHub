@@ -56,3 +56,6 @@ next-env.d.ts
 
 # database backups taken locally (scripts/db/backup.sh)
 /backups/
+
+# worker bundle (npm run build:worker)
+/dist/

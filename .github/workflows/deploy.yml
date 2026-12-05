@@ -1,6 +1,7 @@
 name: Deploy
 
-# Provider-agnostic pipeline: build image -> push to GHCR -> migrate -> deploy hook -> smoke check.
+# Provider-agnostic pipeline: build the web, worker and migrate images -> push to GHCR -> migrate -> deploy hook
+# -> smoke check.
 # Every provider-specific step is gated on a secret/variable, so the workflow is safe before setup.
 # See docs/deploy.md.
 
@@ -29,6 +30,8 @@ jobs:
     outputs:
       sha: ${{ steps.meta.outputs.sha }}
       image: ${{ steps.meta.outputs.image }}
+      worker_image: ${{ steps.meta.outputs.worker_image }}
+      migrate_image: ${{ steps.meta.outputs.migrate_image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,26 +41,59 @@ jobs:
           FULL_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           echo "sha=${FULL_SHA::7}" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/beehub" >> "$GITHUB_OUTPUT"
+          base="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/beehub"
+          echo "image=$base" >> "$GITHUB_OUTPUT"
+          echo "worker_image=$base-worker" >> "$GITHUB_OUTPUT"
+          echo "migrate_image=$base-migrate" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      # Three images from one Dockerfile, all tagged with the same immutable sha tag; :latest is moved by
+      # the deploy job for all of them, only after migrate succeeds. The source label links each new GHCR
+      # package to this repository, so GITHUB_TOKEN can push it.
+      - name: Build and push the web image
+        uses: docker/build-push-action@v7
         with:
           context: .
+          target: runner
           push: true
-          # Only the immutable sha tag here; :latest is moved by the deploy job after migrate succeeds.
           tags: ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # Scans the exact image this run pushed (and is about to deploy). Report-only, like the Trivy job in
+      - name: Build and push the worker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: worker
+          push: true
+          tags: ${{ steps.meta.outputs.worker_image }}:sha-${{ steps.meta.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: |
+            type=gha
+            type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max
+      - name: Build and push the migrate image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: migrate
+          push: true
+          tags: ${{ steps.meta.outputs.migrate_image }}:sha-${{ steps.meta.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: |
+            type=gha
+            type=gha,scope=migrate
+          cache-to: type=gha,scope=migrate,mode=max
+      # Scans the exact images this run pushed (and is about to deploy). Report-only, like the Trivy job in
       # security.yml, which scans the same Dockerfile on pull requests; see docs/security/supply-chain.md.
-      - name: Trivy scan of the pushed image (report-only)
+      - name: Trivy scan of the pushed web image (report-only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_USERNAME: ${{ github.repository_owner }}
@@ -68,42 +104,74 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "0"
+      - name: Trivy scan of the pushed worker image (report-only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.repository_owner }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.meta.outputs.worker_image }}:sha-${{ steps.meta.outputs.sha }}
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          skip-setup-trivy: true
+      - name: Trivy scan of the pushed migrate image (report-only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.repository_owner }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.meta.outputs.migrate_image }}:sha-${{ steps.meta.outputs.sha }}
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          skip-setup-trivy: true
 
   migrate:
     needs: image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     environment: production
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # The migration role (DDL rights). Falls back to DATABASE_URL, which with the documented role split is
+      # the app role and cannot change the schema (README "Database connections, roles and shutdown").
+      MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
       DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
       MIGRATIONS: ${{ vars.MIGRATIONS }}
+      MIGRATE_IMAGE: ${{ needs.image.outputs.migrate_image }}:sha-${{ needs.image.outputs.sha }}
     steps:
-      - name: Check DATABASE_URL
+      - name: Check the database secrets
         id: gate
         run: |
           if [ "$MIGRATIONS" = "host" ]; then
-            echo "::notice::MIGRATIONS=host: skipping the runner migration on purpose; the host must run prisma migrate deploy."
-          elif [ -n "$DATABASE_URL" ]; then
+            echo "::notice::MIGRATIONS=host: skipping the runner migration on purpose; the host must run the migrate image ($MIGRATE_IMAGE)."
+          elif [ -n "$MIGRATION_DATABASE_URL" ] || [ -n "$DATABASE_URL" ]; then
+            if [ -z "$MIGRATION_DATABASE_URL" ]; then
+              echo "::warning::MIGRATION_DATABASE_URL is not set; migrating with DATABASE_URL, which must then have DDL rights."
+            fi
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           elif [ -n "$DEPLOY_HOOK_URL" ]; then
-            echo "::error::DEPLOY_HOOK_URL is set but DATABASE_URL is not: refusing to deploy without migrating. Set DATABASE_URL, or set the repository variable MIGRATIONS=host if the host runs migrations itself."
+            echo "::error::DEPLOY_HOOK_URL is set but neither MIGRATION_DATABASE_URL nor DATABASE_URL is: refusing to deploy without migrating. Set them, or set the repository variable MIGRATIONS=host if the host runs migrations itself."
             exit 1
           else
-            echo "::notice::DATABASE_URL secret is not set and no deploy hook is configured; skipping prisma migrate deploy."
+            echo "::notice::No database secret is set and no deploy hook is configured; skipping prisma migrate deploy."
           fi
-      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
         if: steps.gate.outputs.enabled == 'true'
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - uses: actions/setup-node@v6
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Runs the migrate image this run published, so the runner and the host migrate with the same artifact.
+      # prisma.config.ts uses MIGRATION_DATABASE_URL when it is set (non-empty), else DATABASE_URL.
+      - name: prisma migrate deploy (migrate image)
         if: steps.gate.outputs.enabled == 'true'
-        with:
-          node-version: 22
-          cache: npm
-      - if: steps.gate.outputs.enabled == 'true'
-        run: npm ci
-      - if: steps.gate.outputs.enabled == 'true'
-        run: npx prisma migrate deploy
+        run: docker run --rm -e DATABASE_URL -e MIGRATION_DATABASE_URL "$MIGRATE_IMAGE"
 
   deploy:
     needs: [image, migrate]
@@ -118,6 +186,8 @@ jobs:
       DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
       PUBLIC_URL: ${{ vars.PUBLIC_URL }}
       IMAGE_REF: ${{ needs.image.outputs.image }}:sha-${{ needs.image.outputs.sha }}
+      SHA_TAG: sha-${{ needs.image.outputs.sha }}
+      IMAGES: ${{ needs.image.outputs.image }} ${{ needs.image.outputs.worker_image }} ${{ needs.image.outputs.migrate_image }}
     steps:
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -125,8 +195,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Move latest to this image (only after migrate succeeded)
-        run: docker buildx imagetools create --tag "${{ needs.image.outputs.image }}:latest" "$IMAGE_REF"
+      - name: Move latest to these images (only after migrate succeeded)
+        run: |
+          for image in $IMAGES; do
+            docker buildx imagetools create --tag "$image:latest" "$image:$SHA_TAG"
+          done
       - name: Trigger deploy hook
         id: hook
         run: |
