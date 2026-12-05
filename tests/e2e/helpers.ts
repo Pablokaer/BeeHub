@@ -108,6 +108,21 @@ export async function addTags(page: Page, label: RegExp | string, tags: string[]
   }
 }
 
+/**
+ * Sends a message in the open conversation and returns once the server has stored it. Never wait on
+ * `T(page, text)` after clicking Send: React mirrors a controlled textarea's value into its text content,
+ * so getByText matches the draft still in the box before the action has run (Scenario C raced on that:
+ * the recipient loaded /messages while the message was still being written, #221). The box clears only
+ * when the action succeeded, and the thread's log then lists the message.
+ */
+export async function sendMessage(page: Page, text: string) {
+  const box = L(page, "Message", { exact: true });
+  await box.fill(text);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(box).toHaveValue("");
+  await expect(page.getByRole("log").filter({ visible: true }).getByText(text)).toBeVisible();
+}
+
 export async function expectToast(page: Page, text: string | RegExp) {
   await expect(page.getByRole("status").filter({ hasText: text }).first()).toBeVisible();
 }
