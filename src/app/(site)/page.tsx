@@ -35,7 +35,8 @@ async function RedirectIfSignedIn() {
 
 async function LiveOpportunities() {
   await connection();
-  const items = await latestOpportunities(3);
+  // The landing page is only shown to signed-out visitors (RedirectIfSignedIn).
+  const items = await latestOpportunities(null, 3);
   if (items.length === 0) return <p className={styles.emptyOpportunities}>No open opportunities yet. Join the hive and be the first to publish what your project needs.</p>;
   return <ul className={styles.opportunityList}>{items.map((opportunity) => <li key={opportunity.id}><OpportunityRow opportunity={opportunity} /></li>)}</ul>;
 }
@@ -90,7 +91,7 @@ export default function LandingPage() {
             <li><Check aria-hidden /> Find collaborators</li><li><Check aria-hidden /> Publish real needs</li><li><Check aria-hidden /> Build lasting partnerships</li>
           </ul>
         </div>
-        <div className={styles.heroWorld} aria-label="A glimpse of the BeeHub community">
+        <div className={styles.heroWorld} role="group" aria-label="A glimpse of the BeeHub community">
           <div className={styles.heroLandscape}><Image src="/brand/colmeia/capas/estufa-de-azulejos.webp" alt="A sunlit tiled greenhouse with honey, lavender, citrus and bees" fill priority sizes="(max-width: 900px) 100vw, 50vw" /></div>
           <div className={styles.heroNote}><span>People + ideas + open doors</span><strong>One living network</strong></div>
           <div className={styles.avatarGathering}>
@@ -128,7 +129,7 @@ export default function LandingPage() {
     </section>
 
     <section className={styles.artSection} aria-labelledby="made-by-community"><div className="site-container">
-      <div className={styles.artHeading}><div><p className={styles.sectionKicker}>A world with a face</p><h2 id="made-by-community">Built for real people, made to feel like ours.</h2></div><div className={styles.avatarCloud} aria-label="Eight illustrated members of the BeeHub community">{avatars.map(([name, alt]) => <Image key={name} src={`/brand/colmeia/avatares/${name}.webp`} alt={alt} width={64} height={64} />)}</div></div>
+      <div className={styles.artHeading}><div><p className={styles.sectionKicker}>A world with a face</p><h2 id="made-by-community">Built for real people, made to feel like ours.</h2></div><div className={styles.avatarCloud} role="group" aria-label="Eight illustrated members of the BeeHub community">{avatars.map(([name, alt]) => <Image key={name} src={`/brand/colmeia/avatares/${name}.webp`} alt={alt} width={64} height={64} />)}</div></div>
       <div className={styles.coverMosaic}>{coverStories.map(([name, alt, label]) => <figure key={name}><Image src={`/brand/colmeia/capas/${name}.webp`} alt={alt} fill sizes="(max-width: 700px) 100vw, 33vw" /><figcaption>{label}</figcaption></figure>)}</div>
     </div></section>
 

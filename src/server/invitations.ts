@@ -3,7 +3,7 @@ import type { MemberRole } from "@/generated/prisma/enums";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { assertOrgPermission, assertProjectPermission, hasRank, isBlockedEitherWay } from "./authz";
+import { assertOrgPermission, assertProjectPermission, canManageMember, getOrgRole, getProjectRole, hasRank, isBlockedEitherWay } from "./authz";
 import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
 import type { Actor } from "./auth/types";
@@ -65,6 +65,19 @@ export async function inviteToOrganization(actor: Actor, organizationId: string,
   }
 }
 
+/** An invitation only grants a role while its inviter could still grant it today (same rule as `assertGrantable`). */
+async function inviterCanStillGrant(inv: { inviterId: string | null; projectId: string | null; organizationId: string | null; role: MemberRole }) {
+  if (!inv.inviterId || inv.role === "OWNER") return false;
+  const inviter = await db.user.findUnique({ where: { id: inv.inviterId }, select: { status: true } });
+  if (inviter?.status !== "ACTIVE") return false;
+  const inviterRole = inv.projectId
+    ? await getProjectRole(inv.inviterId, inv.projectId)
+    : inv.organizationId
+      ? await getOrgRole(inv.inviterId, inv.organizationId)
+      : null;
+  return !!inviterRole && hasRank(inviterRole, "ADMIN") && canManageMember(inviterRole, inv.role, inv.role);
+}
+
 export async function respondToInvitation(actor: Actor, invitationId: string, accept: boolean) {
   const inv = await db.invitation.findUnique({
     where: { id: invitationId },
@@ -73,6 +86,13 @@ export async function respondToInvitation(actor: Actor, invitationId: string, ac
   if (!inv || inv.inviteeId !== actor.id || inv.status !== "PENDING") throw new NotFoundError("This invitation is no longer available.");
   const entityActive = inv.project ? inv.project.status === "ACTIVE" : inv.organization?.status === "ACTIVE";
   if (accept && !entityActive) throw new NotFoundError("This team is no longer active.");
+  if (accept && !(await inviterCanStillGrant(inv))) {
+    // The inviter was removed, demoted or suspended since sending it: the invitation no longer grants anything.
+    // Guarded on PENDING so a concurrent accept/decline/cancel isn't overwritten and the void is recorded once.
+    const voided = await db.invitation.updateMany({ where: { id: inv.id, status: "PENDING" }, data: { status: "CANCELED", respondedAt: new Date() } });
+    if (voided.count) await audit({ actorId: actor.id, action: "invitation.voided", entityType: "Invitation", entityId: inv.id, metadata: { inviterId: inv.inviterId, role: inv.role } });
+    throw new NotFoundError("This invitation is no longer valid.");
+  }
 
   await db.$transaction(async (tx) => {
     await tx.invitation.update({ where: { id: inv.id }, data: { status: accept ? "ACCEPTED" : "DECLINED", respondedAt: new Date() } });

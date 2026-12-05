@@ -29,6 +29,7 @@ import { requestPartnership, respondToPartnership } from "../../src/server/partn
 import { inviteToProject, respondToInvitation } from "../../src/server/invitations";
 import { sendMessage, startConversation } from "../../src/server/messaging";
 import { storeImage, type UploadPurpose } from "../../src/server/uploads";
+import { drainJobs } from "../../src/server/jobs/runner";
 import { syntheticPortrait } from "../../tests/fixtures/portrait";
 
 const PASSWORD = "collab-demo-2026";
@@ -65,6 +66,7 @@ const png = (svg: Buffer) => sharp(svg).png().toBuffer();
 async function person(username: string, displayName: string, profile: Partial<P>): Promise<Actor> {
   const email = `${username}@placeholder.collabhub.local`;
   const u = await quiet(() => signup({ displayName, username, email, password: PASSWORD }, { ip: `placeholder-${username}` }));
+  if (!u) throw new Error(`${email} is already registered`);
   await db.user.update({ where: { id: u.id }, data: { emailVerifiedAt: new Date() } });
   const actor: Actor = { id: u.id, username, role: "USER", status: "ACTIVE", emailVerified: true };
   await updateProfile(actor, { displayName, languages: ["English"], links: [], availability: [], preferredWorkModes: [], preferredCollabs: [], skills: [], interests: [], ...profile });
@@ -287,6 +289,9 @@ async function main() {
     const c3 = await startConversation(amara, me.id);
     await sendMessage(amara, c3, "Pushed a first draft of the API schema — can you review when you have a minute?");
   });
+
+  // Deliver the queued follower, mention and match notifications without waiting for a worker.
+  await drainJobs({ workerId: "placeholders" });
 
   const counts = await db.$transaction([db.user.count(), db.organization.count(), db.project.count(), db.opportunity.count(), db.post.count(), db.application.count(), db.connection.count(), db.follow.count(), db.message.count(), db.notification.count()]);
   console.log(`Placeholder data ready for @${me.username}. Totals — users ${counts[0]}, organizations ${counts[1]}, projects ${counts[2]}, opportunities ${counts[3]}, posts ${counts[4]}, applications ${counts[5]}, connections ${counts[6]}, follows ${counts[7]}, messages ${counts[8]}, notifications ${counts[9]}.`);

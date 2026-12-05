@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import {
   areConnected, blockUser, cancelConnectionRequest, follow, listConnectionRequests, mutualConnections,
@@ -6,11 +6,13 @@ import {
 } from "@/server/social/graph";
 import { addComment, createPost, deletePost, getPost, listComments, toggleLike, toggleSave, listSavedPosts } from "@/server/posts";
 import { getFeed } from "@/server/feed";
+import { FEED_CONFIG } from "@/config/feed";
+import { createOrganization } from "@/server/organizations";
 import { createProject } from "@/server/projects";
 import { canMessage } from "@/server/messaging";
 import { getPublicProfile } from "@/server/profiles";
-import { fileReport, resolveReport } from "@/server/moderation";
-import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
+import { fileReport, listReports, resolveReport } from "@/server/moderation";
+import { createUser, drainJobs, resetDb, setSkills, viewerOf, withRecentTwoFactor } from "../helpers";
 import { createOpportunity } from "@/server/opportunities";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
@@ -91,6 +93,9 @@ describe("Scenario F: posts and interactions", () => {
     await follow(bea, { projectId: p.id });
     await expect(createPost(ana, post("not mine", { actingAs: `project:${p.id}` }))).rejects.toMatchObject({ code: "FORBIDDEN" });
     const update = await createPost(owner, post("v2 is live! Thanks @ana for testing #Launch #AI", { actingAs: `project:${p.id}`, type: "PROJECT_UPDATE" }));
+    // Mention and follower notifications are background jobs.
+    expect(await db.notification.count({ where: { userId: ana.id, type: "MENTION" } })).toBe(0);
+    await drainJobs();
     expect(await db.notification.count({ where: { userId: ana.id, type: "MENTION" } })).toBe(1);
     expect(await db.notification.count({ where: { userId: bea.id, type: "ENTITY_UPDATE" } })).toBe(1);
     expect(await db.postTag.count({ where: { postId: update.id } })).toBe(2);
@@ -173,10 +178,215 @@ describe("Scenario F: posts and interactions", () => {
     expect(order.at(-1)).toBe(unrelated.id);
   });
 
+  it("keeps older network and profile matches in For you on a busy site, and pages without repeats", async () => {
+    const me = await createUser();
+    const friend = await createUser();
+    const stranger = await createUser();
+    await setSkills(me, ["React"]);
+    await sendConnectionRequest(me, friend.id);
+    await respondToConnectionRequest(friend, me.id, true);
+
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86400 * 1000);
+    const matching = await createPost(stranger, post("Hooks patterns I keep reusing #react"));
+    const fromFriend = await createPost(friend, post("Shipped the beta last week"));
+    const opp = await createOpportunity(stranger, {
+      owner: "user", position: "frontend-developer", title: "React developer for a community map",
+      description: "Help us build the map interface in React. Remote and flexible.",
+      category: "ENGINEERING", collaborationType: "VOLUNTEER", workMode: "REMOTE", compensationType: "NONE",
+      skills: ["React"], topics: [], publish: true,
+    });
+    await db.post.updateMany({ where: { id: { in: [matching.id, fromFriend.id] } }, data: { createdAt: daysAgo(4) } });
+    await db.post.updateMany({ where: { opportunityId: opp.id }, data: { createdAt: daysAgo(6) } });
+    await db.opportunity.update({ where: { id: opp.id }, data: { publishedAt: daysAgo(6) } });
+    // A busy site: far more new unrelated posts than any site-wide pool holds.
+    await db.post.createMany({ data: Array.from({ length: 450 }, (_, i) => ({ authorId: stranger.id, body: `Unrelated post ${i}` })) });
+
+    const seen: string[] = [];
+    let feed = await getFeed(viewerOf(me));
+    const later = await createPost(stranger, post("Posted while I was reading #react"));
+    for (;;) {
+      seen.push(...feed.items.map((i) => i.post.id));
+      if (!feed.nextCursor) break;
+      feed = await getFeed(viewerOf(me), { cursor: feed.nextCursor });
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen).toContain(matching.id);
+    expect(seen).toContain(fromFriend.id);
+    const oppPost = await db.post.findFirstOrThrow({ where: { opportunityId: opp.id }, select: { id: true } });
+    expect(seen).toContain(oppPost.id);
+    // Later pages keep the first page's ranking: a post made in between waits for the next visit.
+    expect(seen).not.toContain(later.id);
+    expect((await getFeed(viewerOf(me))).items.map((i) => i.post.id)).toContain(later.id);
+  });
+
+  it("starts For you from the first page when the cursor is junk or out of range", async () => {
+    const me = await createUser();
+    const other = await createUser();
+    await createPost(other, post("Hello hive"));
+    const first = (await getFeed(viewerOf(me))).items.map((i) => i.post.id);
+    expect(first).toHaveLength(1);
+    const cursor = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    for (const bad of [
+      "not-a-cursor!!",
+      cursor({ at: 1 }),
+      cursor([-1e300, 1, 0, "x"]),
+      cursor([Date.now() - 30 * 86400 * 1000, 1, 0, "x"]),
+      cursor([Date.now() + 86400 * 1000, 1, 0, "x"]),
+      cursor([Date.now(), 1, 0, "x".repeat(200)]),
+    ]) {
+      const feed = await getFeed(viewerOf(me), { cursor: bad });
+      expect(feed.items.map((i) => i.post.id)).toEqual(first);
+    }
+  });
+
+  // A small network is read per source and a large one by walking the newest posts; both must agree.
+  for (const [shape, perSourceMax] of [["per source", FEED_CONFIG.networkPerSourceMax], ["walk", 0]] as const) {
+    it(`pages Latest by cursor through the network, newest first, without repeats or gaps (${shape})`, async () => {
+      const config = FEED_CONFIG as { networkPerSourceMax: number };
+      const saved = config.networkPerSourceMax;
+      config.networkPerSourceMax = perSourceMax;
+      try {
+        const me = await createUser();
+        const friend = await createUser();
+        const followed = await createUser();
+        const stranger = await createUser();
+        const blocker = await createUser();
+        const blockedByMe = await createUser();
+        await sendConnectionRequest(me, friend.id);
+        await respondToConnectionRequest(friend, me.id, true);
+        await follow(me, { userId: followed.id });
+        const proj = await createProject(stranger, { name: "Relay", slug: `relay-${shape.replace(" ", "-")}`, summary: "A project the viewer follows", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+        const org = await createOrganization(stranger, { name: "Relay Org", slug: `relay-org-${shape.replace(" ", "-")}`, type: "COMPANY", tags: [] });
+        await follow(me, { projectId: proj.id });
+        await follow(me, { organizationId: org.id });
+        await blockUser(blocker, me.id);
+        await blockUser(me, blockedByMe.id);
+
+        const at = Date.now() - 3600_000;
+        const tie = new Date(at); // 22 posts share this instant, so the id orders them across the page boundary
+        await db.post.createMany({
+          data: [
+            ...Array.from({ length: 25 }, (_, i) => ({ authorId: friend.id, body: `friend ${i}`, createdAt: i < 20 ? tie : new Date(at - i * 1000) })),
+            ...Array.from({ length: 5 }, (_, i) => ({ authorId: followed.id, body: `followed ${i}`, createdAt: new Date(at - i * 1500) })),
+            ...Array.from({ length: 3 }, (_, i) => ({ authorId: stranger.id, projectId: proj.id, body: `project ${i}`, createdAt: new Date(at - i * 700) })),
+            ...Array.from({ length: 3 }, (_, i) => ({ authorId: stranger.id, organizationId: org.id, body: `org ${i}`, createdAt: new Date(at - i * 900) })),
+            { authorId: me.id, body: "mine", createdAt: new Date(at - 60_000) },
+            // Not shown: outside the network, blocked either way, removed.
+            { authorId: stranger.id, body: "stranger", createdAt: tie },
+            { authorId: blocker.id, projectId: proj.id, body: "blocker", createdAt: tie },
+            { authorId: blockedByMe.id, organizationId: org.id, body: "blocked", createdAt: tie },
+            { authorId: friend.id, body: "removed", createdAt: tie, status: "REMOVED" },
+          ],
+        });
+        const expected = (
+          await db.post.findMany({
+            where: { body: { notIn: ["stranger", "blocker", "blocked", "removed"] } },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: { id: true },
+          })
+        ).map((p) => p.id);
+        expect(expected).toHaveLength(37);
+
+        const seen: string[] = [];
+        let feed = await getFeed(viewerOf(me), { mode: "latest" });
+        const later = await createPost(friend, post("Posted while I was reading"));
+        for (;;) {
+          seen.push(...feed.items.map((i) => i.post.id));
+          if (!feed.nextCursor) break;
+          expect(feed.hasMore).toBe(true);
+          feed = await getFeed(viewerOf(me), { mode: "latest", cursor: feed.nextCursor });
+        }
+        // Later pages continue after the last post shown, so a new post neither shifts nor repeats them.
+        expect(seen).toEqual(expected);
+        expect(seen).not.toContain(later.id);
+        expect((await getFeed(viewerOf(me), { mode: "latest" })).items[0].post.id).toBe(later.id);
+      } finally {
+        config.networkPerSourceMax = saved;
+      }
+    });
+  }
+
+  it("stops the large-network walk at FEED_CONFIG.networkScanDays before the top of the page", async () => {
+    const config = FEED_CONFIG as { networkPerSourceMax: number };
+    const saved = config.networkPerSourceMax;
+    config.networkPerSourceMax = 0;
+    try {
+      const me = await createUser();
+      const friend = await createUser();
+      await sendConnectionRequest(me, friend.id);
+      await respondToConnectionRequest(friend, me.id, true);
+      const recent = await createPost(friend, post("Recent"));
+      const old = await createPost(friend, post("Long ago"));
+      await db.post.update({ where: { id: old.id }, data: { createdAt: new Date(Date.now() - (FEED_CONFIG.networkScanDays + 5) * 86400 * 1000) } });
+      expect((await getFeed(viewerOf(me), { mode: "latest" })).items.map((i) => i.post.id)).toEqual([recent.id]);
+      config.networkPerSourceMax = saved; // read per source, the whole history is reachable
+      expect((await getFeed(viewerOf(me), { mode: "latest" })).items.map((i) => i.post.id)).toEqual([recent.id, old.id]);
+    } finally {
+      config.networkPerSourceMax = saved;
+    }
+  });
+
+  it("starts Latest from the first page when the cursor is junk or out of range", async () => {
+    const me = await createUser();
+    const friend = await createUser();
+    await sendConnectionRequest(me, friend.id);
+    await respondToConnectionRequest(friend, me.id, true);
+    await db.post.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ authorId: friend.id, body: `friend ${i}`, createdAt: new Date(Date.now() - i * 1000) })) });
+    const first = (await getFeed(viewerOf(me), { mode: "latest" })).items.map((i) => i.post.id);
+    expect(first).toHaveLength(15);
+    const cursor = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    const forYouCursor = (await getFeed(viewerOf(me))).nextCursor;
+    for (const bad of [
+      "not-a-cursor!!",
+      "x".repeat(300),
+      forYouCursor!,
+      cursor({ createdAt: 1, id: "x" }),
+      cursor([Date.now()]),
+      cursor([1.5, "x"]),
+      cursor([-1, "x"]),
+      cursor([1e300, "x"]),
+      cursor([Date.now() + 2 * 86400 * 1000, "x"]),
+      cursor(["1", "x"]),
+      cursor([Date.now(), ""]),
+      cursor([Date.now(), 42]),
+      cursor([Date.now(), "x".repeat(65)]),
+    ]) {
+      const feed = await getFeed(viewerOf(me), { mode: "latest", cursor: bad });
+      expect(feed.items.map((i) => i.post.id)).toEqual(first);
+    }
+  });
+
+  it("serves Latest and For you to a viewer with more connections than Postgres allows bind parameters", async () => {
+    const me = await createUser();
+    const friendA = await createUser();
+    const friendB = await createUser();
+    const stranger = await createUser();
+    const n = 66_000;
+    await db.$executeRaw`
+      INSERT INTO "User" (id, email, username, "updatedAt")
+      SELECT 'syn' || g, 'syn' || g || '@example.test', 'syn' || g, now() FROM generate_series(1, ${n}::int) g`;
+    await db.$executeRaw`
+      INSERT INTO "Connection" ("userAId", "userBId", "requesterId", status) -- userAId < userBId: cuids start with "c"
+      SELECT ${me.id}::text, 'syn' || g, ${me.id}::text, 'ACCEPTED' FROM generate_series(1, ${n}::int) g`;
+    for (const friend of [friendA, friendB]) {
+      await sendConnectionRequest(me, friend.id);
+      await respondToConnectionRequest(friend, me.id, true);
+    }
+    const a = await createPost(friendA, post("From the first friend"));
+    const b = await createPost(friendB, post("From the second friend"));
+    const s = await createPost(stranger, post("From a stranger"));
+
+    const latest = await getFeed(viewerOf(me), { mode: "latest" });
+    expect(latest.items.map((i) => i.post.id)).toEqual([b.id, a.id]);
+    const forYou = await getFeed(viewerOf(me));
+    expect(forYou.items.slice(0, 2).map((i) => i.reason)).toEqual(["From your network", "From your network"]);
+    expect(forYou.items.at(-1)!.post.id).toBe(s.id);
+  });
+
   it("moderation removes reported content from public access", async () => {
     const author = await createUser();
     const reporter = await createUser();
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const p = await createPost(author, post("spammy spam"));
     const r = await fileReport(reporter, { targetType: "POST", targetId: p.id, reason: "SPAM" });
     await expect(fileReport(reporter, { targetType: "POST", targetId: p.id, reason: "SPAM" })).rejects.toMatchObject({ code: "CONFLICT" });
@@ -184,5 +394,48 @@ describe("Scenario F: posts and interactions", () => {
     await resolveReport(mod, r.id, "remove_content", "spam");
     expect(await getPost(viewerOf(reporter), p.id)).toBeNull();
     expect(await db.auditLog.count({ where: { action: "moderation.remove_content" } })).toBe(1);
+  });
+
+  it("loads the moderation queue previews with one query per target type", async () => {
+    const author = await createUser({ name: "Ada Author", username: "ada" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
+    const posts = await Promise.all(["one", "two", "three"].map((b) => createPost(author, post(`post ${b}`))));
+    const comment = await addComment(author, { postId: posts[0].id, body: "a comment" });
+    const report = (targetType: "USER" | "POST" | "COMMENT" | "MESSAGE", targetId: string) =>
+      db.report.create({ data: { targetType, targetId, reason: "SPAM" } });
+    // Several reports per type, including two on the same post and one on a message that no longer exists.
+    for (const p of posts) await report("POST", p.id);
+    await report("POST", posts[0].id);
+    await report("COMMENT", comment.id);
+    await report("USER", author.id);
+    await report("MESSAGE", "gone");
+
+    const calls = {
+      postFindMany: vi.spyOn(db.post, "findMany"), commentFindMany: vi.spyOn(db.comment, "findMany"),
+      userFindMany: vi.spyOn(db.user, "findMany"), messageFindMany: vi.spyOn(db.message, "findMany"),
+      postFindUnique: vi.spyOn(db.post, "findUnique"), commentFindUnique: vi.spyOn(db.comment, "findUnique"),
+      userFindUnique: vi.spyOn(db.user, "findUnique"), messageFindUnique: vi.spyOn(db.message, "findUnique"),
+    };
+    let reports;
+    try {
+      reports = await listReports(mod);
+      expect(calls.postFindMany).toHaveBeenCalledTimes(1);
+      expect(calls.commentFindMany).toHaveBeenCalledTimes(1);
+      expect(calls.userFindMany).toHaveBeenCalledTimes(1);
+      expect(calls.messageFindMany).toHaveBeenCalledTimes(1);
+      for (const k of ["postFindUnique", "commentFindUnique", "userFindUnique", "messageFindUnique"] as const) expect(calls[k]).not.toHaveBeenCalled();
+      // Duplicate targets are loaded once.
+      expect(calls.postFindMany.mock.calls[0][0]!.where!.id).toEqual({ in: posts.map((p) => p.id) });
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    expect(reports).toHaveLength(7);
+    const target = (type: string, id: string) => reports.find((r) => r.targetType === type && r.targetId === id)!.target;
+    expect(target("POST", posts[1].id)).toEqual({ title: "Post by @ada", body: "post two", href: `/posts/${posts[1].id}`, status: "PUBLISHED" });
+    expect(reports.filter((r) => r.targetId === posts[0].id).map((r) => r.target.body)).toEqual(["post one", "post one"]);
+    expect(target("COMMENT", comment.id)).toEqual({ title: "Comment by @ada", body: "a comment", href: `/posts/${posts[0].id}#c-${comment.id}`, status: "PUBLISHED" });
+    expect(target("USER", author.id)).toEqual({ title: "Ada Author", body: null, href: "/u/ada", status: "ACTIVE" });
+    expect(target("MESSAGE", "gone")).toEqual({ title: "Message from @unknown", body: null, href: null, status: "DELETED" });
   });
 });
