@@ -33,6 +33,13 @@ export const RATE_RULES = {
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
   // Each export reads every table about the user into memory.
   dataExport: { limit: 3, windowSec: 60 * 60 },
+  // Public contact form (/contact): per client address, per sender address, and a site-wide cap used when
+  // the client address is unknown (no trusted proxy). Each message is stored and mailed to the team.
+  contact: { limit: 5, windowSec: 60 * 60 },
+  contactAddress: { limit: 5, windowSec: 24 * 60 * 60 },
+  contactGlobal: { limit: 100, windowSec: 60 * 60 },
+  // Staff-assisted account recovery, per administrator: a burst would mean a script or a compromised admin.
+  staffRecovery: { limit: 10, windowSec: 60 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;

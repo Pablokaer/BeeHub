@@ -18,6 +18,8 @@ export const EMAIL_OUTBOX_RETENTION_DAYS = 30;
 export const READ_NOTIFICATION_RETENTION_DAYS = 180;
 /** Resolved reports (actioned or dismissed) are kept this long after resolution. Open reports are kept until resolved. */
 export const RESOLVED_REPORT_RETENTION_DAYS = 365;
+/** Contact form requests (src/server/support.ts) are kept this long after staff marked them handled. Open ones are kept. */
+export const HANDLED_SUPPORT_REQUEST_RETENTION_DAYS = 365;
 /**
  * IP addresses on audit log entries are cleared this long after the entry was written; the entry
  * itself follows `AUDIT_LOG_RETENTION_DAYS`. Access logs (IP, date and time) must be kept at least
@@ -123,6 +125,13 @@ export async function purgeAuditLog({ now = new Date(), days = env().AUDIT_LOG_R
 export async function purgeResolvedReports({ now = new Date(), days = RESOLVED_REPORT_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
   const deleted = await deleteInBatches("Report", Prisma.sql`status <> 'OPEN' AND "resolvedAt" < ${cutoff(now, days)}`, batchSize);
   logger.info("retention.purged", { table: "Report", days, deleted });
+  return { deleted };
+}
+
+/** Deletes contact form requests handled more than `days` ago. Open requests are kept. */
+export async function purgeHandledSupportRequests({ now = new Date(), days = HANDLED_SUPPORT_REQUEST_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  const deleted = await deleteInBatches("SupportRequest", Prisma.sql`"handledAt" < ${cutoff(now, days)}`, batchSize);
+  logger.info("retention.purged", { table: "SupportRequest", days, deleted });
   return { deleted };
 }
 

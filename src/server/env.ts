@@ -20,6 +20,14 @@ export function originOf(url: string): string | null {
   }
 }
 
+/** An optional email address: empty or unset means "not configured". */
+const optionalAddress = z
+  .string()
+  .optional()
+  .default("")
+  .transform((v) => v.trim())
+  .refine((v) => v === "" || /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(v), { message: "must be an email address" });
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
@@ -66,6 +74,13 @@ const schema = z.object({
   // Local development only: keep the rendered body of sent emails in the outbox, for /dev/mailbox.
   // Verification and reset bodies hold live bearer links, so it is off by default and refused in production.
   MAIL_STORE_BODIES: bool.default(false),
+  // Where people reach the operator (src/lib/contact.ts, the /contact page, links in emails). SUPPORT_EMAIL is
+  // required in production (unless MAIL_TRANSPORT=log); the others fall back to it. The contact form forwards
+  // each message to the address of its category.
+  SUPPORT_EMAIL: optionalAddress,
+  ABUSE_EMAIL: optionalAddress,
+  PRIVACY_EMAIL: optionalAddress,
+  SECURITY_EMAIL: optionalAddress,
   // Bearer token for POST /api/webhooks/email-events (bounces and complaints). Empty disables the endpoint.
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
@@ -123,6 +138,17 @@ export function mailFromAddress(from: string): string | null {
 
 export { decodeEncryptionKey };
 
+/** The first contact address (SUPPORT_EMAIL, ABUSE_EMAIL, …) set to a placeholder or local domain, for production. */
+export function contactAddressProblem(data: Pick<Env, "SUPPORT_EMAIL" | "ABUSE_EMAIL" | "PRIVACY_EMAIL" | "SECURITY_EMAIL">): string | null {
+  for (const name of ["SUPPORT_EMAIL", "ABUSE_EMAIL", "PRIVACY_EMAIL", "SECURITY_EMAIL"] as const) {
+    const value = data[name];
+    if (value && PLACEHOLDER_MAIL_DOMAINS.test(value.split("@")[1]!)) {
+      return `${name} must be a real address people can write to in production, not an example or local one (got ${value})`;
+    }
+  }
+  return null;
+}
+
 /** Parses and validates an environment (pure; `env()` applies it to `process.env`). */
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const parsed = schema.safeParse(source);
@@ -163,7 +189,13 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
       if (!addr || PLACEHOLDER_MAIL_DOMAINS.test(addr.split("@")[1]!)) {
         throw new Error("Invalid environment configuration: MAIL_FROM must be a real address on your verified sending domain in production, not the example or local default");
       }
+      // People who can't sign in, and non-members sending takedown notices, have no other way to reach you.
+      if (!data.SUPPORT_EMAIL) {
+        throw new Error("Invalid environment configuration: SUPPORT_EMAIL must be set in production (the address shown on /contact and in emails; MAIL_TRANSPORT=log exempts test environments)");
+      }
     }
+    const contact = contactAddressProblem(data);
+    if (contact) throw new Error(`Invalid environment configuration: ${contact}`);
   }
   return data;
 }

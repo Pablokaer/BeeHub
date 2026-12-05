@@ -14,6 +14,12 @@ import { getOpportunity } from "@/server/opportunities";
 import { updateProfile } from "@/server/profiles";
 import { storeImage } from "@/server/uploads";
 import { canReadMedia } from "@/server/media-access";
+import { recoverAccount } from "@/server/auth/recovery";
+import { setSupportRequestHandled, submitSupportRequest } from "@/server/support";
+import { recoverAccountAction } from "@/app/actions/recovery";
+import { setSupportRequestHandledAction, submitSupportRequestAction } from "@/app/actions/support";
+import SupportRequestsPage from "@/app/(app)/moderation/support/page";
+import AccountRecoveryPage from "@/app/(app)/moderation/recovery/page";
 import {
   cancelInvitationAction, cancelPartnershipAction, endPartnershipAction, inviteToOrgAction, requestPartnershipAction, respondInvitationAction, respondPartnershipAction,
 } from "@/app/actions/teams";
@@ -295,7 +301,51 @@ const moderation: ProbeTable = {
     },
   },
   "AUD-01": { gate: { page: () => ModerationPage(pageProps({}, { tab: "audit" })) }, run: async (k) => act(async () => listAuditLog(await staffOrMember(k))) },
+  // LAUNCH-10: the contact form inbox and staff-assisted account recovery.
+  "MOD-13": {
+    gate: { page: () => SupportRequestsPage(pageProps()) },
+    run: async (k) => pageOutcome(await staffOrMember(k), () => SupportRequestsPage(pageProps())),
+  },
+  "MOD-14": {
+    gate: { action: setSupportRequestHandledAction },
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const { id } = await submitSupportRequest(supportInput(), {});
+      return same([await act(() => setSupportRequestHandled(a, id, true)), await act(() => setSupportRequestHandled(a, id, false))]);
+    },
+  },
+  "MOD-15": {
+    gate: { page: () => AccountRecoveryPage(pageProps()) },
+    run: async (k) => {
+      const target = await mkUser();
+      return pageOutcome(await staffOrMember(k), () => AccountRecoveryPage(pageProps({}, { q: target.username })));
+    },
+  },
+  "MOD-16": {
+    gate: { action: recoverAccountAction },
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const [lostDevice, lostInbox] = await Promise.all([mkUser(), mkUser()]);
+      await db.twoFactor.create({ data: { userId: lostDevice.id, secret: "authz-fixture", enabledAt: new Date() } });
+      return same([
+        await act(() => recoverAccount(a, { userId: lostDevice.id, reason: RECOVERY_REASON, resetTwoFactor: true })),
+        await act(() => recoverAccount(a, { userId: lostInbox.id, reason: RECOVERY_REASON, resetTwoFactor: false, newEmail: `${uniq("moved")}@authz.test` })),
+      ]);
+    },
+  },
+  "MOD-17": {
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      return act(() => recoverAccount(a, { userId: a.id, reason: RECOVERY_REASON, resetTwoFactor: true }));
+    },
+  },
 };
+
+const RECOVERY_REASON = "Authz matrix probe: identity verified out of band (fixture).";
+
+function supportInput() {
+  return { category: "SUPPORT" as const, name: "Visitor", email: `${uniq("visitor")}@authz.test`, subject: "A question", message: "How do I join a project as a volunteer?" };
+}
 
 // ───────────── §17 Media ─────────────
 
@@ -372,6 +422,20 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+  "EP-05": {
+    // The public contact form: signed out or in, through the server action itself.
+    run: async (k) => {
+      await signIn(k === "ANON" ? null : await mkUser());
+      try {
+        const fd = new FormData();
+        for (const [key, value] of Object.entries(supportInput())) fd.set(key, value);
+        const r = await submitSupportRequestAction(null, fd);
+        return r?.ok ? "A" : "D";
+      } finally {
+        jar.clear();
+      }
+    },
+  },
 };
 
 export const teamsModerationProbes: ProbeTable = { ...partnerships, ...invitations, ...moderation, ...media, ...endpoints };

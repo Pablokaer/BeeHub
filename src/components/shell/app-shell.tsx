@@ -254,6 +254,9 @@ export function Footer() {
         <Link href="/opportunities" className="hover:text-ink">
           Opportunities
         </Link>
+        <Link href="/contact" className="hover:text-ink">
+          Contact
+        </Link>
       </div>
     </footer>
   );

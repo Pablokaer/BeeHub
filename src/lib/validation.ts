@@ -21,12 +21,14 @@ import {
   ProjectVisibility,
   ReportReason,
   ReportTarget,
+  SupportCategory,
   WorkMode,
 } from "@/generated/prisma/enums";
 import { HANDLE_RE, RESERVED_HANDLES } from "./slug";
 import { MAX_TAG_LENGTH } from "./tags";
 import { isArtId, type ArtKind } from "./art-catalog";
 import { isPositionId, positionCategory } from "./positions";
+import { URL_REQUIRED_CATEGORIES } from "./contact";
 
 // ───────────── Primitives ─────────────
 
@@ -339,6 +341,39 @@ export const reportSchema = z.object({
   reason: z.enum(ReportReason),
   details: optStr(1000),
 });
+
+// ───────────── Contact form & account recovery (LAUNCH-10) ─────────────
+
+/** One line: no control characters (the subject becomes an email subject). */
+const oneLine = (min: number, max: number, label: string) => reqStr(min, max, label).transform((v) => v.replace(/[\u0000-\u001f\u007f]+/g, " "));
+
+export const supportRequestSchema = z
+  .object({
+    category: z.enum(SupportCategory, { error: "Choose what your message is about" }),
+    name: oneLine(1, 120, "Your name"),
+    email: emailSchema,
+    subject: oneLine(3, 150, "The subject"),
+    message: reqStr(20, 5000, "Your message"),
+    url: optUrl,
+  })
+  .superRefine((d, ctx) => {
+    if (!d.url && URL_REQUIRED_CATEGORIES.includes(d.category)) {
+      ctx.addIssue({ code: "custom", path: ["url"], message: "Give the link to the content you want removed" });
+    }
+  });
+
+/** What an administrator types to recover a member's account (src/server/auth/recovery.ts checks it again). */
+export const accountRecoverySchema = z
+  .object({
+    userId: z.string().min(1).max(40),
+    confirmUsername: reqStr(1, 60, "The username"),
+    reason: reqStr(20, 1000, "The reason"),
+    resetTwoFactor: checkbox,
+    newEmail: z.union([emailSchema, z.literal("")]).optional().transform((v) => v || undefined),
+    identityVerified: checkbox.refine((v) => v, "Confirm you verified the member's identity as the runbook describes"),
+    code: reqStr(6, 40, "Your authentication code"),
+  })
+  .refine((d) => d.resetTwoFactor || d.newEmail, { path: ["resetTwoFactor"], message: "Choose what to recover: two-factor, the email address, or both" });
 
 export const partnershipRequestSchema = z.object({
   from: actingAsSchema,

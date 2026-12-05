@@ -317,6 +317,8 @@ enum NotificationType {
   PARTNERSHIP_REQUEST
   PARTNERSHIP_ACCEPTED
   ENTITY_UPDATE
+  /// Mandatory security notice (e.g. staff-assisted account recovery); not listed in notification settings.
+  ACCOUNT_SECURITY
 }
 
 enum ReportTarget {
@@ -359,6 +361,16 @@ enum EmailSuppressionReason {
   BOUNCE
   COMPLAINT
   MANUAL
+}
+
+/// What a message sent through the public /contact form is about; decides the team address it is routed to.
+enum SupportCategory {
+  SUPPORT
+  ACCOUNT_RECOVERY
+  ABUSE
+  TAKEDOWN
+  PRIVACY
+  SECURITY
 }
 
 // ───────────────────────────── Identity & auth ─────────────────────────────
@@ -1209,6 +1221,27 @@ model AuditLog {
   @@index([actorId])
   @@index([createdAt])
   @@index([requestId])
+}
+
+/// A message sent through the public /contact form (members and non-members alike). Not linked to an
+/// account: the sender may have none, and the reply goes to the address they typed. Forwarded to the team
+/// address of its category by the `deliver-support-request` job; handled requests are purged after a year
+/// (src/server/retention.ts).
+model SupportRequest {
+  id         String          @id @default(cuid())
+  category   SupportCategory
+  name       String
+  email      String
+  subject    String
+  message    String
+  /// The page or content the request is about (required for takedown notices).
+  url        String?
+  /// When the job forwarded it to the team address.
+  notifiedAt DateTime?
+  handledAt  DateTime?
+  createdAt  DateTime        @default(now())
+
+  @@index([handledAt, createdAt])
 }
 
 model MediaAsset {

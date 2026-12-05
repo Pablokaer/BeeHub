@@ -4,6 +4,7 @@ import { deliverOutboxEmail, failOutboxEmail } from "../mail/outbox";
 import { notifyMatchingMembers } from "../matching";
 import { deliverEntityFollowerNotifications, deliverMentionNotifications } from "../posts";
 import { logger } from "../logger";
+import { deliverSupportRequest, failSupportRequestDelivery } from "../support";
 import type { JobPayloads, JobType } from "./types";
 
 /** `workerId` is the claim (`Job.lockedBy`); a long handler can use it with `jobId` to refresh its lock. */
@@ -41,6 +42,10 @@ export const jobHandlers: JobHandlers = {
   "erase-media": async (p) => {
     await eraseStoredMedia(p.keys);
   },
+  // Throws on transport failure, so the queue retries; the request stays in the staff inbox regardless.
+  "deliver-support-request": async (p) => {
+    await deliverSupportRequest(p.requestId);
+  },
 };
 
 /**
@@ -58,5 +63,8 @@ export const jobDeadHandlers: JobDeadHandlers = {
   // Files of a deleted account are still in the storage: the DEAD job keeps their keys for a manual retry.
   "erase-media": async (p) => {
     logger.error("media.erase_dead", { files: p.keys.length });
+  },
+  "deliver-support-request": async (p) => {
+    await failSupportRequestDelivery(p.requestId);
   },
 };

@@ -35,6 +35,11 @@ export type JobPayloads = {
    * MediaAsset rows are already gone; the random storage keys are the only record of what is left.
    */
   "erase-media": { keys: string[] };
+  /**
+   * Forwards one message of the public contact form to its team address (src/server/support.ts). Only
+   * the row id: the message and the sender's address stay in the SupportRequest row.
+   */
+  "deliver-support-request": { requestId: string };
 };
 
 export type JobType = keyof JobPayloads;

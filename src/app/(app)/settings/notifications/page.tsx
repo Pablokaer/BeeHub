@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { NotificationType } from "@/generated/prisma/enums";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { getNotificationPreferences } from "@/server/notifications";
-import { notificationTypeLabels } from "@/lib/constants";
+import { configurableNotificationTypes, notificationTypeLabels } from "@/lib/constants";
 import { updateNotificationPrefsAction } from "@/app/actions/settings";
 import { Panel } from "@/components/ui/misc";
 import { ActionForm, FormActions, SubmitButton } from "@/components/ui/form";
@@ -13,7 +13,7 @@ export default async function NotificationSettingsPage() {
   const viewer = await requireViewerPage("/settings/notifications");
   const prefs = await getNotificationPreferences(viewer);
   const byType = new Map(prefs.map((p) => [p.type, p]));
-  const types = Object.keys(notificationTypeLabels) as NotificationType[];
+  const types: NotificationType[] = configurableNotificationTypes();
   return (
     <Panel>
       <p className="mb-4 text-sm text-muted">Choose what reaches you. Email notifications are sent as a periodic summary to {viewer.email}.</p>

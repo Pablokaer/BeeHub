@@ -9,6 +9,7 @@ import { EmailDeliveryError, describeDeliveryError, sendEmail } from "./mailer";
 import { isSuppressed } from "./suppression";
 import {
   accountDeletionTemplate,
+  accountRecoveredTemplate,
   deletionCancelledTemplate,
   emailChangeConfirmTemplate,
   emailChangeNoticeTemplate,
@@ -60,7 +61,9 @@ export type EmailKind =
   /** The deletion was scheduled, with the restore link (ACCOUNT_RESTORE). */
   | "account-deletion"
   /** A pending deletion was cancelled by signing in. */
-  | "deletion-cancelled";
+  | "deletion-cancelled"
+  /** Staff recovered the account (src/server/auth/recovery.ts): to its current address, and to the previous one if it was replaced. */
+  | "account-recovered";
 
 /** With the backoff of src/server/jobs/runner.ts, 10 attempts span up to about 1.5 hours of provider outage. */
 export const SEND_EMAIL_MAX_ATTEMPTS = 10;
@@ -205,6 +208,12 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED" || !sameAddress(user.pendingEmail, row.to)) return null;
       return emailInUseTemplate();
+    }
+    case "account-recovered": {
+      // To every address the account had at the time, even if it changed since: the point is that each one hears of it.
+      const user = await db.user.findUnique({ where: { id: row.userId }, select: { ...userSelect, twoFactor: { select: { enabledAt: true } } } });
+      if (!user || user.status === "DELETED") return null;
+      return accountRecoveredTemplate(nameOf(user), { addressRemoved: !sameAddress(user.email, row.to), twoFactorOff: !user.twoFactor?.enabledAt });
     }
     case "email-change-reverted": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });

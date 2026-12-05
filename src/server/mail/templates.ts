@@ -4,6 +4,9 @@ import { env } from "../env";
 
 const url = (path: string) => new URL(path, env().APP_URL).toString();
 
+/** Closing line of security emails: where to get help (the /contact page lists every team address). */
+const help = () => `Need help, or didn't ask for this? Contact us: ${url("/contact")}`;
+
 export function verifyEmailTemplate(name: string, token: string) {
   const link = url(`/verify-email?token=${encodeURIComponent(token)}`);
   return {
@@ -42,7 +45,7 @@ export function deletionCancelledTemplate(name: string) {
 export function passwordChangedTemplate(name: string) {
   return {
     subject: `Your ${siteConfig.name} password was changed`,
-    text: `Hi ${name},\n\nYour password was just changed and other sessions were signed out. If this wasn't you, reset your password immediately: ${url("/forgot-password")}\n`,
+    text: `Hi ${name},\n\nYour password was just changed and other sessions were signed out. If this wasn't you, reset your password immediately: ${url("/forgot-password")}\n\n${help()}\n`,
   };
 }
 
@@ -108,7 +111,7 @@ export function emailChangeNoticeTemplate(name: string, newEmail: string, token:
 export function emailChangeRevertedTemplate() {
   return {
     subject: `A ${siteConfig.name} account no longer uses this email`,
-    text: `Hi,\n\nThe owner of a ${siteConfig.name} account that was recently moved to this address used the link sent to its previous address to undo the change. This address is no longer linked to that account, and every session was signed out.\n\nIf you think this is a mistake, contact support.\n`,
+    text: `Hi,\n\nThe owner of a ${siteConfig.name} account that was recently moved to this address used the link sent to its previous address to undo the change. This address is no longer linked to that account, and every session was signed out.\n\nIf you think this is a mistake, contact support: ${url("/contact")}\n`,
   };
 }
 
@@ -116,5 +119,24 @@ export function emailInUseTemplate() {
   return {
     subject: `Someone tried to use this email on ${siteConfig.name}`,
     text: `Hi,\n\nSomeone asked to move their ${siteConfig.name} account to this address, but it already belongs to an account, so nothing changed.\n\nIf that was you, sign in with this address instead: ${url("/login")}\nIf it wasn't, you can ignore this message.\n`,
+  };
+}
+
+/**
+ * Staff recovered the account (docs/ops/account-recovery.md). `addressRemoved`: this address is no longer
+ * the account's (the notice to the previous address of a replaced one). Never says why, nor the new address.
+ */
+export function accountRecoveredTemplate(name: string, opts: { addressRemoved: boolean; twoFactorOff: boolean }) {
+  const changes = [
+    "every session was signed out and the password was cleared",
+    ...(opts.twoFactorOff ? ["two-factor authentication is off until you turn it on again"] : []),
+    ...(opts.addressRemoved ? ["this email address is no longer linked to the account"] : []),
+  ];
+  const next = opts.addressRemoved
+    ? "The account's new address received a link to set a new password."
+    : `We sent a separate email with a link to set a new password. It works for 1 hour; after that, request a new one here: ${url("/forgot-password")}`;
+  return {
+    subject: `Your ${siteConfig.name} account was recovered by our team`,
+    text: `Hi ${name},\n\nAt the request of someone who said they own this account, and after checking their identity, an administrator recovered it: ${changes.join("; ")}.\n\n${next}\n\nIf you didn't ask for this, contact us immediately so we can lock the account: ${url("/contact")}\n`,
   };
 }

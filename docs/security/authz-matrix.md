@@ -382,6 +382,11 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | MOD-10 | Restore a DEACTIVATED (self-deactivated) user | — | — | A* | A* | `moderation.ts:138` — F-16 |
 | MOD-11 | View audit log (all actors, IPs, metadata) | 401 | D / N | A | A | `moderation.ts:144-146`; `moderation/page.tsx:34` — F-16 (confirm intent) |
 | MOD-12 | Staff see REMOVED posts, private projects, drafts | — | — | A | A | `posts.ts:236`; `projects.ts:114`; `opportunities.ts:191`; `authz.ts:76` |
+| MOD-13 | Open `/moderation/support`, list contact form requests (LAUNCH-10) | 401 | N | A | A | `src/app/(app)/moderation/support/page.tsx` (`requireStaffPage`); `support.ts` `listSupportRequests` (`assertStaff`) |
+| MOD-14 | Mark a contact form request handled / reopen it (audited) | 401 | D | A | A | `actions/support.ts` `setSupportRequestHandledAction`; `support.ts` `setSupportRequestHandled` |
+| MOD-15 | Open `/moderation/recovery` and look up an account by exact username or email | 401 | N | N | A | `src/app/(app)/moderation/recovery/page.tsx` (`requireStaffPage`, then ADMIN only); `auth/recovery.ts` `findAccountForRecovery` |
+| MOD-16 | Recover an account: turn off two-factor and/or replace the email; revokes sessions and links, clears the password, notifies the member, audits the reason (fresh code required) | 401 | D | D | A | `actions/recovery.ts` `recoverAccountAction` (ADMIN check, then `confirmStepUp`); `auth/recovery.ts` `recoverAccount` (ADMIN, step-up within 5 minutes) |
+| MOD-17 | Recover one's own account | — | — | — | D | `auth/recovery.ts` `recoverAccount` (another admin must do it; docs/ops/account-recovery.md §7) |
 
 ## 17. MediaAsset (`MED`)
 
@@ -406,6 +411,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status only) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
+| EP-05 | Contact form (`/contact`, `submitSupportRequestAction`): open to everyone, rate-limited per client and sender address, honeypot (bot challenge hook for PR #155) | A | A | `actions/support.ts`; `support.ts` `submitSupportRequest`; `security/bot-check.ts` |
 
 ---
 
