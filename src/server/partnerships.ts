@@ -3,7 +3,7 @@ import type { PartnershipStatus } from "@/generated/prisma/enums";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
-import { assertOrgPermission, assertProjectPermission } from "./authz";
+import { assertOrgPermission, assertProjectPermission, isBlockedWithAny } from "./authz";
 import { notify } from "./notifications";
 import type { Actor } from "./auth/types";
 import { rateLimit } from "./security/rate-limit";
@@ -56,6 +56,8 @@ export async function requestPartnership(actor: Actor, from: EntityRef, to: Enti
   // The request names the sender to the target's admins, and they could not see or answer a private one (F-18).
   if (!fromInfo.public) throw new ValidationError("Make your project public before asking for partnerships.");
   if (!toInfo || !toInfo.public) throw new NotFoundError("That project or organization is not available.");
+  // The request goes to the target's owners/admins; a block either way with any of them hides the target.
+  if (await isBlockedWithAny(actor.id, await entityAdmins(to))) throw new NotFoundError("That project or organization is not available.");
   const pairKey = pairKeyOf(from, to);
 
   const outcome = await db.$transaction(async (tx) => {

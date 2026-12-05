@@ -428,6 +428,7 @@ model User {
   mentions              Mention[]
   filledOpportunities   Opportunity[]            @relation("OpportunityFilledBy")
   handle                Handle?
+  opportunityMatches    OpportunityMatchScore[]
 
   @@index([status])
   @@index([createdAt])
@@ -875,6 +876,7 @@ model Opportunity {
   applications  Application[]
   posts         Post[]
   filledMembers ProjectMember[]
+  matchScores   OpportunityMatchScore[]
 
   @@index([status, publishedAt])
   @@index([projectId])
@@ -883,6 +885,25 @@ model Opportunity {
   @@index([category])
   @@index([collaborationType])
   @@index([position])
+}
+
+/// Precomputed "Best match" score of an opportunity for one member (src/server/match-scores.ts).
+/// Rows are filled lazily when the member sorts by match and deleted when their profile or the
+/// opportunity changes. `stamp` (scoring revision + weights + the member's inputs) and
+/// `opportunityUpdatedAt` record what a row was computed from; outdated rows are not used.
+model OpportunityMatchScore {
+  userId               String
+  opportunityId        String
+  score                Int
+  stamp                String
+  opportunityUpdatedAt DateTime
+  computedAt           DateTime    @default(now())
+  user                 User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunity          Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  @@id([userId, opportunityId])
+  @@index([userId, score(sort: Desc)])
+  @@index([opportunityId])
 }
 
 model Application {
@@ -1181,6 +1202,11 @@ model Report {
   resolvedById   String?
   resolvedAt     DateTime?
   resolutionNote String?
+  /// Staff-only copy of the reported content, taken when the report is filed (MOD-02), so the
+  /// decision keeps its evidence after the content is edited, deleted or removed. Cleared by the
+  /// `purge-report-evidence` task 180 days after the report is resolved (src/server/retention.ts); the report
+  /// itself is deleted 365 days after resolution (`purge-resolved-reports`).
+  evidence       Json?
   createdAt      DateTime     @default(now())
   reporter       User?        @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
   resolvedBy     User?        @relation("Resolver", fields: [resolvedById], references: [id], onDelete: SetNull)

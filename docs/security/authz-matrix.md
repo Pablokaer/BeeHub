@@ -100,17 +100,17 @@ Target is user T. Columns are the viewer.
 | PROF-01 | View profile, T ACTIVE, visibility PUBLIC | A | A | A | N | A (no special access) | `src/server/profiles.ts:29-30 (getPublicProfile)`; page `src/app/(app)/u/[username]/page.tsx:30` |
 | PROF-02 | View profile, visibility MEMBERS | R (username only, no name or avatar; avatar media denied) | A | A | N | A | `profiles.ts:33`; `media-access.ts` (GH-20) |
 | PROF-03 | View profile, T DEACTIVATED / SUSPENDED / DELETED | N | N | — | N | N | `profiles.ts:29` |
-| PROF-04 | See T's location when `showLocation=false` | N | N | A | N | N | `profiles.ts:73` (profile page); search filter `src/server/search.ts:92`; cards render only if `showLocation` (`src/components/entity-cards.tsx:32`). **Leak via matching reasons: F-10** |
+| PROF-04 | See T's location when `showLocation=false` | N | N | A | N | N | `profiles.ts:73` (profile page); search filter `src/server/search.ts:92`; cards render only if `showLocation` (`src/components/entity-cards.tsx:32`). Candidate suggestions drop a hidden location (`matching.ts toPerson`, F-10 fixed, #53) |
 | PROF-05 | Connections list, `connectionsVisible=EVERYONE` | A | A | A | N | A | `profiles.ts:37`; `src/app/(app)/u/[username]/connections/page.tsx:17,32-36` |
 | PROF-06 | Connections list, `CONNECTIONS` | N | N (A if connected) | A | N | N | `profiles.ts:37` |
 | PROF-07 | Connections list, `ONLY_ME` | N | N | A | N | N | `profiles.ts:37` |
-| PROF-08 | Followers / following lists (any `connectionsVisible`) | A* | A* | A | N | A | `connections/page.tsx:38-39,56-71` (no audience gate) — F-11 |
+| PROF-08 | Followers / following lists, `connectionsVisible=ONLY_ME` (same audience as connections) | N | N | A | N | N | `graph.ts (canSeeNetwork)`; `profiles.ts (getPublicProfile networkVisible)` (F-11 fixed, #53) |
 | PROF-09 | Projects listed on profile | PUBLIC+ACTIVE only | PUBLIC+ACTIVE only | incl. PRIVATE | N | PUBLIC only | `profiles.ts:40-44` |
 | PROF-10 | Appear in people search | if `searchable` and PUBLIC | if `searchable` | if `searchable` | N | if `searchable` | `src/server/search.ts:74-78 (searchPeople)` |
 | PROF-11 | Appear in `/api/mentions` autocomplete | 401 | A (`searchable` only) | A | N | A | `src/app/api/mentions/route.ts:9-17` (filters blocked users and `searchable=false`; the F-09 gap here is fixed) |
-| PROF-12 | Appear in "Suggested people" on an opportunity (shown to MGR) | — | if `searchable` and PUBLIC and not UNAVAILABLE | — | A* (NE) | — | `src/server/matching.ts:120-135 (recommendCandidates)`; page passes no exclusions `src/app/(app)/opportunities/[id]/page.tsx:225` — F-09, F-10 |
+| PROF-12 | Appear in "Suggested people" on an opportunity (shown to MGR) | — | if `searchable` and PUBLIC and not UNAVAILABLE | — | N | — | `src/server/matching.ts (recommendCandidates, suggestCandidatesFor)`: the page excludes the viewer and users blocked either way (F-09, F-10 fixed, #53) |
 | PROF-13 | Appear in "People you may know" | — | if `searchable` | — | N | — | `matching.ts:172,207 (suggestPeople)` |
-| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, opportunity creators | R (placeholder "BeeHub member", no link; GH-20) | A | A | mostly A* (see §20) | A | `redactPeople` in `src/server/person-visibility.ts`, applied by `hydratePosts`, `listComments`, `listLikers`, `getProjectPage`, `getOrganizationPage`, `getOpportunity`, `latestOpportunities`, `searchPeople`, `searchOpportunities`, `listConnections`, `listFollowers`, `listFollowing` — F-03 (fixed) |
+| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, opportunity creators | R (placeholder "BeeHub member", no link; GH-20) | A | A | N (hidden from team lists, likers, network lists and posts, see §20) | A | `redactPeople` in `src/server/person-visibility.ts`, applied by `hydratePosts`, `listComments`, `listLikers`, `getProjectPage`, `getOrganizationPage`, `getOpportunity`, `latestOpportunities`, `searchPeople`, `searchOpportunities`, `listConnections`, `listFollowers`, `listFollowing` — F-03 (fixed) |
 
 ---
 
@@ -122,7 +122,7 @@ Target is user T. Columns are the viewer.
 | ORG-02 | View ACTIVE org page | A | A | A | A | A | A | A | `organizations.ts:104-106 (getOrganizationPage)` |
 | ORG-03 | View ARCHIVED org page | N | N | A | A | A | A | A | `organizations.ts:106` |
 | ORG-04 | View REMOVED org page | N | N | N | N | N | N | N | `organizations.ts:104` |
-| ORG-05 | See the org's PRIVATE projects (name, summary, slug) on the org page | N | N | A* | A | A | A | N | `organizations.ts:110`; `src/app/(app)/o/[slug]/page.tsx:116` — F-08 |
+| ORG-05 | See the org's PRIVATE projects (name, summary, slug) on the org page | N | N | N (A if a member of the project) | A | A | A | N | `organizations.ts (getOrganizationPage)`: org EDITOR+ or project members only (F-08 fixed, #53) |
 | ORG-06 | Open `/orgs/:slug/manage/*` | 401 | N | N | A | A | A | N | `organizations.ts:164-166 (getOrganizationForManage)`; pages `src/app/(app)/orgs/[slug]/manage/*/page.tsx` via `orNotFound` |
 | ORG-07 | Edit details / tags / logo | 401 | D | D | A | A | A | D | `teams.ts:32`; `organizations.ts:52` (`edit`) |
 | ORG-08 | Change slug (handle) | 401 | D | D | D | D | A | D | `organizations.ts:54-56` (`owner`) |
@@ -177,7 +177,7 @@ Target is user T. Columns are the viewer.
 | PRJ-22 | Transfer ownership to a direct member | 401 | D | D | D | D | D (incl. org OWNER) | A | D | `projects.ts:232-234`; test `tests/integration/networking.test.ts:117` |
 | PRJ-23 | Archive / restore (archive closes OPEN opportunities) | 401 | D | D | D | D | D | A | D | `projects.ts:243-245` |
 | PRJ-24 | Cancel pending project invitation | 401 | D | D | D | D | A | A | D | `invitations.ts:107` |
-| PRJ-25 | Publish post as project | 401 | D | D | D | A | A | A | D | `authz.ts:120-124` (ACTIVE required, PRIVATE allowed — F-20) |
+| PRJ-25 | Publish post as project | 401 | D | D | D | A | A | A | D | `authz.ts:120-124` (ACTIVE required, PRIVATE allowed); a PRIVATE project's posts notify no followers and mentions carry no excerpt (`posts.ts createPost`, F-20 fixed, #53) |
 | PRJ-26 | Publish (OPEN) opportunity for a PUBLIC project | 401 | D | D | D | A | A | A | D | `src/server/opportunities.ts:71-76` |
 | PRJ-27 | Publish opportunity for a PRIVATE project (drafts allowed) | 401 | N | N | D | D | D | D | N | `opportunities.ts:73-76`, `:125-128`, `:154-157` |
 | PRJ-28 | Follow project | 401 | A (PUBLIC+ACTIVE only) | A | A | A | A | A | A | `graph.ts:196-199` |
@@ -211,7 +211,7 @@ Target is user T. Columns are the viewer.
 | OPP-16 | Apply to opportunity of PRIVATE / non-ACTIVE project | N | N | N | N | N | N | `applications.ts:37` |
 | OPP-17 | Apply to CLOSED/FILLED/ARCHIVED or past deadline | 401 | D | D | D | D | D | `applications.ts:38`; `opportunity-visibility.ts:27` |
 | OPP-18 | Apply to org-owned opportunity of ARCHIVED org (after reopen) / personal opportunity of a SUSPENDED creator | 401 | N | — | — | — | N | `applyToOpportunity` in `applications.ts` checks org and personal creator status — F-07 resolved |
-| OPP-19 | Apply when blocked with a manager who is not the creator | 401 | — | A* (NE) | — | — | — | `applications.ts:40` (creator only) — F-09 |
+| OPP-19 | Apply when blocked with a manager who is not the creator | 401 | — | N | — | — | — | `applications.ts (applyToOpportunity)`: creator and every current manager (F-09 fixed, #53) |
 | OPP-20 | List managed opportunities (`/opportunities/manage`) | 401 | own scope | — | none | A | own scope | `opportunities.ts:206-232 (listManagedOpportunities)` |
 | OPP-21 | Open edit page | 401 | N | — | N | A | N | `opportunities.ts:234-235`; `src/app/(app)/opportunities/[id]/edit/page.tsx:15` |
 | OPP-22 | See "Suggested people" panel | — | — | — | — | A (page-level only) | — | `src/app/(app)/opportunities/[id]/page.tsx:118,162`; `matching.ts:103` has no auth of its own |
@@ -234,7 +234,7 @@ Target is user T. Columns are the viewer.
 | APP-08 | ACCEPTED adds applicant to project team as MEMBER | — | — | A (default `addToTeam`) | — | — | — | `applications.ts:104-111` (upsert never changes an existing role) |
 | APP-09 | View own sent applications (status timeline, no notes) | 401 | A | — | — | — | — | `applications.ts:135-145` (events select excludes `note`) |
 | APP-10 | View received applications incl. applicant card, message, portfolio, events with notes | 401 | N | A | N | N | N | `applications.ts:149-177`; page `src/app/(app)/applications/received/page.tsx:25` |
-| APP-11 | Received list hides blocked applicants | — | — | NE | — | — | — | `applications.ts:157-176` — F-09 |
+| APP-11 | Received list hides blocked applicants | — | — | N (hidden) | — | — | — | `applications.ts (listReceivedApplications)` (F-09 fixed, #53) |
 | APP-12 | Application opens a message channel to managers despite "connections only" | — | A (to creator and direct EDITOR+ members) | A (reverse) | — | — | — | `applications.ts:181-191`; `src/server/messaging.ts:38`; delegated org roles not counted |
 | APP-13 | APPLICATION_RECEIVED notifications | — | — | direct project/org EDITOR+ only (not delegated) | — | — | — | `opportunities.ts:58-68` |
 
@@ -254,13 +254,13 @@ Target is user T. Columns are the viewer.
 | POST-06 | Create as self | 401 | A (UNV: V) | — | — | — | A | `src/app/actions/social.ts:110`; `posts.ts:148-150` |
 | POST-07 | Create as project / org | 401 | D | — | — | A (EDITOR+) | D | `posts.ts:150` → `authz.ts:111-127` |
 | POST-08 | Attach images | 401 | own uploads only | — | — | — | own only | `posts.ts:151` → `uploads.ts:74-83` |
-| POST-09 | Attach an opportunity (`opportunityId`) | 401 | A* (any OPEN opportunity, not only own) | — | — | — | A* | `posts.ts:162-165` — F-06 |
+| POST-09 | Attach an opportunity (`opportunityId`) | 401 | D (only a public opportunity the acting identity manages) | — | — | — | D | `posts.ts (assertAttachableOpportunity)` (F-06 fixed, #53) |
 | POST-10 | Share/quote a visible post | 401 | A (UNV: V) | A | N | A | A | `posts.ts:154-157` |
-| POST-11 | Share a share (resolves to the original) | 401 | A* | A | A* (original's author not re-checked) | — | — | `posts.ts:159-160` — F-05 |
+| POST-11 | Share a share (resolves to the original) | 401 | A | A | N (original's author re-checked) | — | — | `posts.ts (createPost)`: the original passes `visiblePostWhere` and the block check (F-05 fixed, #53) |
 | POST-12 | Delete | 401 | D | A | D | A (server) / `UI` for delegated roles | D (staff use moderation) | `actions/social.ts:120`; `posts.ts:223-226` — F-19 |
 | POST-13 | Like / unlike | 401 | A (UNV: A) | A | N | A | A | `actions/social.ts:133`; `posts.ts:260-263` |
 | POST-14 | Save / unsave | 401 | A (UNV: A) | A | A (no block check; filtered at listing) | A | A | `posts.ts:344-354`; `posts.ts:356-365` |
-| POST-15 | See likers list | A | A | A | A* (blocked likers not filtered) | A | A | `posts.ts:390-396`; `src/app/(app)/posts/[id]/page.tsx:18` — F-09 |
+| POST-15 | See likers list | A | A | A | N (blocked likers filtered) | A | A | `posts.ts (listLikers)`; `src/app/(app)/posts/[id]/page.tsx:18` (F-09 fixed, #53) |
 | POST-16 | Feed "for you" / "latest" | 401 | visible posts, blocked authors removed | — | N | — | — | `src/server/feed.ts:98,110,122` |
 | POST-17 | Post search, tag pages, entity/profile post lists | A (visible) | A | A | N | A | A | `src/server/search.ts:296`; `posts.ts:370-387`; `src/app/(app)/tags/[slug]/page.tsx:25` |
 | POST-18 | Reposted original hidden (removed, private project, blocked) | shown as unavailable | same | same | same | same | same | `posts.ts:67-73,104-108 (hydratePosts)` |
@@ -272,7 +272,7 @@ Target is user T. Columns are the viewer.
 | ID | Action | ANON | MBR | COMMENT AUTHOR | POST AUTHOR | ENT-ADM | BLK with post author | BLK with parent-comment author | STAFF | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | CMT-01 | Comment on a visible post | 401 | A (UNV: V) | — | A | A | N | — | A | `actions/social.ts:151`; `posts.ts:291-295` |
-| CMT-02 | Reply to a comment | 401 | A | A | A | A | N | A* (NE) | A | `posts.ts:296-300` — F-09 |
+| CMT-02 | Reply to a comment | 401 | A | A | A | A | N | N | A | `posts.ts (addComment)`: parent and thread-starter authors are block-checked (F-09 fixed, #53) |
 | CMT-03 | Comment on hidden post (private project, removed, …) | N | N | N | N | N | N | N | N | `posts.ts:293` |
 | CMT-04 | View comments | A | A | A | A | A | blocked authors' comments hidden | same | A | `posts.ts:243-258`; only reachable after `getPost` (`posts/[id]/page.tsx:16-18`) |
 | CMT-05 | Delete comment (and its replies) | 401 | D | A | A | A | — | — | D | `actions/social.ts:160`; `posts.ts:332-336` |
@@ -403,7 +403,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | ID | Endpoint | ANON | MBR | Enforced at |
 | --- | --- | --- | --- | --- |
 | EP-01 | `GET /api/tags` (tag names, usage counts) | A | A | `src/app/api/tags/route.ts:7-11` (public by design) |
-| EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status only) | A | A | `src/app/api/health/**/route.ts` |
+| EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status, plus the build version on a ready answer) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
 
@@ -417,29 +417,29 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | --- | --- | --- |
 | X's profile page | Yes (404) | `profiles.ts:30` |
 | X's connection/follower/following lists | Yes (profile 404 first) | `connections/page.tsx:16-17` |
-| X shown inside **third parties'** connection/follower lists | **No** | `graph.ts:127-139,255-276` |
+| X shown inside **third parties'** connection/follower lists | Yes | `graph.ts (listConnections, listFollowers, listFollowing: notBlockedWith)` |
 | People search, tag-page people panel | Yes | `search.ts:73,78` |
 | "People you may know" | Yes | `matching.ts:172` |
-| "Suggested people" on V's opportunity | **No** | `opportunities/[id]/page.tsx:225` (passes `[]`) |
+| "Suggested people" on V's opportunity | Yes | `matching.ts (suggestCandidatesFor)` (SEC-08) |
 | `/api/mentions` autocomplete | Yes | `api/mentions/route.ts:10-15` |
 | Mention notifications | Yes (suppressed) | `posts.ts:143`, `notifications.ts:27` |
 | Mention link rendering in X's post | Still linked (Mention row stored) | `posts.ts:120-133` |
 | Feed (both modes), post search, tag-page posts, entity/profile post lists, saved list | Yes (by author) | `feed.ts:110,122`; `search.ts:296`; `posts.ts:379`; `posts.ts:359` |
 | Reposted original by X inside a third party's share | Yes (rendered unavailable) | `posts.ts:104-108` |
-| Creating a share of X's post | Yes for direct share; **No** via share-of-share | `posts.ts:157` vs `:159` (F-05) |
+| Creating a share of X's post | Yes (direct share and share-of-share) | `posts.ts (createPost)` (F-05 fixed, SEC-08) |
 | Post detail / like / comment on X's post | Yes (404) | `posts.ts:236,263,295` |
-| Reply to X's comment on a third party's post | **No** | `posts.ts:296-300` |
+| Reply to X's comment on a third party's post | Yes (404) | `posts.ts (addComment)` (SEC-08) |
 | X's comments under any post | Yes (hidden) | `posts.ts:246` |
-| Likers list | **No** | `posts.ts:390-396` |
+| Likers list | Yes | `posts.ts (listLikers)` (SEC-08) |
 | Notifications from X | Yes | `notifications.ts:27` |
 | Follow / connect | Yes | `graph.ts:50,190` |
 | Message start / send | Yes (existing thread readable, not writable) | `messaging.ts:33,80` |
 | Invitations | Only at creation | `invitations.ts:17` |
 | Opportunities created by X (detail, search, recommendations, apply) | Yes | `opportunities.ts:196`; `search.ts:221`; `matching.ts:86`; `applications.ts:40` |
-| Opportunities managed (not created) by X | **No** | `applications.ts:40` |
-| X's applications in V's received list | **No** | `applications.ts:157-176` |
-| Project/org member lists containing X | **No** | `projects.ts:103-109`, `organizations.ts:95-101` |
-| Partnerships between entities administered by V and X | **No** (no user-level check) | `partnerships.ts:46-79` |
+| Opportunities managed (not created) by X | Yes (detail, apply) | `opportunities.ts (isOpportunityVisibleToOutsider)`; `applications.ts (applyToOpportunity)` (SEC-08) |
+| X's applications in V's received list | Yes | `applications.ts (listReceivedApplications)` (SEC-08) |
+| Project/org member lists containing X | Yes | `projects.ts (getProjectPage)`, `organizations.ts (getOrganizationPage)` (SEC-08) |
+| Partnerships between entities administered by V and X | Request refused when blocked with any OWNER/ADMIN of the target | `partnerships.ts (requestPartnership)` (SEC-08) |
 | OPPORTUNITY_MATCH to users who blocked the publisher | Yes | `matching.ts:146-147` |
 
 ### 20b. Private projects (visibility PRIVATE) and ARCHIVED/REMOVED projects
@@ -448,19 +448,19 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | --- | --- | --- |
 | Project page | 404 (staff: visible; REMOVED: 404 for all) | `projects.ts:112-116` |
 | Project search / tag-page projects / complementary suggestions | Excluded | `search.ts:130`; `projects.ts:265-266` |
-| Org page project list | Excluded for non-org-members; **shown to every org member incl. MEMBER** | `organizations.ts:110` (F-08) |
+| Org page project list | Excluded except for org EDITOR+ and the project's own members | `organizations.ts (getOrganizationPage)` (F-08 fixed, SEC-08) |
 | Profile project lists | Excluded (even for teammates) | `profiles.ts:43` |
 | Following list of a user | Excluded | `connections/page.tsx:70`; `projects.ts:175` |
 | Posts published as the project | Hidden for everyone except staff (team included) | `posts.ts:60` |
 | Feed | Excluded | `feed.ts` via `visiblePostWhere` |
 | Mentions autocomplete / mention resolution | Excluded | `api/mentions/route.ts:26`; `handles.ts:37` |
-| Notifications | **Leak**: ENTITY_UPDATE to followers and MENTION excerpts still sent when posting as a private project | `posts.ts:198-199` (F-20) |
+| Notifications | No ENTITY_UPDATE to followers; MENTION notifications carry no excerpt | `posts.ts (createPost)` (F-20 fixed, SEC-08) |
 | Partnership request from a private project | Refused before any notification | `partnerships.ts (requestPartnership)` (F-18 resolved) |
 | Opportunity detail | 404 | `opportunities.ts:193` |
 | Opportunity listings, search, recommendations | Excluded | `opportunity-visibility.ts:13` |
 | Apply | 404 | `applications.ts:37` |
 | Publishing an opportunity | Blocked (create, edit-publish, reopen) | `opportunities.ts:73-76,125-128,154-157` |
-| Opportunities already OPEN when the project turns PRIVATE | Stay OPEN; can still be embedded in posts | `projects.ts:79` (no close) + `posts.ts:162-165` (F-06, F-07) |
+| Opportunities already OPEN when the project turns PRIVATE | Stay OPEN; can no longer be embedded in posts (attach needs a public opportunity) | `projects.ts:79` (no close) (F-07); `posts.ts (assertAttachableOpportunity)` (F-06 fixed, SEC-08) |
 | OPPORTUNITY_MATCH when a draft of an ARCHIVED/REMOVED project is published via edit | **Sent** | `opportunities.ts:125-138` (F-07) |
 | Matching candidates for its opportunities | Page-level only (managers) | `opportunities/[id]/page.tsx:118,162` |
 | Follow | Denied | `graph.ts:198` |
@@ -526,11 +526,13 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: require `isStaff(viewer)` plus an explicit `DEV_MAILBOX=1` flag, or move it out of the app routes.
 
 ### F-05 (P3) Sharing a share bypasses the block and visibility checks on the original
+- Status: **fixed** (SEC-08): the resolved original goes through `visiblePostWhere` and `isBlockedEitherWay` in `createPost`.
 - Location: `src/server/posts.ts:154-160`. Only the intermediate share is checked; the original fetched at `:159` is not re-checked against `visiblePostWhere` or `isBlockedEitherWay`.
 - Scenario: A blocked B. C shares A's post. B shares C's share: B's post is created with `repostOfId` = A's post and A's `shareCount` is incremented (the POST_SHARE notification is suppressed by `notify`). The same path lets anyone create shares of a REMOVED/DELETED or private-project original that has an older share (it renders as unavailable through `hydratePosts`, but counters change).
 - Fix: run the same visibility and block checks on the resolved original.
 
 ### F-06 (P3) Any user can attach any OPEN opportunity to a post
+- Status: **fixed** (SEC-08): `assertAttachableOpportunity` in `posts.ts` requires `publicOpportunityWhere` and an opportunity owned by the acting org/project (or managed by the user when posting as themselves).
 - Location: `src/server/posts.ts:162-165` (status check only, no `canManageOpportunity`, no owner visibility check); the embedded card is selected at `posts.ts:36-41`.
 - Scenario: (a) Users publish `OPPORTUNITY`-type posts that present another team's opportunity as their own. (b) Together with F-07, an OPEN opportunity of a project that was switched to PRIVATE can be embedded in a public post, exposing its title, skills and collaboration type.
 - Fix: require `canManageOpportunity`, or at least `publicOpportunityWhere` for the attached opportunity; re-check visibility when rendering.
@@ -546,20 +548,24 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - **Resolved in #58** except the OPP-05 detail-page gap (checked by `tests/authz`, OPP-18, and `tests/integration/state-consistency.test.ts`): going PRIVATE or ARCHIVED closes OPEN opportunities and notifies pending applicants; publish and reopen require active owners and a public project; applying checks org and personal creator status.
 
 ### F-08 (P3) Org MEMBERs see the org's private projects
+- Status: **fixed** (SEC-08): private projects are listed only for org EDITOR+ or the project's own members.
 - Location: `src/server/organizations.ts:110` (`viewerRole ? {}` includes MEMBER), rendered at `src/app/(app)/o/[slug]/page.tsx:116`; but org MEMBER gets no delegated project role (`src/server/authz.ts:65-66`), so the project page is a 404 for them.
 - Fix: filter private projects by `hasRank(viewerRole, "EDITOR")` or by actual project role.
 
 ### F-09 (P3) Blocks are not applied on several surfaces (see §20a)
+- Status: **fixed** (SEC-08; third-party connection/follower lists filter blocked users in `graph.ts` since #61): likers (`listLikers(viewer, …)`), project/org member lists and opportunity-page suggestions (`suggestCandidatesFor`) drop users blocked either way; the received-applications list hides blocked applicants; applying is refused when blocked either way with the creator or any current manager (`opportunityManagers`); `addComment` refuses replies into a thread whose parent or top-level author is blocked either way; `requestPartnership` is refused when the requester is blocked either way with any OWNER/ADMIN of the target. The mentions API was fixed separately (PROF-11).
 - Location: ~~`src/app/api/mentions/route.ts:12-30` (also ignores `searchable=false`)~~ (resolved, PROF-11); `src/app/(app)/opportunities/[id]/page.tsx:225` → `src/server/matching.ts:120` (suggested people); `src/server/posts.ts:390-396` (likers); `src/server/social/graph.ts:127-139,255-276` (third-party lists); `src/server/projects.ts:103-109`, `src/server/organizations.ts:95-101` (member lists); `src/server/applications.ts:157-176` (received applications); `applications.ts:40` (apply when blocked with a non-creator manager); `src/server/posts.ts:296-300` (reply to a blocker's comment); `src/server/partnerships.ts:46-79` (no user-level check).
 - Scenario: V blocked X; V still gets X suggested as a candidate for V's opportunity, sees X in the mention picker, and X can reply under V's comments on a third party's post (V doesn't see it, but everyone else does). Notifications are suppressed centrally by `notify`.
 - Fix: pass `blockedUserIds(viewer)` into these queries; block-check the parent comment author in `addComment`.
 
 ### F-10 (P3) Hidden location is used and disclosed in candidate suggestions
+- Status: **fixed** (SEC-08): `toPerson(…, { forOthers: true })` in `recommendCandidates` passes `null` when `showLocation` is false; a member's own matches still use it.
 - Location: `src/server/matching.ts:17,33` load `profile.location` regardless of `showLocation`; `src/lib/matching-engine.ts:128` emits "Based near <city>"; shown to managers at `src/app/(app)/opportunities/[id]/page.tsx:245`.
 - Scenario: A manager publishes an on-site role in each candidate city and reads the "Based near …" reasons to learn the hidden location of members who opted out. People search explicitly prevents this (`src/server/search.ts:92`; test `tests/integration/collaboration.test.ts:221`).
 - Fix: set `location: showLocation ? location : null` in `toPerson` for anyone other than the person themselves.
 
 ### F-11 (P3) Followers/following lists ignore the connections-audience setting
+- Status: **fixed**: `listConnections`/`listFollowers`/`listFollowing` return `null` unless `canSeeNetwork` (`graph.ts`, #61) and the page renders "Network is private"; `getPublicProfile` also exposes the same audience as `networkVisible` (SEC-08).
 - Location: `src/app/(app)/u/[username]/connections/page.tsx:32-39` gates only the connections tab; `listFollowers`/`listFollowing` (`graph.ts:255-276`) have no audience check.
 - Fix: decide whether `connectionsVisible` covers follow lists (likely yes for ONLY_ME) and enforce it in the service.
 
@@ -610,6 +616,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Impact: org admins can delete org-project posts/comments only by crafting the action. Not a security issue, but table-driven tests must assert the server rule, not the UI.
 
 ### F-20 (P3) Posting as a PRIVATE project fans out notifications
+- Status: **fixed** (SEC-08): no follower fan-out, and MENTION notifications carry no excerpt, for posts published as a PRIVATE project.
 - Location: `src/server/authz.ts:120-124` (status checked, visibility not); `src/server/posts.ts:198-199,203-213`.
 - Scenario: A team member posts as the private project; followers (who followed while it was public) get "<Project> posted an update" and mentioned outsiders get an 80-character excerpt, while the post itself is invisible to everyone (`posts.ts:60`).
 - Fix: skip follower fan-out and mention notifications for non-public entities, or reject posting as a private project.

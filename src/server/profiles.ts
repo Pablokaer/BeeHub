@@ -7,6 +7,7 @@ import { isArtId } from "@/lib/art-catalog";
 import { ART_CONFLICT_MESSAGE } from "@/lib/validation";
 import { isBlockedEitherWay } from "./authz";
 import { setUserTags, TagUsageChanges } from "./tags";
+import { invalidateUserMatchScores } from "./match-scores";
 import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
 import type { Actor, Viewer } from "./auth/types";
@@ -109,6 +110,8 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
     projectsCreated: projects.filter((m) => m.project.createdById === user.id || m.role === "OWNER"),
     projectsParticipating: projects.filter((m) => m.project.createdById !== user.id && m.role !== "OWNER"),
     organizations: orgs,
+    /** Whether the viewer may list this person's connections, followers and following (`connectionsVisible`). */
+    networkVisible: canSeeConnections,
     connectionCount: counts[0],
     followerCount: counts[1],
     followingCount: counts[2],
@@ -200,6 +203,7 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
     });
     await setUserTags(actor.id, "SKILL", input.skills, tx, tagUsage);
     await setUserTags(actor.id, "INTEREST", input.interests, tx, tagUsage);
+    await invalidateUserMatchScores(actor.id, tx);
   });
   await tagUsage.apply();
 }
