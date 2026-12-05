@@ -5,8 +5,8 @@ import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/
 import { listNotifications, markAllNotificationsRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
 import { deliverQueuedNotificationEmails } from "@/server/notification-email";
 import { createOrganization, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
-import { cancelInvitation, inviteToOrganization, respondToInvitation } from "@/server/invitations";
-import { createProject, removeProjectMember, transferProjectOwnership } from "@/server/projects";
+import { cancelInvitation, inviteToOrganization, inviteToProject, respondToInvitation } from "@/server/invitations";
+import { createProject, removeProjectMember, transferProjectOwnership, updateProjectMember } from "@/server/projects";
 import { createPost } from "@/server/posts";
 import { resolveActingAs } from "@/server/authz";
 import { createUser, resetDb } from "../helpers";
@@ -117,5 +117,65 @@ describe("organizations, roles and invitations", () => {
     await expect(transferProjectOwnership(orgAdmin, p.id, member.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
     await transferProjectOwnership(owner, p.id, member.id);
     await expect(removeProjectMember(owner, p.id, member.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("voids an invitation whose inviter was removed before it was accepted", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "inv-admin" });
+    const invitee = await createUser({ username: "inv-invitee" });
+    const org = await createOrganization(owner, { name: "Delta", slug: "delta-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: "inv-admin", role: "ADMIN" })).id, true);
+    const inv = await inviteToOrganization(admin, org.id, { username: "inv-invitee", role: "EDITOR" });
+    await removeOrgMember(owner, org.id, admin.id);
+
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
+    expect(await db.organizationMember.count({ where: { organizationId: org.id, userId: invitee.id } })).toBe(0);
+    // Voided for good: a retry finds nothing to accept.
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("voids an invitation whose inviter was demoted below the invited role", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "pinv-admin" });
+    const invitee = await createUser({ username: "pinv-invitee" });
+    const p = await createProject(owner, { name: "Epsilon", slug: "epsilon-p", summary: "A project to test invitations", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    await db.projectMember.create({ data: { projectId: p.id, userId: admin.id, role: "ADMIN" } });
+    const inv = await inviteToProject(admin, p.id, { username: "pinv-invitee", role: "EDITOR" });
+    await updateProjectMember(owner, p.id, admin.id, { role: "EDITOR" });
+
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
+    expect(await db.projectMember.count({ where: { projectId: p.id, userId: invitee.id } })).toBe(0);
+  });
+
+  it("voids an invitation whose inviter was suspended", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "sinv-admin" });
+    const invitee = await createUser({ username: "sinv-invitee" });
+    const org = await createOrganization(owner, { name: "Eta", slug: "eta-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: "sinv-admin", role: "ADMIN" })).id, true);
+    const inv = await inviteToOrganization(admin, org.id, { username: "sinv-invitee", role: "MEMBER" });
+    await db.user.update({ where: { id: admin.id }, data: { status: "SUSPENDED" } });
+
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
+    expect(await db.organizationMember.count({ where: { organizationId: org.id, userId: invitee.id } })).toBe(0);
+  });
+
+  it("still lets the invitee decline, and accepts while the inviter keeps the right", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "kinv-admin" });
+    const a = await createUser({ username: "kinv-a" });
+    const b = await createUser({ username: "kinv-b" });
+    const org = await createOrganization(owner, { name: "Zeta", slug: "zeta-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: "kinv-admin", role: "ADMIN" })).id, true);
+    const invA = await inviteToOrganization(admin, org.id, { username: "kinv-a", role: "MEMBER" });
+    const invB = await inviteToOrganization(admin, org.id, { username: "kinv-b", role: "EDITOR" });
+    await respondToInvitation(a, invA.id, true);
+    expect((await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: org.id, userId: a.id } } }))?.role).toBe("MEMBER");
+    await removeOrgMember(owner, org.id, admin.id);
+    await respondToInvitation(b, invB.id, false);
+    expect((await db.invitation.findUnique({ where: { id: invB.id } }))?.status).toBe("DECLINED");
   });
 });
