@@ -47,6 +47,54 @@ export async function notifyMany(inputs: NotifyInput[], tx: Tx = db) {
   for (const i of inputs) await notify(i, tx);
 }
 
+/**
+ * The same notification for many recipients, with the rules of `notify` (no self-notification, active
+ * recipients only, no blocks either way, per-type preferences) checked in a few set queries instead
+ * of four queries per recipient. Used by background fan-out. Returns the number created.
+ */
+export async function notifyBulk(input: Omit<NotifyInput, "userId">, userIds: string[]) {
+  const ids = [...new Set(userIds)].filter((id) => id !== input.actorId);
+  if (ids.length === 0) return 0;
+  const actorId = input.actorId ?? null;
+  const [active, blocks, prefs] = await Promise.all([
+    db.user.findMany({ where: { id: { in: ids }, status: "ACTIVE" }, select: { id: true } }),
+    actorId
+      ? db.block.findMany({
+          where: { OR: [{ blockerId: actorId, blockedId: { in: ids } }, { blockedId: actorId, blockerId: { in: ids } }] },
+          select: { blockerId: true, blockedId: true },
+        })
+      : Promise.resolve([]),
+    db.notificationPreference.findMany({ where: { userId: { in: ids }, type: input.type }, select: { userId: true, inApp: true, email: true } }),
+  ]);
+  const activeIds = new Set(active.map((u) => u.id));
+  const blocked = new Set(blocks.map((b) => (b.blockerId === actorId ? b.blockedId : b.blockerId)));
+  const prefBy = new Map(prefs.map((p) => [p.userId, p]));
+  const data = ids
+    .filter((id) => activeIds.has(id) && !blocked.has(id))
+    .filter((id) => {
+      const pref = prefBy.get(id);
+      return pref ? pref.inApp : !DEFAULT_OFF.has(input.type);
+    })
+    .map((id) => ({
+      userId: id,
+      type: input.type,
+      actorId,
+      href: input.href,
+      text: input.text.slice(0, 280),
+      emailStatus: prefBy.get(id)?.email ? ("QUEUED" as const) : null,
+    }));
+  if (data.length === 0) return 0;
+  const { count } = await db.notification.createMany({ data });
+  return count;
+}
+
+/** Of `userIds`, those who already have a notification of this type for this link (keeps retried jobs idempotent). */
+export async function alreadyNotified(type: NotificationType, href: string, userIds: string[]): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const rows = await db.notification.findMany({ where: { userId: { in: userIds }, type, href }, select: { userId: true } });
+  return new Set(rows.map((r) => r.userId));
+}
+
 export async function listNotifications(actor: Actor, opts: { cursor?: string; take?: number; unreadOnly?: boolean } = {}) {
   const take = opts.take ?? 30;
   const rows = await db.notification.findMany({

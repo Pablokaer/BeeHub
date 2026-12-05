@@ -2,9 +2,12 @@ import "server-only";
 import type { ReportReason, ReportStatus, ReportTarget } from "@/generated/prisma/enums";
 import { db } from "./db";
 import { audit } from "./audit";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
+import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
-import { isStaff, type Actor } from "./auth/types";
+import { hasRecentTwoFactor, isStaff, type Actor } from "./auth/types";
+import { lockCredentials } from "./auth/service";
+import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
+import { scheduledTasksOverview } from "./jobs/scheduler";
 
 async function targetExists(type: ReportTarget, id: string) {
   switch (type) {
@@ -34,8 +37,10 @@ export async function fileReport(actor: Actor, input: { targetType: ReportTarget
   return r;
 }
 
+/** Staff only, and only with a second factor entered recently in this session (SEC-09). */
 function assertStaff(actor: Actor) {
   if (!isStaff(actor)) throw new ForbiddenError();
+  if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
 }
 
 /** Loads a short preview of each reported item for the moderation queue. */
@@ -134,10 +139,18 @@ export async function setUserSuspended(actor: Actor, userId: string, suspended: 
   const target = await db.user.findUnique({ where: { id: userId }, select: { role: true, status: true } });
   if (!target || target.status === "DELETED") throw new NotFoundError();
   if (target.role === "ADMIN" || (target.role === "MODERATOR" && actor.role !== "ADMIN")) throw new ForbiddenError("You can't suspend this account.");
-  await db.$transaction([
-    db.user.update({ where: { id: userId }, data: { status: suspended ? "SUSPENDED" : "ACTIVE" } }),
-    ...(suspended ? [db.session.deleteMany({ where: { userId } })] : []),
-  ]);
+  // Under the account's lock, like sign-in, restore and erasure, so none of them interleaves with this change.
+  await db.$transaction(async (tx) => {
+    await lockCredentials(tx, userId);
+    if (suspended) {
+      await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" } }, data: { status: "SUSPENDED" } });
+      await tx.session.deleteMany({ where: { userId } });
+      return;
+    }
+    // An account whose deletion is pending goes back to DEACTIVATED: it stays hidden until it is erased or its owner restores it.
+    await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" }, deletionScheduledFor: null }, data: { status: "ACTIVE" } });
+    await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" }, deletionScheduledFor: { not: null } }, data: { status: "DEACTIVATED" } });
+  });
   await audit({ actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId });
 }
 
@@ -155,4 +168,11 @@ export async function moderationStats(actor: Actor) {
     db.project.count({ where: { status: "ACTIVE" } }),
   ]);
   return { open, users, posts, projects };
+}
+
+/** Background job queue health for staff: counts by status, the scheduled tasks' last runs and the most recent dead jobs. */
+export async function backgroundJobsOverview(actor: Actor) {
+  assertStaff(actor);
+  const [counts, dead, scheduled] = await Promise.all([jobCountsByStatus(), listDeadJobs(10), scheduledTasksOverview()]);
+  return { counts, dead, scheduled };
 }

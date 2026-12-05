@@ -33,6 +33,10 @@
   --c-header: #352217;
   --c-header-ink: #fff2cf;
   --c-header-rule: #e7a63a;
+  /* The header stays dark in both themes, so its unread badge is shared: dark ink on the orange
+     reads 5.4:1 (white was 3.1:1), and the orange stands 4.6:1+ off the header. */
+  --c-header-badge: #e16b41;
+  --c-header-badge-ink: #21150f;
   --c-gold: #ffc44c;
   --c-gold-hover: #ffda6a;
   --c-gold-shade: #dc8a24;
@@ -157,6 +161,18 @@
   }
   .link:hover {
     text-decoration-thickness: 2px;
+  }
+  /* Quiet links inside running text (bylines, meta lines, "for {title}"): they keep the
+     surrounding colour but are still underlined, so they never rely on colour alone. */
+  .link-subtle {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in oklab, currentColor 70%, transparent);
+    text-underline-offset: 3px;
+  }
+  .link-subtle:hover {
+    color: var(--c-ink);
+    text-decoration-color: currentColor;
   }
   .skeleton {
     background: linear-gradient(90deg, var(--c-sunken), var(--c-line), var(--c-sunken));

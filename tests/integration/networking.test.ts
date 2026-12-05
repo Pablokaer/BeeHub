@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
-import { canMessage, getConversation, listConversations, messagesSince, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { canMessage, getConversation, listConversations, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { cancelAccountDeletion, deactivateAccount, requestAccountDeletion } from "@/server/auth/service";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
 import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
-import { deliverQueuedNotificationEmails } from "@/server/notification-email";
+import { queueNotificationDigests } from "@/server/notification-email";
 import { createOrganization, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
 import { cancelInvitation, inviteToOrganization, respondToInvitation } from "@/server/invitations";
 import { createProject, removeProjectMember, transferProjectOwnership } from "@/server/projects";
 import { createPost } from "@/server/posts";
 import { resolveActingAs } from "@/server/authz";
-import { createUser, resetDb } from "../helpers";
+import { createUser, deleteAccountNow, drainJobs, resetDb } from "../helpers";
 
 describe("messaging", () => {
   beforeEach(resetDb);
@@ -44,6 +45,78 @@ describe("messaging", () => {
     expect((await getConversation(a, conv)).canSend).toBe(false);
     expect((await listConversations(a))[0].id).toBe(conv);
   });
+
+  it("keeps a conversation readable but closed after the other member deletes their account", async () => {
+    const a = await createUser({ username: "gone-a" });
+    const b = await createUser({ username: "gone-b" });
+    const conv = await startConversation(a, b.id);
+    await sendMessage(a, conv, "Are you still around?");
+    await sendMessage(b, conv, "Leaving soon");
+    await deleteAccountNow(b, "correct horse battery");
+
+    const view = await getConversation(a, conv);
+    expect(view.other).toBeNull();
+    expect(view.canSend).toBe(false);
+    expect(view.messages.map((m) => m.body)).toEqual(["Are you still around?"]);
+    expect(otherMemberName(view.other)).toBe("Deleted member");
+    const [item] = await listConversations(a);
+    expect(item.id).toBe(conv);
+    expect(otherMemberName(item.other)).toBe("Deleted member");
+    expect(await messagesSince(a, conv, new Date(0))).toHaveLength(1);
+    await expect(sendMessage(a, conv, "hello?")).rejects.toMatchObject({ code: "VALIDATION", message: "This account has been deleted." });
+  });
+
+  it("labels a tombstoned or deactivated member and disables sending", async () => {
+    const a = await createUser({ username: "tomb-a" });
+    const b = await createUser({ username: "tomb-b" });
+    const c = await createUser({ username: "tomb-c" });
+    const withB = await startConversation(a, b.id);
+    const withC = await startConversation(a, c.id);
+    // A deleted user whose participant row survives (the user row is a tombstone without a profile).
+    await db.profile.delete({ where: { userId: b.id } });
+    await db.user.update({ where: { id: b.id }, data: { status: "DELETED", username: `deleted-${b.id}` } });
+    await db.profile.update({ where: { userId: c.id }, data: { avatarKey: "avatars/tomb-c.webp" } });
+    await deactivateAccount(c, "correct horse battery");
+
+    const viewB = await getConversation(a, withB);
+    expect(viewB.canSend).toBe(false);
+    expect(otherMemberName(viewB.other)).toBe("Deleted member");
+    await expect(sendMessage(a, withB, "hi")).rejects.toMatchObject({ code: "VALIDATION" });
+
+    const viewC = await getConversation(a, withC);
+    expect(viewC.canSend).toBe(false);
+    expect(otherMemberName(viewC.other)).toBe("Unavailable member");
+    // Profile data of an inactive member never leaves the server.
+    const listedC = (await listConversations(a)).find((i) => i.id === withC);
+    expect(listedC?.other).toMatchObject({ status: "DEACTIVATED", username: null, profile: null });
+    expect(JSON.stringify(listedC)).not.toContain("avatars/tomb-c.webp");
+    await expect(sendMessage(a, withC, "hi")).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("closes a conversation while the other member's deletion is pending, and reopens it if they restore the account", async () => {
+    const a = await createUser({ username: "grace-a" });
+    const b = await createUser({ username: "grace-b" });
+    const conv = await startConversation(a, b.id);
+    await sendMessage(b, conv, "Thinking of leaving");
+    await requestAccountDeletion(b, "correct horse battery");
+
+    // During the grace period nothing is erased yet: the thread is intact but closed.
+    const pending = await getConversation(a, conv);
+    expect(pending.canSend).toBe(false);
+    expect(pending.other).toMatchObject({ status: "DEACTIVATED", username: null, profile: null });
+    expect(otherMemberName(pending.other)).toBe("Unavailable member");
+    expect(pending.messages.map((m) => m.body)).toEqual(["Thinking of leaving"]);
+    await expect(sendMessage(a, conv, "wait!")).rejects.toMatchObject({ code: "VALIDATION" });
+
+    await drainJobs();
+    const mail = await db.emailOutbox.findFirstOrThrow({ where: { userId: b.id, kind: "account-deletion" } });
+    const token = decodeURIComponent(mail.text.match(/\/restore-account\?token=([A-Za-z0-9_-]+)/)![1]!);
+    await cancelAccountDeletion(token);
+    const restored = await getConversation(a, conv);
+    expect(restored.canSend).toBe(true);
+    expect(otherMemberName(restored.other)).not.toBe("Unavailable member");
+    await sendMessage(a, conv, "Welcome back");
+  });
 });
 
 describe("notifications", () => {
@@ -62,10 +135,12 @@ describe("notifications", () => {
     expect(items[0]).toMatchObject({ type: "CONNECTION_REQUEST", href: "/network/requests" });
     expect(await db.notification.count({ where: { userId: b.id, emailStatus: "QUEUED" } })).toBe(1);
 
-    const r = await deliverQueuedNotificationEmails();
+    const r = await queueNotificationDigests();
     expect(r.users).toBe(1);
     expect(await db.emailOutbox.count({ where: { to: b.email, kind: "notification-digest" } })).toBe(1);
+    await drainJobs(); // the send-email job delivers the digest
     expect(await db.notification.count({ where: { userId: b.id, emailStatus: "QUEUED" } })).toBe(0);
+    expect(await db.notification.count({ where: { userId: b.id, emailStatus: "LOGGED" } })).toBe(1);
 
     await markAllNotificationsRead(b);
     expect(await unreadNotificationCount(b.id)).toBe(0);
