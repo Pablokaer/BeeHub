@@ -2,11 +2,13 @@
  * Bundles the background worker (scripts/worker.ts) into dist/worker.cjs for the Docker `worker` stage,
  * so the shipped image needs neither tsx nor the TypeScript sources. The one-off operator commands that
  * production needs are bundled next to it (ENTRY_POINTS) and ship in the same image:
- *   dist/admin-bootstrap.cjs  scripts/admin/bootstrap.ts, the first ADMIN of a deployment (docs/deploy/vps.md)
+ *   dist/admin-bootstrap.cjs        scripts/admin/bootstrap.ts, the first ADMIN of a deployment (docs/deploy/vps.md)
+ *   dist/sign-out-everyone.cjs      scripts/security/sign-out-everyone.ts, incident response (docs/ops/incident-response.md)
+ *   dist/reencrypt-two-factor.cjs   scripts/security/reencrypt-two-factor.ts, 2FA key rotation (docs/PRODUCTION.md)
  *
  * Usage: `npm run build:worker` (after `prisma generate`, because the generated client is bundled).
  * Run the result with: node --conditions=react-server dist/worker.cjs
- * (and: node --conditions=react-server dist/admin-bootstrap.cjs <email>)
+ * (and: node --conditions=react-server dist/admin-bootstrap.cjs <email>, likewise for the other operator commands)
  *
  * - Only this repository's code (scripts/, src/, the generated Prisma client) is bundled. npm packages stay
  *   external and load from the image's production node_modules, exactly as they do under tsx.
@@ -22,6 +24,8 @@ import { build } from "esbuild";
 export const ENTRY_POINTS = [
   { out: "worker", in: "scripts/worker.ts" },
   { out: "admin-bootstrap", in: "scripts/admin/bootstrap.ts" },
+  { out: "sign-out-everyone", in: "scripts/security/sign-out-everyone.ts" },
+  { out: "reencrypt-two-factor", in: "scripts/security/reencrypt-two-factor.ts" },
 ];
 
 /** esbuild options shared by every entry point (exported for tests/unit/build-worker.test.ts). */
