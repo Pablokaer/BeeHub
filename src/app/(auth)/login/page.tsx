@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getViewer } from "@/server/auth/viewer";
+import { challengeSiteKey } from "@/server/security/turnstile";
+import { BotChallenge } from "@/components/bot-challenge";
 import { ActionForm, Field, Input, SubmitButton } from "@/components/ui/form";
 import { loginAction } from "@/app/actions/auth";
 
@@ -27,6 +29,8 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
             Forgot your password?
           </Link>
         </div>
+        {/* Shown only after repeated failed sign-ins, when the server asks for it. */}
+        <BotChallenge siteKey={challengeSiteKey()} action="login" whenAsked />
         <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
       </ActionForm>
       <p className="mt-5 text-center text-sm text-muted">

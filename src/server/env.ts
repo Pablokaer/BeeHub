@@ -89,6 +89,8 @@ const schema = z.object({
   UPLOAD_MAX_MB: z.coerce.number().positive().max(20).default(5),
   // Image storage per member (the re-encoded files they own, attached or not); 0 disables the limit.
   UPLOAD_QUOTA_MB: z.coerce.number().min(0).default(200),
+  // Number of images per member (attached or not); 0 disables the limit.
+  UPLOAD_QUOTA_FILES: z.coerce.number().int().min(0).default(1000),
   // Where uploaded media is stored: "local" (UPLOAD_DIR) or "s3" (any S3-compatible bucket; see README).
   STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   S3_BUCKET: z.string().optional().default(""),
@@ -122,6 +124,11 @@ const schema = z.object({
   JOBS_INLINE: bool.default(false),
   // Reverse proxies in front of the app that append to X-Forwarded-For; 0 ignores the header.
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+  // Cloudflare Turnstile bot challenge (signup, password reset, repeated failed logins). On only when both are set.
+  TURNSTILE_SITE_KEY: z.string().optional().default(""),
+  TURNSTILE_SECRET_KEY: z.string().optional().default(""),
+  // Reject passwords found in the Have I Been Pwned corpus (k-anonymity range lookup; fails open).
+  PWNED_PASSWORDS_CHECK: bool.default(true),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -165,6 +172,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     }
     if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
       throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
+    }
+    if (!data.TURNSTILE_SITE_KEY.trim() !== !data.TURNSTILE_SECRET_KEY.trim()) {
+      throw new Error("Invalid environment configuration: set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to turn on the bot challenge, or neither to leave it off");
     }
     if (data.MAIL_STORE_BODIES) {
       throw new Error("Invalid environment configuration: MAIL_STORE_BODIES is for local development only; it stores live verification and reset links in the database");
