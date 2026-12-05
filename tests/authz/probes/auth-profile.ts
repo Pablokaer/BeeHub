@@ -15,7 +15,7 @@ import { searchPeople } from "@/server/search";
 import { recommendCandidates, suggestPeople } from "@/server/matching";
 import { getPost } from "@/server/posts";
 import { getProjectPage } from "@/server/projects";
-import { setOpportunityTags, setUserTags } from "@/server/tags";
+import { setOpportunityTags, setUserTags, TagUsageChanges } from "@/server/tags";
 import { resendVerificationAction, verifyEmailAction } from "@/app/actions/auth";
 import {
   changeEmailAction, changePasswordAction, deactivateAccountAction, deleteAccountAction, revokeOtherSessionsAction, revokeSessionAction,
@@ -253,13 +253,20 @@ async function mentionResults(viewer: U, q: string) {
   return body.results.map((r) => r.handle);
 }
 
+/** Runs a tag write outside a transaction and applies its usage deltas, as the services do. */
+async function withTagUsage(write: (u: TagUsageChanges) => Promise<void>) {
+  const u = new TagUsageChanges();
+  await write(u);
+  await u.apply();
+}
+
 /** A manager's opportunity and a candidate whose skills match it (PROF-12). */
 async function suggestedOnOpportunity(profile: Partial<Prisma.ProfileCreateWithoutUserInput>, blockedWithManager = false) {
   const [manager, candidate] = await Promise.all([mkUser(), mkUser({ profile: { availability: ["OPEN_TO_VOLUNTEER"], preferredCollabs: ["VOLUNTEER"], ...profile } })]);
   const skills = [uniq("Skill"), uniq("Skill"), uniq("Skill")];
-  await setUserTags(candidate.id, "SKILL", skills);
+  await withTagUsage((u) => setUserTags(candidate.id, "SKILL", skills, db, u));
   const o = await mkOpportunity({ createdById: manager.id });
-  await setOpportunityTags(o.id, "SKILL", skills);
+  await withTagUsage((u) => setOpportunityTags(o.id, "SKILL", skills, db, u));
   if (blockedWithManager) await block(candidate.id, manager.id);
   return (await recommendCandidates(o.id, [], 6)).some((r) => r.user.id === candidate.id);
 }
@@ -268,8 +275,8 @@ async function suggestedOnOpportunity(profile: Partial<Prisma.ProfileCreateWitho
 async function inPeopleYouMayKnow(profile: Partial<Prisma.ProfileCreateWithoutUserInput>, blocked = false) {
   const [viewer, target] = await Promise.all([mkUser(), mkUser({ profile })]);
   const tag = uniq("Interest");
-  await setUserTags(viewer.id, "INTEREST", [tag]);
-  await setUserTags(target.id, "INTEREST", [tag]);
+  await withTagUsage((u) => setUserTags(viewer.id, "INTEREST", [tag], db, u));
+  await withTagUsage((u) => setUserTags(target.id, "INTEREST", [tag], db, u));
   if (blocked) await block(target.id, viewer.id);
   return (await suggestPeople(viewer.id, 40)).some((s) => s.user.id === target.id);
 }
