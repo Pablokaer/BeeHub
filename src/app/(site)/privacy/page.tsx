@@ -306,7 +306,8 @@ const sections: LegalSection[] = [
           <li>Invitations and partnership requests you sent remain in the recipients’ history.</li>
         </List>
         <p>
-          We also record which version of the Terms of Service and of this Privacy Policy you accepted, and when; this record is erased with your account.
+          We also record which version of the Terms of Service and of this Privacy Policy you accepted, and when, and when you confirmed that you meet the minimum age; this
+          record is erased with your account.
         </p>
         <p>
           We keep an anonymous placeholder record (with no email, username or password) so that other members’ history stays consistent, together with the records we must keep
@@ -427,11 +428,18 @@ const sections: LegalSection[] = [
   {
     id: "children",
     title: "Minimum age",
+    // COUNSEL REVIEW (LAUNCH-11): the minimum age (MINIMUM_AGE in src/lib/legal.ts, default 18) and this wording.
     body: (
-      <p>
-        {name} is meant for people aged <Fact value={E.minimumAge} /> or older. We do not knowingly collect data from children or adolescents below that age. If you believe a
-        younger person has created an account, contact <Email value={E.dpoEmail} /> and we will delete it.
-      </p>
+      <>
+        <p>
+          {name} is meant for people aged <Fact value={E.minimumAge} /> or older. We do not knowingly collect data from children or adolescents below that age. If you believe a
+          younger person has created an account, contact <Email value={E.dpoEmail} /> and we will delete it.
+        </p>
+        <p>
+          When you sign up you confirm that you are at least that age. We store when you confirmed it and the minimum age that applied at the time; we do not ask for your date
+          of birth. This record is included in your data export and erased with your account.
+        </p>
+      </>
     ),
   },
   {

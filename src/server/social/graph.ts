@@ -7,6 +7,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUnique
 import { isBlockedEitherWay } from "../authz";
 import { notify } from "../notifications";
 import { rateLimit } from "../security/rate-limit";
+import { accountTrust, limitedAccountRateLimit } from "../security/spam";
 import type { Actor } from "../auth/types";
 import { userCardSelect, type UserCardData } from "../selects";
 import { redactPeople } from "../person-visibility";
@@ -51,6 +52,7 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
   const target = await activeUser(targetUserId);
   if (await isBlockedEitherWay(actor.id, targetUserId)) throw new NotFoundError("This member is not available.");
   await rateLimit("connectionRequest", actor.id);
+  await limitedAccountRateLimit(await accountTrust(actor), "connectionRequest", actor.id);
   const key = pair(actor.id, targetUserId);
   const me = await displayNameOf(actor.id);
 

@@ -6,7 +6,7 @@ import { cache, Suspense } from "react";
 import { CalendarClock, Pencil, Users } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { getOpportunity } from "@/server/opportunities";
-import { recommendCandidates } from "@/server/matching";
+import { suggestCandidatesFor } from "@/server/matching";
 import { listPublishIdentities } from "@/server/authz";
 import { canMessage } from "@/server/messaging";
 import {
@@ -175,9 +175,11 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
                 )}
               </div>
             </Panel>
-            <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-              <Candidates opportunityId={o.id} />
-            </Suspense>
+            {viewer && (
+              <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+                <Candidates viewerId={viewer.id} opportunityId={o.id} />
+              </Suspense>
+            )}
           </>
         ) : (
           <Panel>
@@ -238,8 +240,8 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
   );
 }
 
-async function Candidates({ opportunityId }: { opportunityId: string }) {
-  const people = await recommendCandidates(opportunityId, [], 6);
+async function Candidates({ viewerId, opportunityId }: { viewerId: string; opportunityId: string }) {
+  const people = await suggestCandidatesFor(viewerId, opportunityId, 6);
   return (
     <Panel>
       <SectionTitle>Suggested people</SectionTitle>
