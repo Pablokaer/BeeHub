@@ -34,6 +34,13 @@ enum SiteRole {
 enum AuthTokenType {
   EMAIL_VERIFY
   PASSWORD_RESET
+  /// Cancels a pending account deletion (link in the deletion email); expires with the grace period.
+  ACCOUNT_RESTORE
+  /// Sent to the requested new address; confirming it applies the email change.
+  EMAIL_CHANGE
+  /// Sent to the previous address with an email-change notice; undoes the change and secures the account.
+  EMAIL_REVERT
+  TWO_FACTOR_LOGIN // password accepted, second factor pending: not a session (see src/server/auth/two-factor.ts)
 }
 
 enum ProfileVisibility {
@@ -343,7 +350,15 @@ enum EmailStatus {
   QUEUED
   SENT
   FAILED
-  LOGGED // no transport configured (development)
+  LOGGED // no transport configured (development) or MAIL_TRANSPORT=log
+  SUPPRESSED // recipient is on the suppression list (hard bounce, complaint or manual); not sent
+  CANCELLED // no longer applicable when its turn came (address changed, already verified, account gone); not sent
+}
+
+enum EmailSuppressionReason {
+  BOUNCE
+  COMPLAINT
+  MANUAL
 }
 
 // ───────────────────────────── Identity & auth ─────────────────────────────
@@ -354,9 +369,19 @@ model User {
   username        String     @unique @db.Citext
   passwordHash    String?
   emailVerifiedAt DateTime?
+  /// Requested new address, applied only once confirmed from that address (see auth/service.ts changeEmail).
+  pendingEmail    String?    @db.Citext
   status          UserStatus @default(ACTIVE)
   role            SiteRole   @default(USER)
   lastLoginAt     DateTime?
+  /// Versions of the Terms and Privacy Policy (src/lib/legal.ts) the member last accepted, and when.
+  termsVersion      String?
+  termsAcceptedAt   DateTime?
+  privacyVersion    String?
+  privacyAcceptedAt DateTime?
+  /// Deletion requested and pending: the account is DEACTIVATED until then, and erased by the
+  /// `erase-deleted-accounts` task once this time passes, unless the member cancels.
+  deletionScheduledFor DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
@@ -364,6 +389,8 @@ model User {
   sessions              Session[]
   authTokens            AuthToken[]
   externalAccounts      ExternalAccount[]
+  twoFactor             TwoFactor?
+  recoveryCodes         RecoveryCode[]
   notificationPrefs     NotificationPreference[]
   skills                UserTag[]
   experiences           Experience[]
@@ -404,6 +431,7 @@ model User {
 
   @@index([status])
   @@index([createdAt])
+  @@index([deletionScheduledFor])
 }
 
 model Session {
@@ -415,6 +443,8 @@ model Session {
   lastSeenAt DateTime @default(now())
   ip         String?
   userAgent  String?
+  /// Last time a second factor was entered in this session (sign-in or step-up). Staff tools require it to be recent.
+  twoFactorVerifiedAt DateTime?
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
@@ -426,12 +456,39 @@ model AuthToken {
   userId    String
   type      AuthTokenType
   tokenHash String        @unique
+  /// The address the token is bound to: the new address (EMAIL_CHANGE) or the one to restore (EMAIL_REVERT).
+  email     String?       @db.Citext
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime      @default(now())
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, type])
+}
+
+/// TOTP second factor (RFC 6238). `secret` is the base32 seed encrypted with AES-256-GCM
+/// (src/server/security/secret-box.ts). enabledAt is null while enrolment awaits a first valid code.
+model TwoFactor {
+  userId       String    @id
+  secret       String
+  enabledAt    DateTime?
+  /// Time step of the last accepted code; that step and earlier ones are refused (no replay).
+  lastUsedStep Int?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// One-time recovery codes for a lost authenticator. Only a SHA-256 hash of each (80-bit) code is kept.
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
 }
 
 /// Prepared for future OAuth providers (GitHub, Google, ...). Not used by the UI yet.
@@ -587,13 +644,15 @@ model OpportunityTag {
 }
 
 model PostTag {
-  postId String
-  tagId  String
-  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
-  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  postId    String
+  tagId     String
+  /// Copy of Post.createdAt, set by a trigger on insert, so tag pages are a keyset scan on one index.
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag       Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
 
   @@id([postId, tagId])
-  @@index([tagId])
+  @@index([tagId, createdAt(sort: Desc), postId(sort: Desc)])
 }
 
 // ───────────────────────────── Organizations ─────────────────────────────
@@ -875,6 +934,8 @@ model Post {
   shareCount     Int           @default(0)
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
+  /// Weighted full-text document (tag names and slugs A, body B), maintained by triggers; queried with raw SQL.
+  searchVector   Unsupported("tsvector")?
 
   author       User          @relation("PostAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -890,10 +951,13 @@ model Post {
   mentions     Mention[]
 
   @@index([status, createdAt])
+  @@index([opportunityId])
   @@index([authorId, createdAt])
   @@index([organizationId, createdAt])
   @@index([projectId, createdAt])
   @@index([repostOfId])
+  @@index([updatedAt]) // counter reconciliation rechecks recently touched posts
+  @@index([searchVector], type: Gin)
 }
 
 model PostImage {
@@ -1073,13 +1137,19 @@ model Notification {
   /// Snapshot text rendered in the UI (keeps notifications readable if the source changes).
   text           String
   readAt         DateTime?
+  /// QUEUED until a digest claims it (emailOutboxId set), then the digest email's final status.
   emailStatus    EmailStatus?
+  /// The digest email (EmailOutbox row) that claimed this notification; null while unclaimed.
+  emailOutboxId  String?
   createdAt      DateTime         @default(now())
   user           User             @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
   actor          User?            @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([userId, readAt])
   @@index([userId, createdAt])
+  @@index([emailOutboxId])
+  /// Retention purge of read notifications (src/server/retention.ts).
+  @@index([readAt])
 }
 
 model NotificationPreference {
@@ -1121,12 +1191,18 @@ model AuditLog {
   entityId   String?
   metadata   Json     @default("{}")
   ip         String?
+  /// Correlation id of the request that wrote the entry (`x-request-id`), when there was one.
+  requestId  String?
+  userAgent  String?
   createdAt  DateTime @default(now())
   actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
+  // Append-only: a trigger (migration 20261204120000) rejects edits other than redaction and
+  // deletes of entries younger than 180 days. See src/server/audit.ts.
   @@index([entityType, entityId])
   @@index([actorId])
   @@index([createdAt])
+  @@index([requestId])
 }
 
 model MediaAsset {
@@ -1146,23 +1222,77 @@ model MediaAsset {
   @@index([ownerId])
 }
 
+/// One email. Written when the email is requested (in the same transaction as the change that
+/// causes it) together with a `send-email` job that renders and delivers it (src/server/mail/outbox.ts).
+/// The body is rendered at send time and only stored outside production, so links with tokens are
+/// never at rest in a production database.
 model EmailOutbox {
   id        String      @id @default(cuid())
   to        String
   subject   String
   text      String
+  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest,
+  /// email-change-confirm, email-change-notice, email-in-use, email-change-reverted,
+  /// account-deletion, deletion-cancelled.
   kind      String
+  /// Recipient account the template is rendered for.
+  userId    String?
   status    EmailStatus @default(QUEUED)
+  /// Last delivery error, sanitized (no addresses, URLs or tokens).
   error     String?
   createdAt DateTime    @default(now())
   sentAt    DateTime?
 
   @@index([createdAt])
   @@index([to])
+  @@index([userId, status])
+}
+
+/// Addresses we must not send to again. Lowercased and unique.
+model EmailSuppression {
+  id        String                 @id @default(cuid())
+  address   String                 @unique
+  reason    EmailSuppressionReason
+  source    String
+  createdAt DateTime               @default(now())
 }
 
 model RateLimit {
   key         String   @id
   count       Int
   windowStart DateTime
+
+  @@index([windowStart])
+}
+
+// ───────────────────────────── Background jobs ─────────────────────────────
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  DEAD
+}
+
+/// Postgres-backed job queue (src/server/jobs). Rows are written in the same transaction as the
+/// domain change (outbox) and claimed by workers with FOR UPDATE SKIP LOCKED. FAILED means "will
+/// retry at runAt"; DEAD means maxAttempts was reached.
+model Job {
+  id          String    @id @default(cuid())
+  type        String
+  payload     Json
+  status      JobStatus @default(PENDING)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  lockedBy    String?
+  lastError   String?
+  /// Optional idempotency key: a second enqueue with the same key is ignored while the row exists.
+  dedupeKey   String?   @unique
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
 }

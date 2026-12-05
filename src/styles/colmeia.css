@@ -157,7 +157,7 @@
   .cm-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
   .cm-header-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 44px; padding: 3px 6px; color: #ffe0a0; font-weight: 650; }
   .cm-header-button:hover { background: #4a3122; }
-  .cm-header-badge { position: absolute; top: 5px; right: 2px; min-width: 16px; padding: 0 3px; background: #e16b41; color: #fff8ea; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--c-header); }
+  .cm-header-badge { position: absolute; top: 5px; right: 2px; min-width: 16px; padding: 0 3px; background: var(--c-header-badge); color: var(--c-header-badge-ink); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--c-header); }
   /* Drips hang from the 4px rule, in the rule's colour, and tuck 2px up under it: the overlap is invisible
      but keeps a hairline of page background from opening between rule and drips at fractional zoom/DPR. */
   .cm-drips { position: absolute; inset: auto 0 -17px; display: flex; align-items: flex-start; justify-content: space-between; height: 15px; pointer-events: none; }

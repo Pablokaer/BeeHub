@@ -7,6 +7,8 @@ import { PostCard } from "@/components/post-card";
 import { Panel, SectionTitle } from "@/components/ui/misc";
 import { Avatar } from "@/components/ui/avatar";
 import { Comments } from "./comments";
+import { PersonLink } from "@/components/person-link";
+import { personName } from "@/lib/people";
 
 export const metadata: Metadata = { title: "Post" };
 
@@ -15,7 +17,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
   const viewer = await getViewer();
   const post = await getPost(viewer, id);
   if (!post) notFound();
-  const [comments, likers] = await Promise.all([listComments(viewer, post.id), listLikers(post.id, 12)]);
+  const [comments, likers] = await Promise.all([listComments(viewer, post.id), listLikers(viewer, post.id, 12)]);
   return (
     <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
       <div className="flex min-w-0 flex-col gap-4">
@@ -45,11 +47,11 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
             <SectionTitle>Liked by</SectionTitle>
             <ul className="flex flex-col gap-2">
               {likers.map((l) => (
-                <li key={l.user.username} className="flex items-center gap-2">
+                <li key={l.user.id} className="flex items-center gap-2">
                   <Avatar seed={l.user.username} imageKey={l.user.profile?.avatarKey} art={l.user.profile?.avatarArt} size="xs" />
-                  <Link href={`/u/${l.user.username}`} className="truncate text-sm hover:underline">
-                    {l.user.profile?.displayName}
-                  </Link>
+                  <PersonLink person={l.user} className="truncate text-sm hover:underline">
+                    {personName(l.user)}
+                  </PersonLink>
                 </li>
               ))}
             </ul>

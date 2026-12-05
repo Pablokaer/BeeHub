@@ -51,7 +51,7 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
     return (
       <EmptyState
         icon={<Lock />}
-        title={`${p.displayName}'s profile is visible to members only`}
+        title="This profile is visible to members only"
         action={<ButtonLink href={`/login?next=/u/${p.username}`}>Sign in to view</ButtonLink>}
       >
         Sign in or create an account to see this profile.
@@ -118,7 +118,7 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
                 {p.mutual.users.map((u, i) => (
                   <span key={u.id}>
                     {i > 0 && ", "}
-                    <Link href={`/u/${u.username}`} className="font-semibold text-ink-2 hover:underline">
+                    <Link href={`/u/${u.username}`} className="link-subtle font-semibold text-ink-2">
                       {u.profile?.displayName}
                     </Link>
                   </span>
@@ -316,7 +316,7 @@ function AboutTab({ p }: { p: Profile }) {
                     <p className="text-sm font-semibold">{e.title}</p>
                     <p className="text-[13px] text-ink-2">
                       {e.organization ? (
-                        <Link href={`/o/${e.organization.slug}`} className="hover:underline">
+                        <Link href={`/o/${e.organization.slug}`} className="link-subtle">
                           {e.organization.name}
                         </Link>
                       ) : (
