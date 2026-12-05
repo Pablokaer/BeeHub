@@ -203,8 +203,9 @@ const invitations: ProbeTable = {
 
 const staffOrMember = (k: string) => who({}, k === "ADM" ? "ADMIN" : k);
 
-async function openReport(targetType: "POST" | "USER" | "PROJECT", targetId: string) {
-  const reporter = await mkUser();
+/** Files a report as a fresh member, or as a moderator for items members can't see (SEC-19). */
+async function openReport(targetType: "POST" | "USER" | "PROJECT", targetId: string, asStaff = false) {
+  const reporter = await mkUser(asStaff ? { role: "MODERATOR" } : {});
   return fileReport(reporter, { targetType, targetId, reason: "SPAM" });
 }
 
@@ -219,7 +220,7 @@ const moderation: ProbeTable = {
   },
   "MOD-02": {
     gate: { action: reportAction },
-    // Reporting the id of a private project the reporter can't see succeeds (existence oracle).
+    // Reporting the id of a private project the reporter can't see looks like a missing id (F-23, fixed).
     run: async (k) => {
       const a = await staffOrMember(k);
       const L = await mkProject({ visibility: "PRIVATE" });
@@ -251,7 +252,7 @@ const moderation: ProbeTable = {
       const postLive = (await db.post.findUniqueOrThrow({ where: { id: p.id } })).status === "PUBLISHED";
       const authorActive = (await db.user.findUniqueOrThrow({ where: { id: author.id } })).status === "ACTIVE";
       const L = await mkProject({ status: "ARCHIVED" });
-      const r = await openReport("PROJECT", L.project.id);
+      const r = await openReport("PROJECT", L.project.id, true);
       await db.report.update({ where: { id: r.id }, data: { status: "ACTIONED" } });
       const archivedRestore = await act(() => resolveReport(a, r.id, "restore"));
       const stillArchived = (await db.project.findUniqueOrThrow({ where: { id: L.project.id } })).status === "ARCHIVED";

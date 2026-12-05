@@ -5,34 +5,67 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
-import { hasRecentTwoFactor, isStaff, type Actor } from "./auth/types";
+import { hasRecentTwoFactor, isStaff, type Actor, type RequestContext } from "./auth/types";
 import { lockCredentials } from "./auth/service";
 import { cancelQueuedEmails, queueEmail } from "./mail/outbox";
 import { flushInlineJobs } from "./jobs/queue";
 import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
+import { getOrgRole, getProjectRole } from "./authz";
+import { visiblePostWhere } from "./posts";
+import { canManageOpportunity } from "./opportunities";
+import { publicOpportunityWhere } from "./opportunity-visibility";
 
-async function targetExists(type: ReportTarget, id: string) {
+/**
+ * Whether the reporter can see the target. A hidden or private item answers exactly like a
+ * missing one, so the report endpoint can't be used to probe for ids. Blocks are not applied:
+ * blocking someone and then reporting them must keep working. Staff may report removed items so
+ * a moderator can file a report and resolve it with "restore".
+ */
+async function targetExists(actor: Actor, type: ReportTarget, id: string) {
+  const staff = isStaff(actor);
   switch (type) {
-    case "USER": return !!(await db.user.findUnique({ where: { id }, select: { id: true } }));
-    case "POST": return !!(await db.post.findUnique({ where: { id }, select: { id: true } }));
-    case "COMMENT": return !!(await db.comment.findUnique({ where: { id }, select: { id: true } }));
-    case "PROJECT": return !!(await db.project.findUnique({ where: { id }, select: { id: true } }));
-    case "ORGANIZATION": return !!(await db.organization.findUnique({ where: { id }, select: { id: true } }));
-    case "OPPORTUNITY": return !!(await db.opportunity.findUnique({ where: { id }, select: { id: true } }));
-    case "MESSAGE": return !!(await db.message.findUnique({ where: { id }, select: { id: true } }));
+    case "USER": return !!(await db.user.findFirst({ where: { id, ...(staff ? {} : { status: "ACTIVE" as const }) }, select: { id: true } }));
+    case "POST": return !!(await db.post.findFirst({ where: staff ? { id, status: { not: "DELETED" } } : { id, ...visiblePostWhere() }, select: { id: true } }));
+    case "COMMENT": return !!(await db.comment.findFirst({
+      where: staff ? { id, status: { not: "DELETED" } } : { id, status: "PUBLISHED", author: { status: "ACTIVE" }, post: visiblePostWhere() },
+      select: { id: true },
+    }));
+    case "PROJECT": {
+      const p = await db.project.findUnique({ where: { id }, select: { status: true, visibility: true } });
+      if (!p) return false;
+      if (staff) return true;
+      if (p.status === "REMOVED") return false;
+      return (p.status === "ACTIVE" && p.visibility === "PUBLIC") || !!(await getProjectRole(actor.id, id));
+    }
+    case "ORGANIZATION": {
+      const o = await db.organization.findUnique({ where: { id }, select: { status: true } });
+      if (!o) return false;
+      if (staff) return true;
+      if (o.status === "REMOVED") return false;
+      return o.status === "ACTIVE" || !!(await getOrgRole(actor.id, id));
+    }
+    case "OPPORTUNITY": {
+      const o = await db.opportunity.findUnique({ where: { id }, select: { id: true, status: true, projectId: true, organizationId: true, createdById: true } });
+      if (!o) return false;
+      if (staff) return true;
+      if (o.status === "REMOVED") return false;
+      if (await canManageOpportunity(actor, o)) return true;
+      // Published (open, closed or filled) and owned by a visible project/org/creator.
+      return !!(await db.opportunity.findFirst({ where: { id, status: { not: "DRAFT" }, AND: publicOpportunityWhere().AND }, select: { id: true } }));
+    }
+    case "MESSAGE": {
+      // Only participants may report a private message (which then becomes visible to moderators).
+      const m = await db.message.findUnique({ where: { id }, select: { conversation: { select: { participants: { select: { userId: true } } } } } });
+      return !!m?.conversation.participants.some((p) => p.userId === actor.id);
+    }
   }
 }
 
 export async function fileReport(actor: Actor, input: { targetType: ReportTarget; targetId: string; reason: ReportReason; details?: string }) {
   await rateLimit("report", actor.id);
-  if (!(await targetExists(input.targetType, input.targetId))) throw new NotFoundError("We couldn't find what you're reporting.");
+  if (!(await targetExists(actor, input.targetType, input.targetId))) throw new NotFoundError("We couldn't find what you're reporting.");
   if (input.targetType === "USER" && input.targetId === actor.id) throw new ValidationError("You can't report yourself.");
-  if (input.targetType === "MESSAGE") {
-    // Only participants may report a private message (which then becomes visible to moderators).
-    const m = await db.message.findUnique({ where: { id: input.targetId }, select: { conversation: { select: { participants: { select: { userId: true } } } } } });
-    if (!m?.conversation.participants.some((p) => p.userId === actor.id)) throw new NotFoundError("We couldn't find what you're reporting.");
-  }
   const open = await db.report.findFirst({ where: { reporterId: actor.id, targetType: input.targetType, targetId: input.targetId, status: "OPEN" } });
   if (open) throw new ConflictError("You've already reported this. Our moderators will review it.");
   const r = await db.report.create({ data: { reporterId: actor.id, ...input, details: input.details ?? null } });
@@ -336,9 +369,40 @@ export async function setUserSuspended(actor: Actor, userId: string, suspended: 
   });
 }
 
+/**
+ * The audit log as any staff member sees it. IP addresses, user agents and metadata (which can hold
+ * personal data such as hashed emails) are personal data and are never selected here; ADMINs read
+ * them through `listAuditLogNetwork`, which is itself audited.
+ */
 export async function listAuditLog(actor: Actor, take = 100) {
   assertStaff(actor);
-  return db.auditLog.findMany({ orderBy: { createdAt: "desc" }, take, include: { actor: { select: { username: true } } } });
+  return db.auditLog.findMany({
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { id: true, action: true, entityType: true, entityId: true, createdAt: true, actor: { select: { username: true } } },
+  });
+}
+
+/**
+ * ADMIN-only (with a recent second factor, like every staff power): the most recent entries with their
+ * IP address and user agent. IPs older than AUDIT_LOG_IP_RETENTION_DAYS are already cleared (null). Every call writes an
+ * `audit_log.personal_data_viewed` entry carrying the admin's IP (`ctx`), so it must run from a
+ * server action or route handler, never during render.
+ */
+export async function listAuditLogNetwork(actor: Actor, take = 100, ctx: RequestContext = {}) {
+  if (actor.role !== "ADMIN") throw new ForbiddenError();
+  if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
+  const n = Math.min(Math.max(Math.trunc(take) || 0, 1), 200);
+  const rows = await db.auditLog.findMany({
+    orderBy: { createdAt: "desc" },
+    take: n,
+    select: {
+      id: true, action: true, entityType: true, entityId: true, createdAt: true, ip: true, userAgent: true,
+      actor: { select: { username: true } },
+    },
+  });
+  await audit({ actorId: actor.id, action: "audit_log.personal_data_viewed", entityType: "AuditLog", metadata: { count: rows.length }, ip: ctx.ip ?? null });
+  return rows;
 }
 
 export async function moderationStats(actor: Actor) {

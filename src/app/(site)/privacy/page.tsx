@@ -197,8 +197,9 @@ const sections: LegalSection[] = [
         </List>
         <H3>Notifications</H3>
         <p>
-          Notifications contain a short snapshot of what happened. A new-message notification includes the sender’s display name and the first 80 characters of the message. If you
-          turn on email notifications, these snapshots — including message excerpts — are sent to your email address. When you delete your account, notifications you caused that
+          Notifications contain a short snapshot of what happened. A new-message notification only says who wrote to you: the message itself stays in the conversation and is
+          never copied into notifications or notification emails. Notifications about comments, replies and mentions quote the start of that text, which anyone who can see the
+          post can already read. If you turn on email notifications, these snapshots are sent to your email address. When you delete your account, notifications you caused that
           are already in other members’ inboxes may keep that snapshot for <Fact value={R.notifications} />.
         </p>
         <H3>Moderators</H3>

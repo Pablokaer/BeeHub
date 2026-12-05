@@ -39,7 +39,7 @@ Remove rows from the processor table in the privacy page for services that are n
 - `[RETENTION: expired session records]` (`Session`)
 - `[RETENTION: rate-limit counters]` (`RateLimit`, keyed by email/IP)
 - `[RETENTION: email delivery records]` (`EmailOutbox`)
-- `[RETENTION: notifications]` (`Notification`, incl. message excerpts left in other members' inboxes after a deletion)
+- `[RETENTION: notifications]` (`Notification`, incl. comment, reply and mention snippets left in other members' inboxes after a deletion; message notifications carry no excerpt)
 - `[RETENTION: reports and moderation decisions]` (`Report`, moderation audit rows)
 - `[RETENTION: deactivated accounts]`
 - `[RETENTION: uploaded images after account deletion]` (`MediaAsset` rows and files)

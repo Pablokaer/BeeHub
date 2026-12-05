@@ -4,6 +4,7 @@ import { addComment, createPost, getPost } from "@/server/posts";
 import { createProject } from "@/server/projects";
 import { createOrganization } from "@/server/organizations";
 import { createOpportunity } from "@/server/opportunities";
+import { blockUser } from "@/server/social/graph";
 import { sendMessage, startConversation } from "@/server/messaging";
 import {
   backgroundJobsOverview,
@@ -16,6 +17,8 @@ import {
 } from "@/server/moderation";
 import { fileAppeal, fileSuspensionAppeal, isAppealTokenValid, listAppeals, resolveAppeal } from "@/server/appeals";
 import { configurableNotificationTypes } from "@/lib/constants";
+import type { ReportTarget } from "@/generated/prisma/enums";
+import type { Actor } from "@/server/auth/types";
 import { createUser, resetDb, viewerOf, withRecentTwoFactor, type TestUser } from "../helpers";
 
 const post = (body: string) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [] });
@@ -98,6 +101,8 @@ describe("moderation", () => {
     expect((await db.organization.findUniqueOrThrow({ where: { id: f.org.id } })).status).toBe("REMOVED");
     expect((await db.opportunity.findUniqueOrThrow({ where: { id: f.opp.id } })).status).toBe("REMOVED");
 
+    // Members can't report removed content: it looks missing to them (SEC-19).
+    for (const t of targets.slice(1)) await expect(fileReport(reporter, { ...t, reason: "OTHER" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     // Restoring is a decision on the actioned report (MOD-01), not on a new open one.
     for (const type of ["POST", "COMMENT", "PROJECT", "ORGANIZATION", "OPPORTUNITY"]) await resolveReport(mod, reportFor(type), "restore");
     expect((await db.post.findUniqueOrThrow({ where: { id: f.post.id } })).status).toBe("PUBLISHED");
@@ -109,7 +114,10 @@ describe("moderation", () => {
     await resolveReport(mod, reportFor("USER"), "suspend_user");
     expect((await db.user.findUniqueOrThrow({ where: { id: f.author.id } })).status).toBe("SUSPENDED");
     expect(await db.session.count({ where: { userId: f.author.id } })).toBe(0);
-    const again = await fileReport(reporter, { targetType: "POST", targetId: f.post.id, reason: "SPAM" });
+    // The author is suspended now, so members can't see (or report) the post; staff still can (SEC-19).
+    await expect(fileReport(reporter, { targetType: "POST", targetId: f.post.id, reason: "SPAM" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Filed by another moderator: staff can't resolve reports they filed (MOD-01).
+    const again = await fileReport(await createUser({ role: "MODERATOR" }), { targetType: "POST", targetId: f.post.id, reason: "SPAM" });
     await resolveReport(mod, again.id, "dismiss");
     expect((await db.report.findUniqueOrThrow({ where: { id: again.id } })).status).toBe("DISMISSED");
     await expect(resolveReport(mod, "missing", "dismiss")).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -190,7 +198,8 @@ describe("MOD-01: moderation actions match the target", () => {
   });
 
   it("removes only published content and restores only removed content", async () => {
-    const [author, reporter, other, mod] = await Promise.all([createUser(), createUser(), createUser(), createUser({ role: "MODERATOR" }).then(withRecentTwoFactor)]);
+    // `other` is staff: members can't see (or report) removed content (SEC-19).
+    const [author, reporter, other, mod] = await Promise.all([createUser(), createUser(), createUser({ role: "MODERATOR" }), createUser({ role: "MODERATOR" }).then(withRecentTwoFactor)]);
     const { p, r } = await reportedPost(author, reporter);
     await resolveReport(mod, r.id, "remove_content");
     expect(await getPost(viewerOf(reporter), p.id)).toBeNull();
@@ -214,7 +223,8 @@ describe("MOD-01: moderation actions match the target", () => {
   });
 
   it("never reactivates an archived project", async () => {
-    const [owner, reporter, mod] = await Promise.all([createUser(), createUser(), createUser({ role: "MODERATOR" }).then(withRecentTwoFactor)]);
+    // The reporter is staff: members can't see (or report) an archived project (SEC-19).
+    const [owner, reporter, mod] = await Promise.all([createUser(), createUser({ role: "MODERATOR" }), createUser({ role: "MODERATOR" }).then(withRecentTwoFactor)]);
     const project = await createProject(owner, projectInput("archived-one"));
     await db.project.update({ where: { id: project.id }, data: { status: "ARCHIVED" } });
     const r = await fileReport(reporter, { targetType: "PROJECT", targetId: project.id, reason: "SPAM" });
@@ -390,5 +400,80 @@ describe("MOD-01: notices and appeals", () => {
     await resolveReport(mod2, r.id, "restore");
     expect((await db.appeal.findUniqueOrThrow({ where: { id: appeal.id } })).status).toBe("OVERTURNED");
     await expect(resolveAppeal(mod2, appeal.id, "uphold")).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+});
+
+const oppInput = (owner: string, extra: Record<string, unknown> = {}) => ({
+  owner,
+  position: "frontend-developer",
+  title: "Frontend developer for our study assistant",
+  description: "Help us build the web interface in React and TypeScript. Beginners welcome.",
+  category: "ENGINEERING" as const,
+  collaborationType: "VOLUNTEER" as const,
+  workMode: "REMOTE" as const,
+  compensationType: "NONE" as const,
+  skills: ["React"],
+  topics: ["Education"],
+  publish: true,
+  ...extra,
+});
+
+const report = (actor: Actor, targetType: ReportTarget, targetId: string) => fileReport(actor, { targetType, targetId, reason: "SPAM" });
+
+/** The rejection for a hidden target must be indistinguishable from one for a missing id. */
+async function expectLooksMissing(actor: Actor, type: ReportTarget, id: string) {
+  const hidden = await report(actor, type, id).catch((e: Error & { code?: string }) => e);
+  const missing = await report(actor, type, "does-not-exist").catch((e: Error & { code?: string }) => e);
+  expect(hidden).toBeInstanceOf(Error);
+  expect(hidden).toMatchObject({ code: "NOT_FOUND", message: (missing as Error).message });
+  expect((hidden as Error).constructor).toBe((missing as Error).constructor);
+}
+
+describe("SEC-19: reports don't confirm hidden entities", () => {
+  beforeEach(resetDb);
+
+  it("treats a private project and its content like ids that don't exist", async () => {
+    const owner = await createUser();
+    const outsider = await createUser();
+    const mod = await createUser({ role: "MODERATOR" });
+    const p = await createProject(owner, projectInput("secret-lab"));
+    const post = await createPost(owner, { actingAs: `project:${p.id}`, type: "TEXT" as const, body: "Project news", imageKeys: [] });
+    const comment = await addComment(owner, { postId: post.id, body: "First!" });
+    const opp = await createOpportunity(owner, oppInput(`project:${p.id}`));
+    await db.project.update({ where: { id: p.id }, data: { visibility: "PRIVATE" } });
+
+    await expectLooksMissing(outsider, "PROJECT", p.id);
+    await expectLooksMissing(outsider, "POST", post.id);
+    await expectLooksMissing(outsider, "COMMENT", comment.id);
+    await expectLooksMissing(outsider, "OPPORTUNITY", opp.id);
+    expect(await db.report.count()).toBe(0);
+
+    // Those who can see it can still report it.
+    await expect(report(owner, "PROJECT", p.id)).resolves.toMatchObject({ targetId: p.id });
+    await expect(report(mod, "POST", post.id)).resolves.toMatchObject({ targetId: post.id });
+  });
+
+  it("hides removed posts, draft opportunities and inactive users", async () => {
+    const author = await createUser();
+    const reporter = await createUser();
+    const suspended = await createUser();
+    const post = await createPost(author, { actingAs: "user", type: "TEXT" as const, body: "spammy", imageKeys: [] });
+    await db.post.update({ where: { id: post.id }, data: { status: "REMOVED" } });
+    const draft = await createOpportunity(author, oppInput("user", { publish: false }));
+    await db.user.update({ where: { id: suspended.id }, data: { status: "SUSPENDED" } });
+
+    await expectLooksMissing(reporter, "POST", post.id);
+    await expectLooksMissing(reporter, "OPPORTUNITY", draft.id);
+    await expectLooksMissing(reporter, "USER", suspended.id);
+    expect(await db.report.count()).toBe(0);
+  });
+
+  it("still lets a member block someone and then report them", async () => {
+    const harasser = await createUser();
+    const victim = await createUser();
+    const post = await createPost(harasser, { actingAs: "user", type: "TEXT" as const, body: "rude", imageKeys: [] });
+    await blockUser(victim, harasser.id);
+    await expect(report(victim, "USER", harasser.id)).resolves.toMatchObject({ targetId: harasser.id });
+    await expect(report(victim, "POST", post.id)).resolves.toMatchObject({ targetId: post.id });
   });
 });
