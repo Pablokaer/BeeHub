@@ -4,7 +4,7 @@ import { scoreMatch, type MatchOpportunity, type MatchPerson, type MatchResult }
 import { db } from "./db";
 import { blockedUserIds } from "./authz";
 import { connectionIds } from "./social/graph";
-import { notify } from "./notifications";
+import { alreadyNotified, notify } from "./notifications";
 import { opportunityCardSelect, userCardSelect } from "./selects";
 import { publicOpportunityWhere } from "./opportunity-visibility";
 
@@ -146,24 +146,29 @@ export async function suggestCandidatesFor(viewerId: string, opportunityId: stri
   return recommendCandidates(opportunityId, [viewerId, ...blocked], take);
 }
 
-/** Notifies the best-matching members when an opportunity is published. */
+/** Notifies the best-matching members when an opportunity is published (runs as a background job). */
 export async function notifyMatchingMembers(opportunityId: string, actorId: string) {
-  const opp = await db.opportunity.findUnique({
-    where: { id: opportunityId },
+  // The job may run after the opportunity was closed, archived, removed or its owner hidden: only a
+  // still publicly visible opportunity is worth a notification (its link would 404 otherwise).
+  const opp = await db.opportunity.findFirst({
+    where: { id: opportunityId, ...publicOpportunityWhere() },
     select: { title: true, project: { select: { name: true } }, organization: { select: { name: true } } },
   });
   if (!opp) return 0;
   const blocked = await blockedUserIds(actorId);
   const matches = await recommendCandidates(opportunityId, [actorId, ...blocked], MATCH_THRESHOLDS.maxNotified);
   const owner = opp.project?.name ?? opp.organization?.name;
+  const href = `/opportunities/${opportunityId}`;
+  // A retried job skips the members it already notified.
+  const done = await alreadyNotified("OPPORTUNITY_MATCH", href, matches.map((m) => m.user.id));
   let sent = 0;
   for (const m of matches) {
-    if (m.match.score < MATCH_THRESHOLDS.notify) continue;
+    if (m.match.score < MATCH_THRESHOLDS.notify || done.has(m.user.id)) continue;
     await notify({
       userId: m.user.id,
       type: "OPPORTUNITY_MATCH",
       actorId,
-      href: `/opportunities/${opportunityId}`,
+      href,
       text: `New opportunity that fits your skills: ${opp.title}${owner ? ` (${owner})` : ""}.`,
     });
     sent++;

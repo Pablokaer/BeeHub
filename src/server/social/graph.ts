@@ -8,6 +8,7 @@ import { notify } from "../notifications";
 import { rateLimit } from "../security/rate-limit";
 import type { Actor } from "../auth/types";
 import { userCardSelect } from "../selects";
+import { redactPeople } from "../person-visibility";
 
 export { userCardSelect };
 
@@ -124,7 +125,8 @@ export async function connectionCount(userId: string) {
 }
 
 
-export async function listConnections(userId: string, opts: { page?: number; take?: number } = {}) {
+/** Someone's connections; members-only people are placeholders for signed-out viewers. */
+export async function listConnections(viewer: Pick<Actor, "id"> | null, userId: string, opts: { page?: number; take?: number } = {}) {
   const take = opts.take ?? 30;
   const page = Math.max(1, opts.page ?? 1);
   const ids = await connectionIds(userId);
@@ -135,7 +137,7 @@ export async function listConnections(userId: string, opts: { page?: number; tak
     skip: (page - 1) * take,
     take: take + 1,
   });
-  return { items: users.slice(0, take), hasMore: users.length > take, total: ids.length };
+  return { items: redactPeople(viewer, users.slice(0, take)), hasMore: users.length > take, total: ids.length };
 }
 
 export async function listConnectionRequests(actor: Actor) {
@@ -252,18 +254,18 @@ export async function getFollowStatus(actorId: string | null | undefined, target
   return row?.status ?? null;
 }
 
-export async function listFollowers(userId: string, take = 50) {
+export async function listFollowers(viewer: Pick<Actor, "id"> | null, userId: string, take = 50) {
   const rows = await db.follow.findMany({
     where: { userId, status: "ACTIVE", follower: { status: "ACTIVE" } },
     orderBy: { createdAt: "desc" },
     take,
     select: { follower: { select: userCardSelect } },
   });
-  return rows.map((r) => r.follower);
+  return redactPeople(viewer, rows.map((r) => r.follower));
 }
 
-export async function listFollowing(userId: string, take = 50) {
-  return db.follow.findMany({
+export async function listFollowing(viewer: Pick<Actor, "id"> | null, userId: string, take = 50) {
+  const rows = await db.follow.findMany({
     where: { followerId: userId, status: "ACTIVE" },
     orderBy: { createdAt: "desc" },
     take,
@@ -273,6 +275,7 @@ export async function listFollowing(userId: string, take = 50) {
       project: { select: { id: true, slug: true, name: true, logoKey: true, summary: true, status: true, visibility: true } },
     },
   });
+  return redactPeople(viewer, rows);
 }
 
 // ───────────── Blocks ─────────────

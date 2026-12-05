@@ -1,0 +1,97 @@
+/**
+ * Background job worker: npm run worker (docker compose runs it as the `worker` service).
+ * Polls the Job table and runs due jobs. It is also the scheduler: every 30 s it releases jobs
+ * abandoned by crashed workers and enqueues the recurring tasks that are due (src/server/jobs/schedule.ts;
+ * one job per task and slot, however many workers run). On SIGTERM or SIGINT it claims no more jobs,
+ * finishes the current batch, closes the database pool and exits. A batch still running after
+ * WORKER_SHUTDOWN_TIMEOUT_MS is abandoned (exit code 1): its RUNNING jobs are released by the
+ * stuck-job reclaim and retried, so keep the timeout below the platform's kill grace period.
+ *
+ *   JOBS_POLL_MS                wait between polls when the queue is empty (default 1000)
+ *   JOBS_BATCH_SIZE             jobs claimed per batch (default 10)
+ *   WORKER_SHUTDOWN_TIMEOUT_MS  longest wait for the current batch on shutdown (default 25000)
+ *
+ * Errors are logged and handed to the error reporter (src/server/observability/reporter.ts), a no-op
+ * until an adapter is installed here with setErrorReporter, as in src/instrumentation.ts.
+ */
+import "dotenv/config";
+import { hostname } from "node:os";
+import { randomUUID } from "node:crypto";
+import { logger } from "../src/server/logger";
+import { reportError } from "../src/server/observability/reporter";
+import { runJobs } from "../src/server/jobs/runner";
+import { schedulerTick } from "../src/server/jobs/scheduler";
+import { beginShutdown, runShutdownHooks } from "../src/server/shutdown";
+
+const POLL_MS = Math.max(100, Number(process.env.JOBS_POLL_MS) || 1000);
+const BATCH_SIZE = Math.max(1, Number(process.env.JOBS_BATCH_SIZE) || 10);
+const SHUTDOWN_TIMEOUT_MS = Math.max(1000, Number(process.env.WORKER_SHUTDOWN_TIMEOUT_MS) || 25_000);
+const SCHEDULER_TICK_MS = 30_000;
+const workerId = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+
+let stopping = false;
+let wake: (() => void) | null = null;
+
+function stop(signal: string) {
+  if (stopping) return;
+  stopping = true;
+  beginShutdown();
+  logger.info("worker.stopping", { workerId, signal });
+  wake?.();
+  // Do not outlive the platform's grace period silently: give up on a batch that will not finish.
+  setTimeout(() => {
+    logger.error("worker.shutdown_timed_out", { workerId, timeoutMs: SHUTDOWN_TIMEOUT_MS });
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS).unref();
+}
+process.on("SIGTERM", () => stop("SIGTERM"));
+process.on("SIGINT", () => stop("SIGINT"));
+
+/** Sleeps for `ms`, or until a shutdown signal arrives. */
+function idle(ms: number) {
+  return new Promise<void>((resolve) => {
+    const t = setTimeout(() => {
+      wake = null;
+      resolve();
+    }, ms);
+    wake = () => {
+      clearTimeout(t);
+      wake = null;
+      resolve();
+    };
+  });
+}
+
+async function main() {
+  logger.info("worker.started", { workerId, pollMs: POLL_MS, batchSize: BATCH_SIZE });
+  let lastTick = 0;
+  while (!stopping) {
+    try {
+      if (Date.now() - lastTick >= SCHEDULER_TICK_MS) {
+        lastTick = Date.now();
+        await schedulerTick();
+      }
+      const r = await runJobs({ limit: BATCH_SIZE, workerId });
+      if (r.claimed > 0) logger.info("worker.batch", { workerId, ...r });
+      // A full batch suggests more work is waiting: poll again at once.
+      if (r.claimed < BATCH_SIZE) await idle(POLL_MS);
+    } catch (err) {
+      // Database unavailable or similar: log and back off instead of exiting.
+      logger.error("worker.loop_failed", { err, workerId });
+      await reportError(err, { source: "worker", event: "worker.loop_failed" });
+      await idle(Math.max(POLL_MS, 5000));
+    }
+  }
+  // Closes the database pool (registered by src/server/db.ts).
+  await runShutdownHooks();
+  logger.info("worker.stopped", { workerId });
+}
+
+main().then(
+  () => process.exit(0),
+  async (err) => {
+    logger.error("worker.crashed", { err, workerId });
+    await reportError(err, { source: "worker", event: "worker.crashed" });
+    process.exit(1);
+  },
+);

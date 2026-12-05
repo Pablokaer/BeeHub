@@ -8,8 +8,39 @@ import { haveApplicationRelation } from "./applications";
 import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
 import type { Actor } from "./auth/types";
+import type { UserStatus } from "@/generated/prisma/enums";
 
 export const conversationKey = (a: string, b: string) => [a, b].sort().join(":");
+
+const otherUserSelect = {
+  id: true, username: true, status: true,
+  profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } },
+} as const;
+
+type OtherProfile = { displayName: string; avatarKey: string | null; avatarArt: string | null; headline: string | null };
+
+/**
+ * The other side of a conversation as callers see it. Handle and profile (name, avatar,
+ * headline) are only exposed while the account is active.
+ */
+export type ConversationMember =
+  | { id: string; status: "ACTIVE"; username: string; profile: OtherProfile | null }
+  | { id: string; status: Exclude<UserStatus, "ACTIVE">; username: null; profile: null };
+
+function sanitizeMember(user: { id: string; username: string; status: UserStatus; profile: OtherProfile | null }): ConversationMember {
+  if (user.status === "ACTIVE") return { id: user.id, status: "ACTIVE", username: user.username, profile: user.profile };
+  return { id: user.id, status: user.status, username: null, profile: null };
+}
+
+/**
+ * How the other side of a conversation is labelled. `null` means their participant row
+ * is gone (account deletion removes it), so the thread stays readable but one-sided.
+ */
+export function otherMemberName(other: ConversationMember | null) {
+  if (!other || other.status === "DELETED") return "Deleted member";
+  if (other.status !== "ACTIVE") return "Unavailable member";
+  return other.profile?.displayName ?? other.username;
+}
 
 async function shareTeam(a: string, b: string) {
   const [p, o] = await Promise.all([
@@ -64,18 +95,20 @@ async function participantOrThrow(actor: Actor, conversationId: string) {
       participants: {
         select: {
           userId: true, lastReadAt: true,
-          user: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } } } },
+          user: { select: otherUserSelect },
         },
       },
     },
   });
   if (!conv || !conv.participants.some((p) => p.userId === actor.id)) throw new NotFoundError("Conversation not found.");
-  const other = conv.participants.find((p) => p.userId !== actor.id)!;
+  // Missing when the other member deleted their account.
+  const other = conv.participants.find((p) => p.userId !== actor.id) ?? null;
   return { conv, other };
 }
 
 export async function sendMessage(actor: Actor, conversationId: string, body: string) {
   const { other } = await participantOrThrow(actor, conversationId);
+  if (!other || other.user.status === "DELETED") throw new ValidationError("This account has been deleted.");
   if (other.user.status !== "ACTIVE") throw new ValidationError("This member is no longer available.");
   if (await isBlockedEitherWay(actor.id, other.userId)) throw new ForbiddenError("You can't message this member.");
   await rateLimit("message", actor.id);
@@ -108,7 +141,7 @@ export async function listConversations(actor: Actor) {
           id: true, lastMessageAt: true,
           participants: {
             where: { userId: { not: actor.id } },
-            select: { user: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } } } } },
+            select: { user: { select: otherUserSelect } },
           },
           messages: { orderBy: { createdAt: "desc" }, take: 1, select: { body: true, senderId: true, createdAt: true } },
         },
@@ -119,7 +152,8 @@ export async function listConversations(actor: Actor) {
     .filter((r) => r.conversation.messages.length > 0 || true)
     .map((r) => {
       const last = r.conversation.messages[0] ?? null;
-      const other = r.conversation.participants[0]?.user ?? null;
+      const user = r.conversation.participants[0]?.user;
+      const other = user ? sanitizeMember(user) : null;
       const unread = !!last && last.senderId !== actor.id && (!r.lastReadAt || r.lastReadAt < last.createdAt);
       return { id: r.conversation.id, other, last, unread, lastMessageAt: r.conversation.lastMessageAt };
     });
@@ -134,13 +168,16 @@ export async function getConversation(actor: Actor, conversationId: string, opts
     select: { id: true, body: true, senderId: true, createdAt: true },
   });
   if (opts.markRead !== false) await markConversationRead(actor, conversationId);
+  if (!other) {
+    return { id: conversationId, other: null, otherLastReadAt: null, messages: messages.reverse(), canSend: false, blocked: false };
+  }
   const [blocked, permission] = await Promise.all([
     isBlockedEitherWay(actor.id, other.userId),
     canMessage(actor.id, other.userId),
   ]);
   return {
     id: conversationId,
-    other: other.user,
+    other: sanitizeMember(other.user),
     otherLastReadAt: other.lastReadAt,
     messages: messages.reverse(),
     canSend: other.user.status === "ACTIVE" && !blocked && permission.allowed,

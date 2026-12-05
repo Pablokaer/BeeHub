@@ -9,7 +9,7 @@ import { recommendCandidates, suggestCandidatesFor } from "@/server/matching";
 import { getPublicProfile } from "@/server/profiles";
 import { applyToOpportunity, listReceivedApplications } from "@/server/applications";
 import { requestPartnership } from "@/server/partnerships";
-import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
+import { createUser, drainJobs, resetDb, setSkills, viewerOf } from "../helpers";
 
 // SEC-08: blocks and visibility settings apply on secondary surfaces too.
 
@@ -235,6 +235,7 @@ describe("SEC-08: block and visibility gaps on secondary surfaces", () => {
     await db.project.update({ where: { id: project.id }, data: { visibility: "PRIVATE" } });
 
     await createPost(owner, post("Secret roadmap details, ping @outsider", { actingAs: `project:${project.id}` }));
+    await drainJobs(); // follower and mention notifications are background jobs
     expect(await db.notification.count({ where: { userId: fan.id, type: "ENTITY_UPDATE" } })).toBe(0);
     const mention = await db.notification.findFirstOrThrow({ where: { userId: mentioned.id, type: "MENTION" } });
     expect(mention.text).not.toContain("Secret roadmap");
@@ -242,6 +243,7 @@ describe("SEC-08: block and visibility gaps on secondary surfaces", () => {
     // Public projects still notify followers with the excerpt.
     await db.project.update({ where: { id: project.id }, data: { visibility: "PUBLIC" } });
     await createPost(owner, post("Public news, ping @outsider", { actingAs: `project:${project.id}` }));
+    await drainJobs();
     expect(await db.notification.count({ where: { userId: fan.id, type: "ENTITY_UPDATE" } })).toBe(1);
     expect(await db.notification.count({ where: { userId: mentioned.id, type: "MENTION", text: { contains: "Public news" } } })).toBe(1);
   });
