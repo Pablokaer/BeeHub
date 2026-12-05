@@ -17,7 +17,7 @@ describe("authorization matrix data", () => {
     const ids = MATRIX.map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.length).toBe(216);
-    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBe(1219);
+    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBe(1229);
   });
 
   it("links every referenced finding to a tracking issue", () => {
