@@ -3,7 +3,7 @@ import { db } from "@/server/db";
 import { canMessage, getConversation, listConversations, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
 import { cancelAccountDeletion, deactivateAccount, requestAccountDeletion } from "@/server/auth/service";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
-import { listNotifications, markAllNotificationsRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
+import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
 import { queueNotificationDigests } from "@/server/notification-email";
 import { createOrganization, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
 import { cancelInvitation, inviteToOrganization, respondToInvitation } from "@/server/invitations";
@@ -148,6 +148,26 @@ describe("notifications", () => {
     await updateNotificationPreferences(a, [{ type: "CONNECTION_ACCEPTED", inApp: false, email: false }]);
     await respondToConnectionRequest(b, a.id, true);
     expect(await db.notification.count({ where: { userId: a.id, type: "CONNECTION_ACCEPTED" } })).toBe(0);
+  });
+
+  it("marks one notification read and returns only its stored same-origin target", async () => {
+    const a = await createUser();
+    const b = await createUser();
+    await sendConnectionRequest(a, b.id);
+    const row = await db.notification.findFirstOrThrow({ where: { userId: b.id } });
+    // Another user cannot read or mark someone else's notification.
+    expect(await markNotificationRead(a, row.id)).toBeNull();
+    expect(await unreadNotificationCount(b.id)).toBe(1);
+    expect(await markNotificationRead(b, row.id)).toBe("/network/requests");
+    expect(await unreadNotificationCount(b.id)).toBe(0);
+    // Already read: still navigates to the stored target.
+    expect(await markNotificationRead(b, row.id)).toBe("/network/requests");
+    expect(await markNotificationRead(b, "missing")).toBeNull();
+    // A stored href that would leave the site falls back to the notifications page.
+    for (const href of ["/\\evil.example", "//evil.example", "/\t/evil.example", "/\n/evil.example", "/\r/evil.example", "https://evil.example"]) {
+      await db.notification.update({ where: { id: row.id }, data: { href } });
+      expect(await markNotificationRead(b, row.id)).toBe("/notifications");
+    }
   });
 });
 
