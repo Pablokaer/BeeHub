@@ -4,6 +4,7 @@ import type { MemberRole } from "@/generated/prisma/enums";
 import type { projectSchema } from "@/lib/validation";
 import { db } from "./db";
 import { audit } from "./audit";
+import { recordFunnelEvent } from "./funnel";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
 import { assertActiveOrgPermission, assertProjectPermission, blockedUserIds, canManageMember, getProjectRole } from "./authz";
 import { assertHandleAvailable } from "./handles";
@@ -60,6 +61,7 @@ export async function createProject(actor: Actor, input: z.infer<typeof projectS
     });
     await tagUsage.apply();
     await audit({ actorId: actor.id, action: "project.created", entityType: "Project", entityId: project.id });
+    await recordFunnelEvent(actor.id, "PROJECT_CREATED");
     return project;
   } catch (e) {
     if (isUniqueViolation(e)) throw new ValidationError(undefined, { slug: "That name is already taken" });

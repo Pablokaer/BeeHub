@@ -411,6 +411,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status, plus the build version on a ready answer) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
+| EP-09 | `POST /api/webhooks/email-events` and `/api/webhooks/email-events/<provider>` (bounce and complaint suppression) | D unless the endpoint's credential: `Bearer EMAIL_WEBHOOK_SECRET`, basic-auth password `EMAIL_WEBHOOK_SECRET` (postmark) or a fresh `EMAIL_WEBHOOK_SIGNING_SECRET` signature (resend); D when unset | same | `src/app/api/webhooks/email-events/route.ts`; `src/app/api/webhooks/email-events/[provider]/route.ts` → `src/server/mail/webhook-adapters.ts` (verifiers) |
 
 ---
 

@@ -85,7 +85,8 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `TRUSTED_PROXY_HOPS` | Required: number of proxies that append `X-Forwarded-For`, or `0`. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Required with more than one instance; a stable 16, 24 or 32-byte base64 key (`openssl rand -base64 32`), passed at **build** time as the `server_actions_key` build secret. A placeholder or malformed key is refused. |
 | `CRON_SECRET` | Bearer token for the cron endpoints (`POST /api/cron/run-jobs` for hosts without a worker). Empty disables them; when set, at least 32 characters and not a placeholder. |
-| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`. Empty disables it; when set, at least 32 characters and not a placeholder. |
+| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events` and basic-auth password for `/api/webhooks/email-events/postmark`. Empty disables them; when set, at least 32 characters and not a placeholder. |
+| `EMAIL_WEBHOOK_SIGNING_SECRET` | Provider signing secret (`whsec_...`) for `POST /api/webhooks/email-events/resend`. Empty disables it; a malformed value stops start-up. |
 | `SMTP_URL` | Required, for example `smtp://user:pass@host:587`, unless `MAIL_TRANSPORT=log` (test environments only). |
 | `MAIL_FROM` | Required: a real sender on your verified domain, for example `BeeHub <no-reply@your-domain>`; example and local domains are refused. |
 | `MAIL_STORE_BODIES` | Leave unset: production refuses to start with it. |
