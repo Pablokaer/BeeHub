@@ -218,6 +218,8 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Send queued notification email digests |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
+| `npm run perf:summary` | Markdown tables from the `--json` output of `perf:http` / `perf:services` |
+| `npm run a11y:audit` / `a11y:summary` | Full accessibility sweep (`docs/audit/a11y`, against a running server with the demo seed) / its summary |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
 
 ---
@@ -226,7 +228,9 @@ To review the product with a fuller community around an existing account, run `n
 
 - **Unit** (`tests/unit`): validation, tags, slugs, matching, the avatar builder, position and vocabulary catalogs and other pure logic.
 - **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access and profile images.
-- **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility (axe).
+- **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility.
+- **Accessibility** (`tests/e2e/a11y.spec.ts`, every PR): axe with the WCAG 2.0/2.1 A and AA and 2.2 AA tags on the signed-out pages and on feed, profile, project, messages, a conversation, notifications, settings and search, each in the day and night themes. Serious and critical violations fail the run. A known failure that an open PR fixes may be skipped for that page and rule only, with a TODO naming the issue.
+- **Nightly** (`.github/workflows/nightly.yml`, daily and on demand): the full a11y harness (every route, desktop and 360 px, both themes, keyboard and ARIA checks) on the demo seed, and the performance harness on the large dataset (`perf:seed`). Results are uploaded as artifacts and summarized on the run page. Neither harness has thresholds yet, so the job reports findings without failing on them; it fails only when a harness breaks.
 
 Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups.
 
@@ -268,6 +272,7 @@ docs/                   architecture, phases, audit, security and design referen
 - `docker compose up --build` starts Postgres, runs migrations once and serves the app on port 3000 (standalone Next.js output, non-root user, health check on `/api/health`).
 - For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, put uploads on a shared volume (or swap the storage module for S3-compatible storage), and schedule the notification email job.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests, the production build and the end-to-end suite on every push to `main` and on pull requests.
+- `.github/workflows/nightly.yml` runs the full accessibility sweep and the performance baseline every night (report only).
 
 ---
 

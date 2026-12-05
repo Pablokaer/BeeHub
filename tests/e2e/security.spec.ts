@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { account, newUserPage, signUpAndVerify, uid, L, T } from "./helpers";
 
 test("signed-out visitors are sent to sign in for member pages", async ({ page }) => {
@@ -43,11 +42,4 @@ test("cross-site uploads are rejected", async ({ request }) => {
   expect(res.status()).toBe(403);
 });
 
-for (const path of ["/", "/login", "/signup", "/opportunities", "/discover"]) {
-  test(`no serious accessibility violations on ${path}`, async ({ page }) => {
-    await page.goto(path);
-    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-    const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`)).toEqual([]);
-  });
-}
+// The axe checks moved to a11y.spec.ts (signed in and out, both themes, WCAG 2.2 AA).

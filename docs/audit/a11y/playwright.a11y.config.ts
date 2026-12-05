@@ -6,7 +6,9 @@ import { defineConfig, devices } from "@playwright/test";
  * Runs against an ALREADY RUNNING production server; it does not start a webServer.
  *   DATABASE_URL=postgresql://hub:hub@localhost:55432/collab_hub APP_URL=http://localhost:3200 \
  *     RATE_LIMIT_MULTIPLIER=100 npx next start -p 3200
- *   npx playwright test -c docs/audit/a11y/playwright.a11y.config.ts
+ *   npx playwright test -c docs/audit/a11y/playwright.a11y.config.ts   (or npm run a11y:audit)
+ *
+ * The nightly workflow (.github/workflows/nightly.yml) runs it with A11Y_ALL_ROUTES_360=1.
  *
  * Results (raw JSON, ARIA snapshots) land in docs/audit/a11y/results/.
  */
