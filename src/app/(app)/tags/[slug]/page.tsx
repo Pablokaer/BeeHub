@@ -9,10 +9,20 @@ import { PageHeader, Panel, SectionTitle, EmptyState } from "@/components/ui/mis
 import { PostList } from "@/components/post-card";
 import { OpportunityRow } from "@/components/opportunity-card";
 import { PersonCard, ProjectCard } from "@/components/entity-cards";
+import { entityMetadata, NOINDEX } from "@/lib/seo";
+import { siteConfig } from "@/lib/constants";
 
 export async function generateMetadata({ params }: PageProps<"/tags/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  return { title: `#${slug}` };
+  const tag = await getTagBySlug(decodeURIComponent(slug));
+  if (!tag) return { title: `#${slug}`, robots: NOINDEX };
+  return entityMetadata({
+    title: `#${tag.name}`,
+    description: `People, projects, opportunities and posts tagged ${tag.name} on ${siteConfig.name}.`,
+    path: `/tags/${encodeURIComponent(tag.slug)}`,
+    // A tag nothing uses yet is an empty page.
+    indexable: tag.usageCount > 0,
+  });
 }
 
 /** Everything connected by one tag: people with the skill, projects using it, opportunities asking for it and posts. */

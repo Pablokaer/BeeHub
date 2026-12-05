@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
+import { challengeSiteKey } from "@/server/security/turnstile";
+import { BotChallenge } from "@/components/bot-challenge";
 import { ActionForm, Field, Input, SubmitButton } from "@/components/ui/form";
 import { forgotPasswordAction } from "@/app/actions/auth";
 
 export const metadata: Metadata = { title: "Reset your password" };
 
-export default function ForgotPasswordPage() {
+export default async function ForgotPasswordPage() {
+  // The challenge is configured at run time, not when the page is built.
+  await connection();
   return (
     <div className="panel p-6">
       <h1 className="text-xl font-semibold">Reset your password</h1>
@@ -14,6 +19,7 @@ export default function ForgotPasswordPage() {
         <Field label="Email" name="email">
           <Input name="email" type="email" autoComplete="email" required autoFocus />
         </Field>
+        <BotChallenge siteKey={challengeSiteKey()} action="password-reset" />
         <SubmitButton pendingLabel="Sending…">Send reset link</SubmitButton>
       </ActionForm>
       <p className="mt-5 text-center text-sm">

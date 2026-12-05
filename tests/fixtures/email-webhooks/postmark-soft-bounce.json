@@ -1,0 +1,19 @@
+{
+  "RecordType": "Bounce",
+  "MessageStream": "outbound",
+  "ID": 4323372036854775808,
+  "Type": "SoftBounce",
+  "TypeCode": 4096,
+  "Name": "Soft bounce/Undeliverable",
+  "Tag": "notification-digest",
+  "MessageID": "a1b2c3d4-6105-42a2-a16a-77a8eac79484",
+  "ServerID": 23,
+  "Description": "Unable to temporarily deliver this email.",
+  "Details": "smtp;452 4.2.2 Mailbox full",
+  "Email": "full.mailbox@bounce.test",
+  "From": "no-reply@mail.beehub.test",
+  "BouncedAt": "2026-12-05T10:16:00.000Z",
+  "Inactive": false,
+  "CanActivate": true,
+  "Subject": "Your weekly digest"
+}

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { assertSameOrigin, handleApi } from "@/server/http";
-import { requireViewer } from "@/server/auth/viewer";
-import { storeImage, type UploadPurpose } from "@/server/uploads";
+import { assertSameOrigin, handleApi, readFormDataWithLimit } from "@/server/http";
+import { requireVerifiedViewer } from "@/server/auth/viewer";
+import { storeImage, uploadBodyLimitBytes, uploadTooLargeMessage, type UploadPurpose } from "@/server/uploads";
 import { mediaUrl } from "@/lib/media";
 import { ValidationError } from "@/server/errors";
 
@@ -11,8 +11,9 @@ const PURPOSES = new Set<UploadPurpose>(["avatar", "cover", "logo", "gallery", "
 export async function POST(req: NextRequest) {
   return handleApi(async () => {
     assertSameOrigin(req);
-    const viewer = await requireViewer();
-    const form = await req.formData();
+    const viewer = await requireVerifiedViewer();
+    // Bounded before parsing: an oversized body is rejected from its Content-Length or as it streams in.
+    const form = await readFormDataWithLimit(req, uploadBodyLimitBytes(), uploadTooLargeMessage());
     const file = form.get("file");
     const purpose = String(form.get("purpose") ?? "") as UploadPurpose;
     if (!PURPOSES.has(purpose)) throw new ValidationError("Unknown upload type.");

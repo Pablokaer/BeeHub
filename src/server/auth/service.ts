@@ -8,10 +8,13 @@ import { audit } from "../audit";
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError, isUniqueViolation } from "../errors";
 import { getDummyHash, hashPassword, randomToken, sha256, verifyPassword } from "../security/crypto";
 import { RATE_RULES, backoffLimit, rateLimit, resetRateLimit } from "../security/rate-limit";
+import { requireChallenge } from "../security/turnstile";
+import { assertPasswordNotBreached } from "../security/pwned-passwords";
 import { cancelQueuedEmails, queueEmail } from "../mail/outbox";
 import { flushInlineJobs } from "../jobs/queue";
 import { logger } from "../logger";
 import { assertHandleAvailable } from "../handles";
+import { recordFunnelEvent } from "../funnel";
 import { eraseMedia, eraseTraces, releaseEngagement } from "./erasure";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { MINIMUM_AGE, PRIVACY_VERSION, TERMS_VERSION, hasAcceptedCurrentTerms } from "@/lib/legal";
@@ -86,6 +89,8 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
   // Without a trusted client address, fall back to a much larger site-wide budget.
   if (ctx.ip) await rateLimit("signup", ctx.ip);
   else await rateLimit("signup", "*", RATE_RULES.signupGlobal);
+  await requireChallenge("signup", ctx);
+  await assertPasswordNotBreached(raw.password);
   const email = raw.email.trim().toLowerCase();
   const chosen = raw.username?.trim().toLowerCase();
   const passwordHash = await hashPassword(raw.password);
@@ -125,6 +130,7 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
         return u;
       });
       await audit({ actorId: user.id, action: "auth.signup", entityType: "User", entityId: user.id, ip: ctx.ip });
+      await recordFunnelEvent(user.id, "SIGNUP");
       await flushInlineJobs();
       return user;
     } catch (e) {
@@ -168,11 +174,19 @@ export async function isNewAccount(userId: string) {
 
 /** Per-account login backoff: 30s after the free attempts, doubling up to 1 hour. */
 const LOGIN_BACKOFF = { baseSec: 30, maxSec: 60 * 60 };
+/**
+ * Failed sign-ins from one address for one account (within the `login` window) before the bot
+ * challenge is required. The `login` counter is cleared by a successful sign-in, so it counts failures.
+ */
+export const LOGIN_FAILURES_BEFORE_CHALLENGE = 3;
 
 export async function authenticate(email: string, password: string, ctx: RequestContext = {}) {
   const account = email.trim().toLowerCase();
   const subject = `${account}|${ctx.ip ?? "unknown"}`;
-  await rateLimit("login", subject);
+  const attempts = await rateLimit("login", subject);
+  // Checked before the account backoff, so unsolved attempts don't add to the owner's backoff. Depends
+  // only on the typed address and the client address, so it reveals nothing about the account.
+  if (attempts > LOGIN_FAILURES_BEFORE_CHALLENGE) await requireChallenge("login", ctx);
   // Keyed on the address (not the user) so unknown emails behave the same; no IP involved.
   const remaining = await backoffLimit("loginAccount", account, LOGIN_BACKOFF).catch((e: unknown) => {
     if (e instanceof RateLimitError) logger.warn("auth.login_throttled", { emailHash: sha256(account) });
@@ -367,6 +381,30 @@ export async function revokeOtherSessions(userId: string, keepSessionId: string 
   await tx.session.deleteMany({ where: { userId, ...(keepSessionId ? { id: { not: keepSessionId } } : {}) } });
 }
 
+/**
+ * Signs every member out, staff included: the incident-response "sign out everyone" step
+ * (docs/ops/incident-response.md). Run it from the CLI (`npm run security:sign-out-everyone`), never
+ * from a request: it is meant to work when the app's own admin surface may be compromised.
+ * Deletes every session and writes one audit entry (`auth.sessions_revoked_all`, no actor, with
+ * the count, the reason and the operator) in the same transaction. Returns the number deleted.
+ */
+export async function revokeAllSessions(opts: { reason: string; operator: string }) {
+  const reason = opts.reason.trim().slice(0, 500);
+  const operator = opts.operator.trim().slice(0, 100);
+  if (!reason) throw new ValidationError("Give a reason; it goes into the audit log.");
+  if (!operator) throw new ValidationError("Say who is running this; it goes into the audit log.");
+  const count = await db.$transaction(async (tx) => {
+    const { count } = await tx.session.deleteMany({});
+    await audit(
+      { actorId: null, action: "auth.sessions_revoked_all", entityType: "Session", metadata: { count, reason, operator }, requestId: null, userAgent: null },
+      tx,
+    );
+    return count;
+  });
+  logger.warn("auth.sessions_revoked_all", { count, operator });
+  return count;
+}
+
 // ───────────── Email verification ─────────────
 
 /**
@@ -406,6 +444,7 @@ export async function verifyEmail(token: string) {
     await tx.user.update({ where: { id: record.userId }, data: { emailVerifiedAt: new Date() } });
   });
   await audit({ actorId: record.userId, action: "auth.email_verified", entityType: "User", entityId: record.userId });
+  await recordFunnelEvent(record.userId, "EMAIL_VERIFIED");
   return record.userId;
 }
 
@@ -416,6 +455,7 @@ export async function requestPasswordReset(rawEmail: string, ctx: RequestContext
   const email = rawEmail.trim().toLowerCase();
   if (ctx.ip) await rateLimit("passwordReset", `${email}|${ctx.ip}`);
   else await rateLimit("passwordReset", `${email}|*`, RATE_RULES.passwordResetAddress);
+  await requireChallenge("password-reset", ctx);
   const user = await db.user.findUnique({ where: { email }, select: { id: true, status: true } });
   if (!user || user.status === "DELETED" || user.status === "SUSPENDED") return;
   const queued = await db.$transaction(async (tx) => {
@@ -438,6 +478,7 @@ export async function resetPassword(token: string, password: string, ctx: Reques
   if (!record || record.type !== "PASSWORD_RESET" || record.usedAt || record.expiresAt < new Date()) {
     throw new ValidationError("This reset link is invalid or has expired. Request a new one.");
   }
+  await assertPasswordNotBreached(password);
   const passwordHash = await hashPassword(password);
   // Resetting via an emailed link also proves ownership of the address.
   const user = await db.$transaction(async (tx) => {
@@ -464,6 +505,7 @@ export async function resetPassword(token: string, password: string, ctx: Reques
   await resetRateLimit("loginAccount", user.email);
   await resetRateLimit("twoFactor", user.id);
   await audit({ actorId: user.id, action: "auth.password_reset", entityType: "User", entityId: user.id, ip: ctx.ip });
+  await recordFunnelEvent(user.id, "EMAIL_VERIFIED"); // the emailed link verified the address
   await flushInlineJobs();
   return user;
 }
@@ -475,6 +517,7 @@ export async function resetPassword(token: string, password: string, ctx: Reques
 export async function changePassword(actor: Actor, currentPassword: string, password: string, keepSessionId: string | null) {
   await rateLimit("login", `change-password|${actor.id}`);
   await requirePassword(actor, currentPassword);
+  await assertPasswordNotBreached(password);
   const passwordHash = await hashPassword(password);
   const user = await db.$transaction(async (tx) => {
     await lockCredentials(tx, actor.id);
@@ -808,6 +851,7 @@ export async function eraseAccount(userId: string, now = new Date()) {
     await tx.twoFactor.deleteMany({ where: { userId } });
     await tx.recoveryCode.deleteMany({ where: { userId } });
     await tx.notificationPreference.deleteMany({ where: { userId } });
+    await tx.funnelEvent.deleteMany({ where: { userId } });
     await tx.profile.deleteMany({ where: { userId } });
     await tx.handle.deleteMany({ where: { userId } });
     const { email } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });

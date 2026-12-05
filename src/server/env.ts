@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { allowedOriginsProblem, decodeEncryptionKey, productionSecurityProblem, twoFactorPreviousKeyProblem } from "./env-secrets";
+import { allowedOriginsProblem, decodeEncryptionKey, productionSecurityProblem, signingSecretProblem, twoFactorPreviousKeyProblem } from "./env-secrets";
 
 const bool = z
   .string()
@@ -23,6 +23,17 @@ export function originOf(url: string): string | null {
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
+  // Whether search engines may index this deployment. Set it to false on staging and previews: robots.txt
+  // then disallows everything, the sitemap is empty and every page answers `X-Robots-Tag: noindex`.
+  // Parsed exactly like deploy/Caddyfile and the compose default read it, so the app and Caddy never disagree:
+  // unset or empty means true, the literal `false` means false, and anything else fails at startup.
+  SITE_INDEXABLE: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z
+      .enum(["true", "false"], { message: "must be true or false (lower case, as deploy/Caddyfile matches it)" })
+      .optional()
+      .transform((v) => v !== "false"),
+  ),
   // Extra origins (comma-separated, e.g. preview deployments) accepted by the CSRF origin check besides APP_URL.
   ALLOWED_ORIGINS: z
     .string()
@@ -71,10 +82,15 @@ const schema = z.object({
   MAIL_STORE_BODIES: bool.default(false),
   // Bearer token for POST /api/webhooks/email-events (bounces and complaints). Empty disables the endpoint.
   EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
+  // Standard Webhooks signing secret (`whsec_...`) of a provider that signs its bounce/complaint webhooks
+  // (POST /api/webhooks/email-events/resend). Empty disables those endpoints.
+  EMAIL_WEBHOOK_SIGNING_SECRET: z.string().optional().default(""),
   UPLOAD_DIR: z.string().default("./storage/uploads"),
   UPLOAD_MAX_MB: z.coerce.number().positive().max(20).default(5),
   // Image storage per member (the re-encoded files they own, attached or not); 0 disables the limit.
   UPLOAD_QUOTA_MB: z.coerce.number().min(0).default(200),
+  // Number of images per member (attached or not); 0 disables the limit.
+  UPLOAD_QUOTA_FILES: z.coerce.number().int().min(0).default(1000),
   // Where uploaded media is stored: "local" (UPLOAD_DIR) or "s3" (any S3-compatible bucket; see README).
   STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   S3_BUCKET: z.string().optional().default(""),
@@ -108,6 +124,11 @@ const schema = z.object({
   JOBS_INLINE: bool.default(false),
   // Reverse proxies in front of the app that append to X-Forwarded-For; 0 ignores the header.
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+  // Cloudflare Turnstile bot challenge (signup, password reset, repeated failed logins). On only when both are set.
+  TURNSTILE_SITE_KEY: z.string().optional().default(""),
+  TURNSTILE_SECRET_KEY: z.string().optional().default(""),
+  // Reject passwords found in the Have I Been Pwned corpus (k-anonymity range lookup; fails open).
+  PWNED_PASSWORDS_CHECK: bool.default(true),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -139,6 +160,8 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
   }
   const previousKey = twoFactorPreviousKeyProblem(data.TWO_FACTOR_ENCRYPTION_KEY, data.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS);
   if (previousKey) throw new Error(`Invalid environment configuration: ${previousKey}`);
+  const signing = signingSecretProblem(data.EMAIL_WEBHOOK_SIGNING_SECRET);
+  if (signing) throw new Error(`Invalid environment configuration: ${signing}`);
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
     // Missing https, placeholder or short secrets (src/server/env-secrets.ts; docs/PRODUCTION.md).
@@ -149,6 +172,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     }
     if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
       throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
+    }
+    if (!data.TURNSTILE_SITE_KEY.trim() !== !data.TURNSTILE_SECRET_KEY.trim()) {
+      throw new Error("Invalid environment configuration: set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to turn on the bot challenge, or neither to leave it off");
     }
     if (data.MAIL_STORE_BODIES) {
       throw new Error("Invalid environment configuration: MAIL_STORE_BODIES is for local development only; it stores live verification and reset links in the database");

@@ -5,13 +5,14 @@ import Link from "next/link";
 import { MailCheck } from "lucide-react";
 import { ActionForm, Checkbox, Field, Input, SubmitButton } from "@/components/ui/form";
 import { signupAction } from "@/app/actions/auth";
+import { BotChallenge } from "@/components/bot-challenge";
 import { MINIMUM_AGE } from "@/lib/legal";
 
 /**
  * Core credentials only; links and other details are added on the profile setup page. The answer is
  * the same whether or not the address is registered, so it is shown in place of the form.
  */
-export function SignupForm() {
+export function SignupForm({ challengeSiteKey }: { challengeSiteKey: string | null }) {
   const [sent, setSent] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // The form is replaced by the panel: move focus to it so keyboard and screen-reader users follow.
@@ -49,6 +50,7 @@ export function SignupForm() {
       </Field>
       {/* Age attestation (LAUNCH-11): required, checked again by signupSchema and signup(). */}
       <Checkbox name="ageConfirmed" label={`I am at least ${MINIMUM_AGE} years old`} required />
+      <BotChallenge siteKey={challengeSiteKey} action="signup" />
       <SubmitButton pendingLabel="Creating account…">Create account</SubmitButton>
       <p className="text-center text-xs text-muted">
         By creating an account you agree to the{" "}

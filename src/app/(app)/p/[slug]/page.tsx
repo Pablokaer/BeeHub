@@ -6,7 +6,7 @@ import { Code2, Globe, Lock, Plus, Settings } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { PersonLink } from "@/components/person-link";
 import { personHref, personName } from "@/lib/people";
-import { getProjectPage } from "@/server/projects";
+import { canViewProject, getProjectPage } from "@/server/projects";
 import { listPostsFor } from "@/server/posts";
 import { listPublishIdentities, hasRank } from "@/server/authz";
 import type { Viewer } from "@/server/auth/types";
@@ -25,6 +25,7 @@ import { FollowButton } from "@/components/follow-button";
 import { PartnershipRequest } from "@/components/partnership-request";
 import { PartnerList } from "@/components/partner-list";
 import { ReportButton } from "@/components/report-dialog";
+import { entityMetadata, excerpt, NOINDEX } from "@/lib/seo";
 
 // Shared by generateMetadata and the page, so the project loads once per request.
 const loadProject = cache(getProjectPage);
@@ -32,7 +33,17 @@ const loadProject = cache(getProjectPage);
 export async function generateMetadata({ params }: PageProps<"/p/[slug]">): Promise<Metadata> {
   const { slug } = await params;
   const data = await loadProject(await getViewer(), decodeURIComponent(slug));
-  return { title: data?.project.name ?? "Project" };
+  if (!data) return { title: "Project", robots: NOINDEX };
+  const p = data.project;
+  return entityMetadata({
+    title: p.name,
+    description: excerpt(`${p.summary} · ${projectStageLabels[p.stage]} ${projectCategoryLabels[p.category]} project`),
+    path: `/p/${encodeURIComponent(p.slug)}`,
+    // Indexed only when an anonymous visitor could open it (private, archived and removed projects are
+    // not), and like the sitemap (publicProjectWhere) only while its organization, if any, is active.
+    indexable: canViewProject(null, p, null) && (!p.organization || p.organization.status === "ACTIVE"),
+    image: "segment",
+  });
 }
 
 export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {

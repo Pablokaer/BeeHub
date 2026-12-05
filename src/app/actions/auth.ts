@@ -4,6 +4,7 @@ import { safeRedirect } from "@/lib/safe-redirect";
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
+import { CHALLENGE_FIELD } from "@/lib/challenge";
 import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema, twoFactorCodeSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
 import { authenticate, cancelAccountDeletion, confirmEmailChange, isNewAccount, requestPasswordReset, resendVerification, resetPassword, revertEmailChange, signup, verifyEmail } from "@/server/auth/service";
@@ -13,12 +14,18 @@ import {
   clearLoginChallengeCookie, endSession, getLoginChallengeToken, getRequestContext, getSessionToken, getViewer, requireViewer, setLoginChallengeCookie, startSession,
 } from "@/server/auth/viewer";
 
+/** Request context plus the bot-challenge token the form submitted (if any). */
+async function contextWithChallenge(formData: FormData) {
+  const token = formData.get(CHALLENGE_FIELD);
+  return { ...(await getRequestContext()), challengeToken: typeof token === "string" ? token : null };
+}
+
 export async function signupAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const input = parseForm(signupSchema, formData);
     // The same answer whether or not the address was already registered (no account enumeration): a
     // new account gets a confirmation link, an existing holder an email saying someone tried to sign up.
-    await signup(input, await getRequestContext());
+    await signup(input, await contextWithChallenge(formData));
     return { ok: true, message: `Check your inbox: we sent an email to ${input.email.trim().toLowerCase()} with the next step.` };
   });
 }
@@ -26,7 +33,7 @@ export async function signupAction(_prev: ActionState, formData: FormData): Prom
 export async function loginAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const input = parseForm(loginSchema, formData);
-    const { user, twoFactorChallenge } = await authenticate(input.email, input.password, await getRequestContext());
+    const { user, twoFactorChallenge } = await authenticate(input.email, input.password, await contextWithChallenge(formData));
     const next = safeRedirect(formData.get("next"));
     if (twoFactorChallenge) {
       await setLoginChallengeCookie(twoFactorChallenge.token, twoFactorChallenge.expiresAt);
@@ -58,7 +65,7 @@ export async function logoutAction(): Promise<void> {
 export async function forgotPasswordAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const input = parseForm(forgotPasswordSchema, formData);
-    await requestPasswordReset(input.email, await getRequestContext());
+    await requestPasswordReset(input.email, await contextWithChallenge(formData));
     return { ok: true, message: "If an account exists for that email, a reset link is on its way." };
   });
 }

@@ -102,3 +102,5 @@ export const errorsTotal = counter("beehub_errors_total", "Unhandled errors by s
 export const jobsTotal = counter("beehub_jobs_total", "Background jobs run by this process, by type and outcome (done, failed, dead).");
 export const jobDuration = histogram("beehub_job_duration_seconds", "Duration of background jobs run by this process.", [0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60, 300]);
 export const dbQueryDuration = histogram("beehub_db_query_duration_seconds", "Duration of database queries (when METRICS_TOKEN is set).");
+/** CSP violation reports received at /api/csp-report, by effective directive and disposition (enforce, report). */
+export const cspViolationsTotal = counter("beehub_csp_violations_total", "Content Security Policy violations reported by browsers, by directive and disposition.");
