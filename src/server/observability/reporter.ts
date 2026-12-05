@@ -1,15 +1,16 @@
 import "server-only";
-import { REDACT_MAX_INPUT, redactSecrets } from "../security/redact";
+import { REDACT_MAX_INPUT } from "../security/redact";
+import { scrubText } from "../security/log-redact";
 import { currentContext } from "./context";
 import { errorsTotal } from "./metrics";
 
 /** Where an unhandled error was caught. */
-export type ErrorSource = "api" | "action" | "render" | "job" | "scheduler" | "worker";
+export type ErrorSource = "api" | "action" | "render" | "job" | "scheduler" | "worker" | "client";
 
 /**
- * What a reporter receives: already scrubbed. The message and stack have URLs, addresses and token
- * parameters stripped (as in Job.lastError), tags are short primitives, and no request body, cookie,
- * header or user data is included.
+ * What a reporter receives: already scrubbed. The message and stack go through the log scrubber
+ * (`scrubText`, OPS-04: URLs, addresses, token/code/key parameters, bearer tokens, JWTs and public IPs
+ * stripped), tags are short primitives, and no request body, cookie, header or user data is included.
  */
 export type ErrorReport = {
   source: ErrorSource;
@@ -18,25 +19,37 @@ export type ErrorReport = {
   error: { name: string; message: string; stack?: string; digest?: string };
   requestId?: string;
   jobId?: string;
+  /** The build that failed (`APP_RELEASE`, e.g. the git SHA), when the deployment sets it. */
+  release?: string;
   tags: Record<string, string | number | boolean>;
 };
 
-/** An error tracker adapter (Sentry, Bugsnag, a webhook...). Called for every unhandled error. */
+/**
+ * An error tracker adapter (the built-in log/OpenTelemetry one, Sentry, a webhook...). Called for
+ * every unhandled error. It should queue and return quickly: request handlers await it.
+ */
 export type ErrorReporter = { report(report: ErrorReport): void | Promise<void> };
 
-const noop: ErrorReporter = { report: () => undefined };
+/** The default until an adapter is installed (src/server/observability/reporters.ts): drops the report. */
+export const noopReporter: ErrorReporter = { report: () => undefined };
 
 const globalForReporter = globalThis as unknown as { __errorReporter?: ErrorReporter };
 
 /**
- * Installs the error tracker (null restores the default no-op). Call it from `register()` in
- * src/instrumentation.ts for the web process and at the top of scripts/worker.ts for the worker.
+ * Installs the error tracker (null restores the default no-op). `installErrorReporter`
+ * (reporters.ts) calls it from `register()` in src/instrumentation.ts and at the top of scripts/worker.ts.
  */
 export function setErrorReporter(reporter: ErrorReporter | null) {
-  globalForReporter.__errorReporter = reporter ?? noop;
+  globalForReporter.__errorReporter = reporter ?? noopReporter;
 }
 
-const scrub = (text: string, max: number) => redactSecrets(text.slice(0, REDACT_MAX_INPUT)).slice(0, max);
+const scrub = (text: string, max: number) => scrubText(text.slice(0, REDACT_MAX_INPUT)).slice(0, max);
+
+/** `APP_RELEASE` when it looks like a version or commit id; anything else is ignored. */
+export function currentRelease(value = process.env.APP_RELEASE): string | undefined {
+  const v = value?.trim();
+  return v && /^[A-Za-z0-9._+-]{1,64}$/.test(v) ? v : undefined;
+}
 
 export function scrubError(err: unknown): ErrorReport["error"] {
   const e = err instanceof Error ? err : null;
@@ -69,9 +82,10 @@ export async function reportError(err: unknown, info: { source: ErrorSource; eve
       error: scrubError(err),
       ...(ctx.requestId ? { requestId: ctx.requestId } : {}),
       ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
+      ...(currentRelease() ? { release: currentRelease() } : {}),
       tags,
     };
-    await (globalForReporter.__errorReporter ?? noop).report(report);
+    await (globalForReporter.__errorReporter ?? noopReporter).report(report);
   } catch {
     // The failure itself is already logged by the caller.
   }

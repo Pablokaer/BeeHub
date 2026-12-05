@@ -66,6 +66,8 @@ export default defineConfig({
       // server.js changes into .next/standalone, so a relative path would land there.
       UPLOAD_DIR: path.resolve("storage/e2e-uploads"),
       LOG_LEVEL: "warn",
+      // No calls to Have I Been Pwned from tests (the bot challenge stays off: no Turnstile keys).
+      PWNED_PASSWORDS_CHECK: "false",
       // Test-only: turns on /e2e-error and /e2e-auth-error, pages that fail to render on the server, for
       // tests/e2e/error-boundaries.spec.ts. Never set it on a real deployment (they are 404s without it).
       E2E_ERROR_ROUTES: "1",

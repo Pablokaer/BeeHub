@@ -16,10 +16,13 @@ With `NODE_ENV=production` (the Docker image sets it), the app server and the wo
 | `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` | Empty except during a rotation. When set: a well-formed 32-byte key (checked in every environment), not a placeholder, different from `TWO_FACTOR_ENCRYPTION_KEY`, which must be set too. Only read, never used to encrypt. |
 | `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: the address on `/contact` and in security emails, where the contact form forwards messages. `SUPPORT_EMAIL`, `ABUSE_EMAIL`, `PRIVACY_EMAIL` and `SECURITY_EMAIL` (the last three optional, falling back to `SUPPORT_EMAIL`) must be real addresses, not `example.com`, `*.local`, ... |
 | `SMTP_URL`, `MAIL_FROM` | Required unless `MAIL_TRANSPORT=log`. `MAIL_FROM` must be a real address, not `example.com`, `*.local`, `*.test`, ... See [Production email](../README.md#production-email). |
+| `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: a real address members can write to (the `Reply-To` of every email and the "contact support" address), not `example.com`, `*.local`, ... |
+| `UNSUBSCRIBE_SECRET` | Required unless `MAIL_TRANSPORT=log`; when set, at least 32 characters and not a placeholder. Signs the one-click unsubscribe links of notification digests (RFC 8058). Rotating it breaks the links in digests already sent. |
 | `TRUSTED_PROXY_HOPS` | Must be set explicitly (`0` when no proxy appends `X-Forwarded-For`). |
 | `MAIL_STORE_BODIES` | Must not be on: it stores live verification and reset links in the outbox (local development only). |
 | `STORAGE_DRIVER=s3` | Needs `S3_BUCKET` and `S3_REGION`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` both set or both empty (the AWS SDK default credential chain). |
 | `S3_SECRET_ACCESS_KEY` | When set: not a placeholder (`minioadmin`, `your-...`, an example key, ...). No length rule, because providers issue keys of different lengths. |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Both set (bot challenge on) or both empty (off). The secret must not be a placeholder or one of Cloudflare's published test keys (`1x0000…AA` always passes). |
 | `CSP_REPORT_ONLY` | `true`, `false` or empty. Anything else is refused, because only `true` switches to report-only and a typo would silently change the policy mode. `true` is allowed for the staged rollout. |
 | `DATABASE_URL` | Always required. |
 | `DATABASE_POOL_MAX`, `DATABASE_*_TIMEOUT_MS` | Checked in every environment: pool size 1 to 100, timeouts whole milliseconds (0 leaves the server default). |
@@ -75,10 +78,11 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 4. **(human)** Configure email: provider, verified domain, SPF/DKIM/DMARC, `SMTP_URL`, `MAIL_FROM` ([Production email](../README.md#production-email)). Do not set `MAIL_TRANSPORT`.
 5. **(human)** Set `SUPPORT_EMAIL` (and, if they differ, `ABUSE_EMAIL`, `PRIVACY_EMAIL`, `SECURITY_EMAIL`) to monitored mailboxes, and make sure the staff who answer them know the [account recovery runbook](ops/account-recovery.md).
 6. Point the provider's bounce and complaint notifications at its native endpoint (`/api/webhooks/email-events/postmark` with `EMAIL_WEBHOOK_SECRET`, or `/api/webhooks/email-events/resend` with `EMAIL_WEBHOOK_SIGNING_SECRET`), or relay them to the generic `POST /api/webhooks/email-events`. README "Production email" has the step-by-step setup.
+   Generate `UNSUBSCRIBE_SECRET` (`openssl rand -base64 32`); check that the provider's DKIM signature covers `List-Unsubscribe` and `List-Unsubscribe-Post`.
 7. Run the worker image (`ghcr.io/<owner>/beehub-worker:sha-<short>`, the same tag as the app; `npm run worker` outside Docker) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
 8. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
 9. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
-10. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
+10. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests. Leave `SITE_INDEXABLE` unset (indexable) in production; set `SITE_INDEXABLE=false` on staging and previews.
 11. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
 12. **(human)** First admin. Sign up through the app with the operator's address and verify it, then run the bootstrap bundled in the deployed worker image (`dist/admin-bootstrap.cjs`; the image has no sources or `tsx`, so not `npm run admin:bootstrap`), with the app's environment and `DATABASE_URL` (the app role, not the migration role). On the VPS stack ([vps.md](deploy/vps.md#9-create-the-first-admin)):
     ```

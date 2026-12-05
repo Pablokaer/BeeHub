@@ -8,7 +8,7 @@ import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { recordFunnelEvent } from "./funnel";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
-import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedWithAny } from "./authz";
+import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, projectRoleHolders, resolveActingAs, isBlockedWithAny } from "./authz";
 import { setOpportunityTags, TagUsageChanges } from "./tags";
 import { invalidateOpportunityMatchScores } from "./match-scores";
 import { explainMatch } from "./matching";
@@ -71,8 +71,7 @@ export async function assertCanManageOpportunity(actor: Actor, opportunityId: st
 /** Owners of an opportunity who should hear about applications. */
 export async function opportunityManagers(o: OpportunityOwnerRef, tx: Tx = db): Promise<string[]> {
   if (o.projectId) {
-    const rows = await tx.projectMember.findMany({ where: { projectId: o.projectId, role: { in: ["OWNER", "ADMIN", "EDITOR"] } }, select: { userId: true } });
-    return rows.map((r) => r.userId);
+    return projectRoleHolders(o.projectId, ["OWNER", "ADMIN", "EDITOR"], tx);
   }
   if (o.organizationId) {
     const rows = await tx.organizationMember.findMany({ where: { organizationId: o.organizationId, role: { in: ["OWNER", "ADMIN", "EDITOR"] } }, select: { userId: true } });

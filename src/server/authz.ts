@@ -47,7 +47,14 @@ export async function getOrgRole(userId: string | null | undefined, organization
   return m?.role ?? null;
 }
 
-/** Effective project role: direct membership, or delegated from the owning organization (capped at ADMIN). */
+/** Project role an org role delegates on the org's projects. The organization owns them. */
+const ORG_DELEGATION: Record<MemberRole, MemberRole | null> = { OWNER: "OWNER", ADMIN: "OWNER", EDITOR: "EDITOR", MEMBER: null };
+
+/**
+ * Effective project role: direct membership, or delegated from the owning organization.
+ * An organization owns its projects: org OWNER/ADMIN act as project OWNER, and org
+ * projects carry no direct OWNER (see createProject / updateProject).
+ */
 export async function getProjectRole(userId: string | null | undefined, projectId: string, tx: Tx = db): Promise<MemberRole | null> {
   if (!userId) return null;
   const project = await tx.project.findUnique({
@@ -62,10 +69,28 @@ export async function getProjectRole(userId: string | null | undefined, projectI
   let delegated: MemberRole | null = null;
   if (project.organizationId) {
     const orgRole = await getOrgRole(userId, project.organizationId, tx);
-    if (orgRole === "OWNER" || orgRole === "ADMIN") delegated = "ADMIN";
-    else if (orgRole === "EDITOR") delegated = "EDITOR";
+    delegated = orgRole ? ORG_DELEGATION[orgRole] : null;
   }
   return maxRole(direct, delegated);
+}
+
+/** Users whose effective project role (direct or delegated from the org) is one of `roles`. */
+export async function projectRoleHolders(projectId: string, roles: MemberRole[], tx: Tx = db): Promise<string[]> {
+  const project = await tx.project.findUnique({
+    where: { id: projectId },
+    select: { organizationId: true, members: { where: { role: { in: roles } }, select: { userId: true } } },
+  });
+  if (!project) return [];
+  const ids = project.members.map((m) => m.userId);
+  if (project.organizationId) {
+    const orgRoles = (Object.keys(ORG_DELEGATION) as MemberRole[]).filter((r) => {
+      const d = ORG_DELEGATION[r];
+      return d !== null && roles.includes(d);
+    });
+    const rows = await tx.organizationMember.findMany({ where: { organizationId: project.organizationId, role: { in: orgRoles } }, select: { userId: true } });
+    ids.push(...rows.map((r) => r.userId));
+  }
+  return [...new Set(ids)];
 }
 
 export async function assertProjectPermission(actor: Actor, projectId: string, perm: ProjectPermission, tx: Tx = db) {

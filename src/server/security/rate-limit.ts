@@ -61,13 +61,22 @@ export const RATE_RULES = {
   limitedConnectionRequest: { limit: 10, windowSec: 24 * 60 * 60 },
   // New conversations with members who aren't connections.
   limitedConversation: { limit: 5, windowSec: 24 * 60 * 60 },
+  // Browser error reports (POST /api/client-errors), per hashed client address; each page load sends
+  // at most 10. The site-wide budget applies when the address is unknown (no trusted proxy).
+  clientError: { limit: 30, windowSec: 10 * 60 },
+  clientErrorGlobal: { limit: 300, windowSec: 10 * 60 },
+  // CSP violation reports (POST /api/csp-report), per client address; one page view can trigger several.
+  cspReport: { limit: 60, windowSec: 10 * 60 },
+  // Site-wide cap used when the client address is unknown (no trusted proxy).
+  cspReportGlobal: { limit: 600, windowSec: 10 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;
 
 /**
  * Fixed-window counter stored in Postgres, so limits hold across server instances.
- * Returns the remaining budget; throws RateLimitError once the limit is exceeded.
+ * Returns the number of attempts in the current window, this one included; throws RateLimitError
+ * once the limit is exceeded.
  */
 export async function rateLimit(name: RateRuleName, subject: string, baseRule: RateRule = RATE_RULES[name]) {
   const rule = scaled(baseRule);
@@ -83,7 +92,7 @@ export async function rateLimit(name: RateRuleName, subject: string, baseRule: R
     RETURNING "count"`;
   const count = Number(rows[0]?.count ?? 1);
   if (count > rule.limit) throw new RateLimitError();
-  return rule.limit - count;
+  return count;
 }
 
 /** Load/E2E test environments can scale limits up (never down) via RATE_LIMIT_MULTIPLIER. */

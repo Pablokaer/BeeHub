@@ -1,6 +1,7 @@
 import "server-only";
-import { siteConfig } from "@/lib/constants";
-import { env } from "../env";
+import type { NotificationType } from "@/generated/prisma/enums";
+import { notificationTypeLabels, siteConfig } from "@/lib/constants";
+import { env, supportEmail } from "../env";
 
 const url = (path: string) => new URL(path, env().APP_URL).toString();
 
@@ -90,12 +91,22 @@ If it wasn't you, you can ignore this email.
   };
 }
 
-export function notificationDigestTemplate(name: string, items: { text: string; href: string }[]) {
+/** Unsubscribe links of a digest: every notification email, and one per category the digest contains. */
+export type DigestUnsubscribe = { all: string; categories: { type: NotificationType; url: string }[] };
+
+export function notificationDigestTemplate(name: string, items: { text: string; href: string }[], unsubscribe: DigestUnsubscribe) {
   const lines = items.slice(0, 20).map((i) => `• ${i.text}\n  ${url(i.href)}`);
   const more = items.length > 20 ? `\n…and ${items.length - 20} more.` : "";
+  const perCategory = unsubscribe.categories.map((c) => `  ${notificationTypeLabels[c.type]}: ${c.url}`).join("\n");
   return {
     subject: `${items.length} new update${items.length === 1 ? "" : "s"} on ${siteConfig.name}`,
-    text: `Hi ${name},\n\n${lines.join("\n\n")}${more}\n\nManage email notifications: ${url("/settings/notifications")}\n`,
+    text:
+      `Hi ${name},\n\n${lines.join("\n\n")}${more}\n\n` +
+      `You get this summary because you turned on email for these notifications.\n` +
+      `Stop emails about one kind of update:\n${perCategory}\n` +
+      `Unsubscribe from all notification emails: ${unsubscribe.all}\n` +
+      `Manage email notifications: ${url("/settings/notifications")}\n` +
+      `Questions? Write to ${supportEmail()}\n`,
   };
 }
 
@@ -127,7 +138,7 @@ export function emailChangeNoticeTemplate(name: string, newEmail: string, token:
 export function emailChangeRevertedTemplate() {
   return {
     subject: `A ${siteConfig.name} account no longer uses this email`,
-    text: `Hi,\n\nThe owner of a ${siteConfig.name} account that was recently moved to this address used the link sent to its previous address to undo the change. This address is no longer linked to that account, and every session was signed out.\n\nIf you think this is a mistake, contact support: ${url("/contact")}\n`,
+    text: `Hi,\n\nThe owner of a ${siteConfig.name} account that was recently moved to this address used the link sent to its previous address to undo the change. This address is no longer linked to that account, and every session was signed out.\n\nIf you think this is a mistake, contact support at ${supportEmail()} or ${url("/contact")}.\n`,
   };
 }
 

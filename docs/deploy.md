@@ -104,6 +104,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `DATABASE_URL` | Required. Same database that migrations target (the app role; migrations may use `MIGRATION_DATABASE_URL`). |
 | `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size per process (default 10, 1 to 100) and connect, statement and idle-in-transaction timeouts. Keep (instances + workers) x pool size below the database's `max_connections`. |
 | `APP_URL` | Required: public `https://` base URL used in emails and links. Plain `http://` is refused except on localhost. |
+| `SITE_INDEXABLE` | Optional (default `true`; only `true` or `false`). Set `false` on staging and preview environments so search engines never index them (`robots.txt` disallows everything, empty sitemap, `X-Robots-Tag: noindex`). |
 | `TRUSTED_PROXY_HOPS` | Required: number of proxies that append `X-Forwarded-For`, or `0`. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Required with more than one instance; a stable 16, 24 or 32-byte base64 key (`openssl rand -base64 32`), passed at **build** time as the `server_actions_key` build secret. A placeholder or malformed key is refused. |
 | `CRON_SECRET` | Bearer token for the cron endpoints (`POST /api/cron/run-jobs` for hosts without a worker). Empty disables them; when set, at least 32 characters and not a placeholder. |
@@ -112,6 +113,8 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `SMTP_URL` | Required, for example `smtp://user:pass@host:587`, unless `MAIL_TRANSPORT=log` (test environments only). |
 | `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: a monitored address shown on `/contact` and in emails. Optional `ABUSE_EMAIL`, `PRIVACY_EMAIL`, `SECURITY_EMAIL` fall back to it. |
 | `MAIL_FROM` | Required: a real sender on your verified domain, for example `BeeHub <no-reply@your-domain>`; example and local domains are refused. |
+| `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: a real mailbox members can write to (`Reply-To` of every email, "contact support" in emails and pages). |
+| `UNSUBSCRIBE_SECRET` | Required unless `MAIL_TRANSPORT=log`: at least 32 characters (`openssl rand -base64 32`), not a placeholder. Signs the one-click unsubscribe links of notification digests; rotating it breaks links already sent. |
 | `MAIL_STORE_BODIES` | Leave unset: production refuses to start with it. |
 | `REQUIRE_EMAIL_VERIFICATION` | Default `true`; keep it on. |
 | `SESSION_TTL_DAYS` | Default 30. |
@@ -124,6 +127,8 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `LOG_LEVEL` | `debug`, `info` (default), `warn`, `error`. |
 | `METRICS_TOKEN` | Bearer token for `GET /api/metrics`. Empty disables it; when set, at least 32 characters and not a placeholder. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Optional OpenTelemetry tracing; off while the endpoint is empty. |
+| `ERROR_REPORTER` | Error reporter for the app and the worker: `otel` (default: `error.reported` log line, span exception, `beehub_error_reports_total`) or `none`. A vendor tracker is added as another name; see [OBSERVABILITY.md](OBSERVABILITY.md#plugging-in-an-error-tracker). |
+| `APP_RELEASE` | Optional build id (e.g. the git SHA) attached to every error report as `release`. |
 
 `NODE_ENV=production`, `PORT=3000`, `HOSTNAME=0.0.0.0` and `APP_VERSION` (the build's git sha, from the `GIT_SHA` build arg; not a secret, and only a hex sha is ever echoed) are set by the image. Do not set `SCRYPT_FAST` or `JOBS_INLINE` in production.
 
@@ -141,7 +146,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 
 Staging runs every release, migration included, before production: the **same images** (the `sha-` tag production will get), a **separate database**, a **separate domain** and a **mail sandbox**. On the chosen VPS host it is a second copy of the Compose stack on its own small server, set up like production with [`deploy/.env.staging.example`](../deploy/.env.staging.example) as its `.env.production`: see [deploy/vps.md, Staging](deploy/vps.md#staging). What sets it apart:
 
-- `SITE_INDEXABLE=false`: Caddy sends `X-Robots-Tag: noindex, nofollow` on every response and answers `/robots.txt` with `Disallow: /`, whatever the image does; the app reads the same switch for its own `robots.txt`, sitemap and header (#180). The staging release checks it after every deploy.
+- `SITE_INDEXABLE=false`: Caddy sends `X-Robots-Tag: noindex, nofollow` on every response and answers `/robots.txt` with `Disallow: /`, whatever the image does; the app reads the same switch for its own `robots.txt`, sitemap and header (#180). The staging release checks it after every deploy. Both layers on purpose: Caddy's rule holds even if a release ships a broken or older app, and the app's holds where there is no Caddy (a PaaS or preview deployment) and also empties `sitemap.xml`, which Caddy cannot know about. They read the same value the same way (unset or empty is `true`, only the literal `false` turns indexing off, any other value stops the app at startup), so they never disagree.
 - `COMPOSE_PROFILES=db,mailsandbox`: a bundled, disposable Postgres, and the Mailpit sandbox (`SMTP_URL=smtp://mailpit:1025`) that catches every e-mail, so staging never mails a real person. Its inbox is reachable only through an SSH tunnel.
 - Its own `APP_URL`/`DOMAIN`, its own secrets (`TWO_FACTOR_ENCRYPTION_KEY` and the rest; never copy production's) and its own GitHub `staging` environment secrets (`VPS_*`, `PUBLIC_URL`).
 - `ALLOWED_ORIGINS` (comma-separated `https` origins) for preview deployments that post to staging, if any.
@@ -197,5 +202,6 @@ The reason is required, and the reviewer approves it with the pull request: the 
 - [ ] Make the three GHCR packages readable by the host (read token or public).
 - [ ] Configure SMTP and run the worker image (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
+- [ ] Vulnerability disclosure: enable GitHub private vulnerability reporting (Settings → Code security), create the security mailbox and replace `security@<your-domain>` in [SECURITY.md](../SECURITY.md), add it as a `Contact: mailto:` line in `public/.well-known/security.txt`, and renew that file's `Expires` before it passes (a unit test fails once it has).
 - [ ] Create the first admin with `dist/admin-bootstrap.cjs` from the worker image (step 7) and enrol its two-factor authentication.
 - [ ] Staging: provision the small staging server and its domain from [deploy/vps.md, Staging](deploy/vps.md#staging), fill the `staging` environment's secrets, and confirm the first staging release passes its smoke and noindex checks.

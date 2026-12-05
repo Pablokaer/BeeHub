@@ -1,0 +1,7 @@
+# BeeHub vulnerability disclosure contact (RFC 9116).
+# Renew Expires before it passes (at most one year ahead). Once the security mailbox exists,
+# add it above the advisory link as: Contact: mailto:security@<your-domain>
+Contact: https://github.com/Pablokaer/BeeHub/security/advisories/new
+Expires: 2027-06-05T00:00:00.000Z
+Policy: https://github.com/Pablokaer/BeeHub/blob/main/SECURITY.md
+Preferred-Languages: en, pt

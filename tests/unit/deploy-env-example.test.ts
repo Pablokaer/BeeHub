@@ -52,7 +52,8 @@ describe("deploy/.env.production.example", () => {
       TWO_FACTOR_ENCRYPTION_KEY: KEY_32,
       SMTP_URL: "smtps://user:pass@smtp.provider.net:465",
       MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>",
-      SUPPORT_EMAIL: "support@mail.beehub.app",
+      SUPPORT_EMAIL: "support@beehub.app",
+      UNSUBSCRIBE_SECRET: "Vq3kP9xZr7LmN2bTy6HwC4dFs8JgE1aU",
     } as unknown as NodeJS.ProcessEnv;
     const env = parseEnv(filled);
     expect(env.APP_URL.startsWith("https://")).toBe(true);

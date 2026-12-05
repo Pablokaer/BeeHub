@@ -31,6 +31,17 @@ const optionalAddress = z
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().url().default("http://localhost:3000"),
+  // Whether search engines may index this deployment. Set it to false on staging and previews: robots.txt
+  // then disallows everything, the sitemap is empty and every page answers `X-Robots-Tag: noindex`.
+  // Parsed exactly like deploy/Caddyfile and the compose default read it, so the app and Caddy never disagree:
+  // unset or empty means true, the literal `false` means false, and anything else fails at startup.
+  SITE_INDEXABLE: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z
+      .enum(["true", "false"], { message: "must be true or false (lower case, as deploy/Caddyfile matches it)" })
+      .optional()
+      .transform((v) => v !== "false"),
+  ),
   // Extra origins (comma-separated, e.g. preview deployments) accepted by the CSRF origin check besides APP_URL.
   ALLOWED_ORIGINS: z
     .string()
@@ -77,10 +88,18 @@ const schema = z.object({
   // Local development only: keep the rendered body of sent emails in the outbox, for /dev/mailbox.
   // Verification and reset bodies hold live bearer links, so it is off by default and refused in production.
   MAIL_STORE_BODIES: bool.default(false),
-  // Where people reach the operator (src/lib/contact.ts, the /contact page, links in emails). SUPPORT_EMAIL is
-  // required in production (unless MAIL_TRANSPORT=log); the others fall back to it. The contact form forwards
-  // each message to the address of its category.
-  SUPPORT_EMAIL: optionalAddress,
+  // Address members can write to for help: Reply-To of every email, and the "contact support" address in
+  // emails and pages. Production requires a real address (not the local default) unless MAIL_TRANSPORT=log.
+  // An empty value (SUPPORT_EMAIL=) counts as unset.
+  SUPPORT_EMAIL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().email("SUPPORT_EMAIL must be an email address").default("support@collabhub.local"),
+  ),
+  // HMAC key for the one-click unsubscribe links in notification digests (src/server/mail/unsubscribe.ts).
+  // Production requires 32+ characters unless MAIL_TRANSPORT=log; development and test use a fixed public key.
+  UNSUBSCRIBE_SECRET: z.string().optional().default(""),
+  // Optional team addresses (src/lib/contact.ts, the /contact page). Each falls back to SUPPORT_EMAIL; the
+  // contact form forwards each message to the address of its category.
   ABUSE_EMAIL: optionalAddress,
   PRIVACY_EMAIL: optionalAddress,
   SECURITY_EMAIL: optionalAddress,
@@ -93,6 +112,8 @@ const schema = z.object({
   UPLOAD_MAX_MB: z.coerce.number().positive().max(20).default(5),
   // Image storage per member (the re-encoded files they own, attached or not); 0 disables the limit.
   UPLOAD_QUOTA_MB: z.coerce.number().min(0).default(200),
+  // Number of images per member (attached or not); 0 disables the limit.
+  UPLOAD_QUOTA_FILES: z.coerce.number().int().min(0).default(1000),
   // Where uploaded media is stored: "local" (UPLOAD_DIR) or "s3" (any S3-compatible bucket; see README).
   STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   S3_BUCKET: z.string().optional().default(""),
@@ -126,6 +147,11 @@ const schema = z.object({
   JOBS_INLINE: bool.default(false),
   // Reverse proxies in front of the app that append to X-Forwarded-For; 0 ignores the header.
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+  // Cloudflare Turnstile bot challenge (signup, password reset, repeated failed logins). On only when both are set.
+  TURNSTILE_SITE_KEY: z.string().optional().default(""),
+  TURNSTILE_SECRET_KEY: z.string().optional().default(""),
+  // Reject passwords found in the Have I Been Pwned corpus (k-anonymity range lookup; fails open).
+  PWNED_PASSWORDS_CHECK: bool.default(true),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -181,6 +207,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
       throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
     }
+    if (!data.TURNSTILE_SITE_KEY.trim() !== !data.TURNSTILE_SECRET_KEY.trim()) {
+      throw new Error("Invalid environment configuration: set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to turn on the bot challenge, or neither to leave it off");
+    }
     if (data.MAIL_STORE_BODIES) {
       throw new Error("Invalid environment configuration: MAIL_STORE_BODIES is for local development only; it stores live verification and reset links in the database");
     }
@@ -199,12 +228,17 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
       if (!addr || PLACEHOLDER_MAIL_DOMAINS.test(addr.split("@")[1]!)) {
         throw new Error("Invalid environment configuration: MAIL_FROM must be a real address on your verified sending domain in production, not the example or local default");
       }
-      // People who can't sign in, and non-members sending takedown notices, have no other way to reach you.
-      if (!data.SUPPORT_EMAIL) {
-        throw new Error("Invalid environment configuration: SUPPORT_EMAIL must be set in production (the address shown on /contact and in emails; MAIL_TRANSPORT=log exempts test environments)");
+      // Bulk-sender rules (RFC 8058 one-click unsubscribe) and a reachable support address.
+      // (productionSecurityProblem already refused a weak UNSUBSCRIBE_SECRET; here it must also be set.)
+      if (!data.UNSUBSCRIBE_SECRET.trim()) {
+        throw new Error("Invalid environment configuration: UNSUBSCRIBE_SECRET must be set in production; generate one with: openssl rand -base64 32");
+      }
+      if (!source.SUPPORT_EMAIL?.trim() || PLACEHOLDER_MAIL_DOMAINS.test(data.SUPPORT_EMAIL.split("@")[1]!)) {
+        throw new Error("Invalid environment configuration: SUPPORT_EMAIL must be set in production to a real address members can write to, not the example or local default");
       }
     }
-    const contact = contactAddressProblem(data);
+    // SUPPORT_EMAIL has a local default; only an address the operator actually set is checked here.
+    const contact = contactAddressProblem({ ...data, SUPPORT_EMAIL: source.SUPPORT_EMAIL?.trim() ? data.SUPPORT_EMAIL : "" });
     if (contact) throw new Error(`Invalid environment configuration: ${contact}`);
   }
   return data;
@@ -217,3 +251,6 @@ export function env(): Env {
 }
 
 export const isProduction = () => env().NODE_ENV === "production";
+
+/** The configured support address (SUPPORT_EMAIL), for "contact support" in emails and pages. */
+export const supportEmail = () => env().SUPPORT_EMAIL;

@@ -13,6 +13,8 @@ const prod = {
   TWO_FACTOR_ENCRYPTION_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 13 + 7) % 256)).toString("base64"),
   SMTP_URL: "smtps://u:p@smtp.provider.net:465",
   MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>",
+  // Fake test HMAC key, built at run time like the 2FA key above.
+  UNSUBSCRIBE_SECRET: Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 29 + 3) % 256)).toString("base64"),
 };
 const make = (extra: Record<string, string | undefined>) => ({ ...prod, ...extra }) as unknown as NodeJS.ProcessEnv;
 const dev = (extra: Record<string, string> = {}) => ({ DATABASE_URL: "postgresql://x", NODE_ENV: "development", ...extra }) as unknown as NodeJS.ProcessEnv;
@@ -37,14 +39,15 @@ describe("contact addresses", () => {
   });
 
   it.each(["SUPPORT_EMAIL", "ABUSE_EMAIL", "PRIVACY_EMAIL", "SECURITY_EMAIL"])("refuses a placeholder %s in production", (name) => {
-    expect(() => parseEnv(make({ SUPPORT_EMAIL: "help@beehub.app", [name]: "team@example.com" }))).toThrow(new RegExp(`${name} must be a real address`));
+    expect(() => parseEnv(make({ SUPPORT_EMAIL: "help@beehub.app", [name]: "team@example.com" }))).toThrow(new RegExp(`${name} must be (set in production to )?a real address`));
     expect(() => parseEnv(make({ MAIL_TRANSPORT: "log", SUPPORT_EMAIL: "help@beehub.app", [name]: "team@beehub.local" }))).toThrow(new RegExp(name));
   });
 
-  it("rejects malformed addresses in every environment and accepts empty ones", () => {
+  it("rejects malformed addresses in every environment; an empty SUPPORT_EMAIL takes the local default", () => {
     expect(() => parseEnv(dev({ SUPPORT_EMAIL: "not an address" }))).toThrow(/SUPPORT_EMAIL/);
     expect(() => parseEnv(dev({ ABUSE_EMAIL: "abuse@" }))).toThrow(/ABUSE_EMAIL/);
-    expect(parseEnv(dev({ SUPPORT_EMAIL: "  " })).SUPPORT_EMAIL).toBe("");
+    expect(parseEnv(dev({ SUPPORT_EMAIL: "  " })).SUPPORT_EMAIL).toBe("support@collabhub.local");
+    expect(parseEnv(dev({ ABUSE_EMAIL: "  " })).ABUSE_EMAIL).toBe("");
     expect(parseEnv(dev({ SUPPORT_EMAIL: "help@beehub.local" })).SUPPORT_EMAIL).toBe("help@beehub.local");
   });
 });

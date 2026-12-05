@@ -17,6 +17,9 @@ x-app-env: &app-env
   # refuses placeholders and values under 32 characters: openssl rand -base64 32
   CRON_SECRET: ${CRON_SECRET:-}
   EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET:-}
+  # Optional here (MAIL_TRANSPORT=log); a real deployment must set both (docs/PRODUCTION.md).
+  SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+  UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:-}
   EMAIL_WEBHOOK_SIGNING_SECRET: ${EMAIL_WEBHOOK_SIGNING_SECRET:-}
   # Shown on /contact; required by a real deployment (exempt here because of MAIL_TRANSPORT=log).
   SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}

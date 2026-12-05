@@ -299,7 +299,8 @@ const sections: LegalSection[] = [
         </p>
         <List>
           <li>
-            Images you uploaded (avatar, cover, post and project images) are detached from your account but the files are kept for <Fact value={R.mediaAfterDeletion} />.
+            Images you uploaded that an organization or project still shows (logos, covers, gallery images, images in its posts) stay with it, no longer linked to your
+            profile. Your other uploads, such as your avatar, cover and post images, are deleted: <Fact value={R.mediaAfterDeletion} />.
           </li>
           <li>Opportunities you published stay with the project or organization they belong to, no longer linked to your profile.</li>
           <li>Projects and organizations handed over to another admin, including the content you added to them, stay under the new owner.</li>

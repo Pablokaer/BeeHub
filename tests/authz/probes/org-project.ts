@@ -355,7 +355,7 @@ const project: ProbeTable = withSubjects({ ...PROJECT_SUBJECTS, MBR: ["MBR"] }, 
   "PRJ-19": {
     gate: { action: removeProjectMemberAction },
     run: (k) => asPublic(k, async (L, a) => {
-      const below: MemberRole[] = k === "OWN" ? ["ADMIN", "MEMBER"] : ["ADM", "OD_ADM", "OD_OWN"].includes(k) ? ["EDITOR", "MEMBER"] : ["MEMBER"];
+      const below: MemberRole[] = ["OWN", "OD_ADM", "OD_OWN"].includes(k) ? ["ADMIN", "MEMBER"] : k === "ADM" ? ["EDITOR", "MEMBER"] : ["MEMBER"];
       const outcomes = [];
       for (const role of below) {
         const t = await addProjectMember(L.project.id, role);
@@ -377,6 +377,12 @@ const project: ProbeTable = withSubjects({ ...PROJECT_SUBJECTS, MBR: ["MBR"] }, 
   "PRJ-22": {
     gate: { action: transferProjectAction },
     run: (k) => asPublic(k, (L, a) => act(() => transferProjectOwnership(a!, L.project.id, L.MEM.id === a!.id ? L.EDT.id : L.MEM.id))),
+  },
+  "PRJ-32": {
+    gate: { action: transferProjectAction },
+    // A personal project: no owning organization, so no delegated roles.
+    subjects: { "P-EDT": ["EDT"], "P-ADM": ["ADM"] },
+    run: (k) => asProject(k, (L, a) => act(() => transferProjectOwnership(a!, L.project.id, L.MEM.id === a!.id ? L.EDT.id : L.MEM.id)), { org: false }),
   },
   "PRJ-23": {
     gate: { action: archiveProjectAction },

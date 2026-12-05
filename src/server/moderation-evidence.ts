@@ -29,7 +29,16 @@ export type ReportEvidence = {
   status: string | null;
   /** Messages only: the conversation it was sent in. */
   conversationId?: string;
+  /** Messages only: the other participant (removed from the copy when their account is erased). */
+  recipientId?: string;
+  recipientUsername?: string;
 };
+
+/** How a private message is titled for moderators: who wrote to whom, and when (they have no page to open). */
+export function privateMessageTitle(from: string | null | undefined, to: string | null | undefined, sentAt: Date | string | null | undefined) {
+  const when = sentAt ? `, sent ${new Date(sentAt).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
+  return `Private message from ${from ? `@${from}` : "a deleted member"} to ${to ? `@${to}` : "a deleted member"}${when}`;
+}
 
 /** Cuts at `EVIDENCE_TEXT_MAX` UTF-16 units without splitting a surrogate pair (jsonb rejects a lone surrogate). */
 function cut(s: string | null | undefined) {
@@ -77,9 +86,20 @@ export async function captureEvidence(type: ReportTarget, id: string, now = new 
       return { capturedAt, authorId: o.createdById, authorUsername: o.createdBy?.username ?? null, title: o.title, body: cut(o.description), contentCreatedAt: iso(o.createdAt), status: o.status };
     }
     case "MESSAGE": {
-      const m = await db.message.findUnique({ where: { id }, select: { senderId: true, body: true, createdAt: true, conversationId: true, sender: { select: { username: true } } } });
+      const m = await db.message.findUnique({
+        where: { id },
+        select: {
+          senderId: true, body: true, createdAt: true, conversationId: true, sender: { select: { username: true } },
+          conversation: { select: { participants: { select: { userId: true, user: { select: { username: true } } } } } },
+        },
+      });
       if (!m) return null;
-      return { capturedAt, authorId: m.senderId, authorUsername: m.sender.username, title: null, body: cut(m.body), contentCreatedAt: iso(m.createdAt), status: "PUBLISHED", conversationId: m.conversationId };
+      // The recipient is kept too, so a removed message still shows who it was sent to (#175).
+      const to = m.conversation.participants.find((p) => p.userId !== m.senderId);
+      return {
+        capturedAt, authorId: m.senderId, authorUsername: m.sender.username, title: null, body: cut(m.body), contentCreatedAt: iso(m.createdAt), status: "PUBLISHED", conversationId: m.conversationId,
+        ...(to ? { recipientId: to.userId, recipientUsername: to.user.username } : {}),
+      };
     }
   }
 }

@@ -22,8 +22,19 @@ const SIZES: Record<UploadPurpose, { width: number; height?: number; fit: "cover
 
 /** Namespace of the per-member upload quota lock (`pg_advisory_xact_lock(namespace, hashtext(userId))`). */
 const UPLOAD_QUOTA_LOCK = 0x4d454431; // "MED1"
+/** Room for the multipart boundaries, part headers and the `purpose` field around the image itself. */
+const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
 const ALLOWED_FORMATS = new Set(["jpeg", "png", "webp", "gif"]);
 const KEY_RE = /^\d{4}\/[A-Za-z0-9_-]{20,}(?:\.px)?\.webp$/;
+
+/** Largest upload request body accepted (`/api/uploads` rejects bigger ones before parsing them). */
+export function uploadBodyLimitBytes() {
+  return env().UPLOAD_MAX_MB * 1024 * 1024 + MULTIPART_OVERHEAD_BYTES;
+}
+
+export function uploadTooLargeMessage() {
+  return `Images must be smaller than ${env().UPLOAD_MAX_MB} MB.`;
+}
 
 /**
  * Validates and re-encodes an uploaded image. The original bytes are never stored:
@@ -34,7 +45,7 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
   await rateLimit("upload", actor.id);
   const maxBytes = env().UPLOAD_MAX_MB * 1024 * 1024;
   if (!file || typeof file.arrayBuffer !== "function" || file.size === 0) throw new ValidationError("Choose an image to upload.");
-  if (file.size > maxBytes) throw new ValidationError(`Images must be smaller than ${env().UPLOAD_MAX_MB} MB.`);
+  if (file.size > maxBytes) throw new ValidationError(uploadTooLargeMessage());
   // Checked before the image is decoded too, so a member at the limit costs no image processing.
   await assertWithinQuota(db, actor.id, 0);
   const input = Buffer.from(await file.arrayBuffer());
@@ -74,23 +85,27 @@ export async function storeImage(actor: Actor, file: File, purpose: UploadPurpos
   return { key, width: output.info.width, height: output.info.height };
 }
 
-/** Bytes of image storage the member's uploads take (attached or not), as counted by the quota. */
-async function storageUsedBytes(client: Tx, userId: string): Promise<number> {
-  const agg = await client.mediaAsset.aggregate({ where: { ownerId: userId }, _sum: { sizeBytes: true } });
-  return agg._sum.sizeBytes ?? 0;
+/** Image storage the member's uploads take (attached or not), as counted by the quota. */
+async function storageUsed(client: Tx, userId: string): Promise<{ bytes: number; files: number }> {
+  const agg = await client.mediaAsset.aggregate({ where: { ownerId: userId }, _sum: { sizeBytes: true }, _count: { _all: true } });
+  return { bytes: agg._sum.sizeBytes ?? 0, files: agg._count._all };
 }
 
 /**
- * Rejects an upload of `addBytes` that would take the member past UPLOAD_QUOTA_MB (0: no limit).
+ * Rejects an upload of `addBytes` that would take the member past UPLOAD_QUOTA_MB or
+ * UPLOAD_QUOTA_FILES (0: no limit). `addBytes` 0 checks whether there is any room left.
  * Uploads that end up unused stop counting once the orphan sweep deletes them (src/server/storage/orphans.ts).
  */
 async function assertWithinQuota(client: Tx, userId: string, addBytes: number) {
-  const quotaMb = env().UPLOAD_QUOTA_MB;
-  if (quotaMb <= 0) return;
-  const used = await storageUsedBytes(client, userId);
+  const { UPLOAD_QUOTA_MB: quotaMb, UPLOAD_QUOTA_FILES: quotaFiles } = env();
+  if (quotaMb <= 0 && quotaFiles <= 0) return;
+  const used = await storageUsed(client, userId);
   const limit = quotaMb * 1024 * 1024;
-  if (addBytes === 0 ? used >= limit : used + addBytes > limit) {
+  if (quotaMb > 0 && (addBytes === 0 ? used.bytes >= limit : used.bytes + addBytes > limit)) {
     throw new ValidationError(`You have used your ${quotaMb} MB of image storage. Images you replaced or removed are freed within a day.`);
+  }
+  if (quotaFiles > 0 && used.files >= quotaFiles) {
+    throw new ValidationError(`You have reached the limit of ${quotaFiles} images. Images you replaced or removed are freed within a day.`);
   }
 }
 

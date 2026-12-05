@@ -13,8 +13,10 @@
  *   WORKER_HEARTBEAT_FILE       file touched on every loop iteration, for a container health check
  *                               (unset: none; the Docker `worker` image sets it and checks its age)
  *
- * Errors are logged and handed to the error reporter (src/server/observability/reporter.ts), a no-op
- * until an adapter is installed here with setErrorReporter, as in src/instrumentation.ts.
+ * Errors are logged and handed to the error reporter chosen by ERROR_REPORTER (default: the built-in
+ * log/OpenTelemetry adapter, src/server/observability/reporters.ts), installed at the start of main(),
+ * as in src/instrumentation.ts: failed jobs (job.failed, job.dead), loop failures, and uncaught
+ * exceptions or unhandled rejections (which then exit with code 1, as Node.js does by default).
  */
 import "dotenv/config";
 import { hostname } from "node:os";
@@ -22,6 +24,8 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { logger } from "../src/server/logger";
 import { reportError } from "../src/server/observability/reporter";
+import { installErrorReporter } from "../src/server/observability/reporters";
+import { installProcessErrorHandlers } from "../src/server/observability/process-errors";
 import { runJobs } from "../src/server/jobs/runner";
 import { schedulerTick } from "../src/server/jobs/scheduler";
 import { beginShutdown, runShutdownHooks } from "../src/server/shutdown";
@@ -32,6 +36,8 @@ const SHUTDOWN_TIMEOUT_MS = Math.max(1000, Number(process.env.WORKER_SHUTDOWN_TI
 const SCHEDULER_TICK_MS = 30_000;
 const HEARTBEAT_FILE = process.env.WORKER_HEARTBEAT_FILE?.trim() || null;
 const workerId = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+
+installProcessErrorHandlers({ fields: { workerId } });
 
 let stopping = false;
 let wake: (() => void) | null = null;
@@ -84,6 +90,7 @@ async function heartbeat() {
 }
 
 async function main() {
+  await installErrorReporter();
   logger.info("worker.started", { workerId, pollMs: POLL_MS, batchSize: BATCH_SIZE });
   let lastTick = 0;
   while (!stopping) {

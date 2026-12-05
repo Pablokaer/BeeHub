@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { siteConfig } from "@/lib/constants";
 import { db } from "../db";
 import { audit } from "../audit";
+import { supportEmail } from "../env";
 import { ConflictError, ForbiddenError, ValidationError } from "../errors";
 import { randomToken, sha256 } from "../security/crypto";
 import { backoffLimit, resetRateLimit } from "../security/rate-limit";
@@ -207,7 +208,7 @@ export async function completeLoginChallenge(token: string, code: string, ctx: R
   if (consumed.count !== 1) throw new ValidationError(EXPIRED);
   const user = await db.user.findUnique({ where: { id: record.userId }, select: { id: true, status: true } });
   if (!user || user.status === "DELETED") throw new ValidationError(EXPIRED);
-  if (user.status === "SUSPENDED") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
+  if (user.status === "SUSPENDED") throw new ForbiddenError(`This account has been suspended. Contact support at ${supportEmail()} if you think this is a mistake.`);
   // Same effects as a password-only sign-in (reactivation, cancelling a pending deletion), under the account lock.
   await completeSignIn(user.id, ctx, { twoFactor: method });
   return { userId: user.id, method };

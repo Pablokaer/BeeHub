@@ -3,7 +3,7 @@ import type { PartnershipStatus } from "@/generated/prisma/enums";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
-import { assertOrgPermission, assertProjectPermission, isBlockedWithAny } from "./authz";
+import { assertOrgPermission, assertProjectPermission, isBlockedWithAny, projectRoleHolders } from "./authz";
 import { notify } from "./notifications";
 import type { Actor } from "./auth/types";
 import { rateLimit } from "./security/rate-limit";
@@ -35,8 +35,7 @@ async function describe(ref: EntityRef, tx: Tx = db) {
 /** Owners and admins of an entity (recipients of partnership notifications). */
 export async function entityAdmins(ref: EntityRef, tx: Tx = db): Promise<string[]> {
   if ("projectId" in ref) {
-    const rows = await tx.projectMember.findMany({ where: { projectId: ref.projectId, role: { in: ["OWNER", "ADMIN"] } }, select: { userId: true } });
-    return rows.map((r) => r.userId);
+    return projectRoleHolders(ref.projectId, ["OWNER", "ADMIN"], tx);
   }
   const rows = await tx.organizationMember.findMany({ where: { organizationId: ref.organizationId, role: { in: ["OWNER", "ADMIN"] } }, select: { userId: true } });
   return rows.map((r) => r.userId);
