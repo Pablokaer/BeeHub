@@ -7,7 +7,9 @@ import { THEME_STORAGE_KEY, type Theme } from "./theme";
  * Switches between the day and night themes. Both labels are rendered and CSS shows the one
  * that matches <html data-theme>, so server and client markup agree and nothing flashes.
  */
-export function ThemeToggle() {
+type Labels = { night: string; day: string; nightLabel: string; dayLabel: string };
+
+export function ThemeToggle({ labels }: { labels: Labels }) {
   function toggle() {
     const root = document.documentElement;
     const next: Theme = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -22,13 +24,17 @@ export function ThemeToggle() {
     <button type="button" onClick={toggle} className="cm-header-button cm-theme-toggle" data-testid="theme-toggle">
       <span className="cm-theme-to-dark">
         <Moon className="size-4" aria-hidden />
-        <span className="cm-theme-label">Night</span>
-        <span className="sr-only"> theme</span>
+        <span className="cm-theme-label" aria-hidden>
+          {labels.night}
+        </span>
+        <span className="sr-only">{labels.nightLabel}</span>
       </span>
       <span className="cm-theme-to-light">
         <Sun className="size-4" aria-hidden />
-        <span className="cm-theme-label">Day</span>
-        <span className="sr-only"> theme</span>
+        <span className="cm-theme-label" aria-hidden>
+          {labels.day}
+        </span>
+        <span className="sr-only">{labels.dayLabel}</span>
       </span>
     </button>
   );

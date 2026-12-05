@@ -2,83 +2,94 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requireViewerPage, getSessionToken } from "@/server/auth/viewer";
 import { getPendingEmail, listSessions } from "@/server/auth/service";
+import { getI18n } from "@/server/i18n";
 import { sha256 } from "@/server/security/crypto";
-import { timeAgo } from "@/lib/format";
+import { fill } from "@/lib/i18n/text";
 import { cancelEmailChangeAction, changeEmailAction, changePasswordAction, revokeOtherSessionsAction, revokeSessionAction } from "@/app/actions/settings";
 import { resendVerificationAction } from "@/app/actions/auth";
+import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, Panel, SectionTitle } from "@/components/ui/misc";
 import { ActionForm, Field, Input, SubmitButton } from "@/components/ui/form";
 
-export const metadata: Metadata = { title: "Account settings" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.settings.account.title };
+}
 
 export default async function AccountSettingsPage() {
   const viewer = await requireViewerPage("/settings");
-  const [sessions, token, pendingEmail] = await Promise.all([listSessions(viewer), getSessionToken(), getPendingEmail(viewer)]);
+  const [sessions, token, pendingEmail, { t, locale, fmt }] = await Promise.all([listSessions(viewer), getSessionToken(), getPendingEmail(viewer), getI18n()]);
+  const a = t.settings.account;
   const currentHash = token ? sha256(token) : null;
   return (
     <div className="flex flex-col gap-4">
       <Panel>
-        <SectionTitle>Email</SectionTitle>
+        <SectionTitle>{a.email}</SectionTitle>
         <p className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-          {viewer.email} {viewer.emailVerified ? <Badge tone="success">Verified</Badge> : <Badge tone="warn">Not verified</Badge>}
+          {viewer.email} {viewer.emailVerified ? <Badge tone="success">{a.verified}</Badge> : <Badge tone="warn">{a.notVerified}</Badge>}
           {!viewer.emailVerified && (
             <ActionButton action={resendVerificationAction} variant="ghost">
-              Resend confirmation
+              {a.resend}
             </ActionButton>
           )}
         </p>
         {pendingEmail && (
           <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted">
-            Changing to {pendingEmail}: confirm it using the link we sent there.
+            {fill(a.pendingChange, { email: pendingEmail })}
             <ActionButton action={cancelEmailChangeAction} variant="ghost">
-              Cancel change
+              {a.cancelChange}
             </ActionButton>
           </p>
         )}
         <ActionForm action={changeEmailAction} resetOnSuccess className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-          <Field label="New email" name="email">
+          <Field label={a.newEmail} name="email">
             <Input name="email" type="email" autoComplete="email" required />
           </Field>
-          <Field label="Current password" name="currentPassword">
+          <Field label={t.common.currentPassword} name="currentPassword">
             <Input name="currentPassword" type="password" autoComplete="current-password" required />
           </Field>
-          <SubmitButton variant="secondary">Change email</SubmitButton>
+          <SubmitButton variant="secondary">{a.changeEmail}</SubmitButton>
         </ActionForm>
       </Panel>
       <Panel>
-        <SectionTitle>Password</SectionTitle>
+        <SectionTitle>{a.password}</SectionTitle>
         <ActionForm action={changePasswordAction} resetOnSuccess className="grid gap-3 sm:grid-cols-3 sm:items-end">
-          <Field label="Current password" name="currentPassword">
+          <Field label={t.common.currentPassword} name="currentPassword">
             <Input name="currentPassword" type="password" autoComplete="current-password" required />
           </Field>
-          <Field label="New password" name="password">
+          <Field label={t.common.newPassword} name="password">
             <Input name="password" type="password" autoComplete="new-password" required minLength={10} />
           </Field>
-          <Field label="Repeat new password" name="confirm">
+          <Field label={a.repeatNewPassword} name="confirm">
             <Input name="confirm" type="password" autoComplete="new-password" required />
           </Field>
           <div className="sm:col-span-3 flex justify-end">
-            <SubmitButton variant="secondary">Change password</SubmitButton>
+            <SubmitButton variant="secondary">{a.changePassword}</SubmitButton>
           </div>
         </ActionForm>
       </Panel>
+      <Panel aria-labelledby="language-title">
+        <SectionTitle id="language-title">{t.language.settingsTitle}</SectionTitle>
+        <p className="mb-3 text-sm text-muted">{t.language.settingsBody}</p>
+        <LanguageSwitcher current={locale} label={t.language.label} className="text-sm" />
+      </Panel>
       <Panel>
-        <SectionTitle action={sessions.length > 1 && <ActionButton action={revokeOtherSessionsAction} variant="ghost">Sign out other sessions</ActionButton>}>Active sessions</SectionTitle>
+        <SectionTitle action={sessions.length > 1 && <ActionButton action={revokeOtherSessionsAction} variant="ghost">{a.signOutOthers}</ActionButton>}>{a.sessions}</SectionTitle>
         <ul className="divide-y divide-line">
           {sessions.map((s) => (
             <li key={s.id} className="flex items-center gap-3 py-2.5 text-sm">
               <div className="min-w-0 flex-1">
-                <p className="truncate">{s.userAgent ?? "Unknown device"}</p>
-                <p className="text-xs text-muted">
-                  {s.ip ?? "unknown IP"} · active {timeAgo(s.lastSeenAt)}
+                <p className="truncate">{s.userAgent ?? a.unknownDevice}</p>
+                <p className="text-xs text-muted" data-testid="session-details">
+                  {fill(a.sessionDetails, { ip: s.ip ?? a.unknownIp, date: fmt.date(s.createdAt), ago: fmt.timeAgo(s.lastSeenAt) })}
                 </p>
               </div>
               {s.tokenHash === currentHash ? (
-                <Badge tone="accent">This device</Badge>
+                <Badge tone="accent">{a.thisDevice}</Badge>
               ) : (
                 <ActionButton action={revokeSessionAction} fields={{ id: s.id }} variant="ghost">
-                  Sign out
+                  {a.signOut}
                 </ActionButton>
               )}
             </li>
@@ -86,13 +97,13 @@ export default async function AccountSettingsPage() {
         </ul>
       </Panel>
       <Panel>
-        <SectionTitle>Sign-in methods</SectionTitle>
+        <SectionTitle>{a.methods}</SectionTitle>
         <p className="text-sm text-muted">
-          Email and password{viewer.twoFactorEnabled ? ", plus a code from your authenticator app" : ""}.{" "}
+          {viewer.twoFactorEnabled ? a.methodsPasswordAndApp : a.methodsPassword}{" "}
           <Link href="/settings/security" className="link">
-            {viewer.twoFactorEnabled ? "Manage two-factor authentication" : "Turn on two-factor authentication"}
+            {viewer.twoFactorEnabled ? a.manageTwoFactor : a.enableTwoFactor}
           </Link>
-          . Signing in with external providers (GitHub, Google) is planned; the account model already supports linked accounts.
+          . {a.externalPlanned}
         </p>
       </Panel>
     </div>

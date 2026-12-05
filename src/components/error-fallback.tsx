@@ -4,6 +4,9 @@ import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { type ClientErrorBoundary, reportClientError } from "@/lib/client-errors";
 import { errorDigest } from "@/lib/error-digest";
+import { errorMessages } from "@/lib/i18n/messages/errors";
+import { fill } from "@/lib/i18n/text";
+import { useLocale } from "@/components/i18n/client-i18n";
 
 /**
  * The body of the segment error boundaries ((app), (site), (auth)/error.tsx), rendered inside the
@@ -13,6 +16,7 @@ import { errorDigest } from "@/lib/error-digest";
  * POST /api/client-errors (src/lib/client-errors.ts), tagged with the boundary's name.
  * "Try again" calls `retry()`, which re-fetches the segment from the server and re-renders it; `reset()`
  * would only re-render, so a server error would stay broken (see the error.js file convention docs).
+ * The copy follows the request's locale (from the root layout's ClientI18nProvider).
  */
 export function ErrorFallback({
   error,
@@ -30,13 +34,14 @@ export function ErrorFallback({
     reportClientError(error, { kind: "boundary", boundary });
   }, [error, boundary]);
   const digest = errorDigest(error);
+  const t = errorMessages[useLocale()];
   return (
     <div role="alert" className={className ?? "mx-auto max-w-md py-16 text-center"}>
-      <h1 className="text-lg font-semibold">Something went wrong</h1>
-      <p className="mt-1 text-sm text-muted">The page couldn&apos;t be loaded. Try again, and if it keeps happening, come back in a few minutes.</p>
-      {digest && <p className="mt-2 font-mono text-xs text-muted">Reference: {digest}</p>}
+      <h1 className="text-lg font-semibold">{t.title}</h1>
+      <p className="mt-1 text-sm text-muted">{t.body}</p>
+      {digest && <p className="mt-2 font-mono text-xs text-muted">{fill(t.reference, { digest })}</p>}
       <Button className="mt-5" onClick={() => retry()}>
-        Try again
+        {t.retry}
       </Button>
     </div>
   );

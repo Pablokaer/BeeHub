@@ -29,6 +29,7 @@ export const USER_FIELDS: Record<string, ExportDecision> = {
   privacyAcceptedAt: { export: "user.privacyAcceptedAt" },
   ageConfirmedAt: { export: "user.ageConfirmedAt" },
   ageConfirmedMinimum: { export: "user.ageConfirmedMinimum" },
+  locale: { export: "user.locale" },
   deletionScheduledFor: { export: "user.deletionScheduledFor" },
   suspendedAt: { export: "user.suspendedAt" },
   suspensionReason: { export: "user.suspensionReason" },

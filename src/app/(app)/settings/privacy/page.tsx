@@ -1,44 +1,49 @@
 import type { Metadata } from "next";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { getPrivacySettings } from "@/server/profiles";
+import { getI18n } from "@/server/i18n";
 import { updatePrivacyAction } from "@/app/actions/settings";
 import { Panel } from "@/components/ui/misc";
 import { ActionForm, Checkbox, Field, FormActions, Select, SubmitButton } from "@/components/ui/form";
 
-export const metadata: Metadata = { title: "Privacy" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.settings.privacy.title };
+}
 
 export default async function PrivacyPage() {
   const viewer = await requireViewerPage("/settings/privacy");
-  const p = await getPrivacySettings(viewer);
+  const [p, { t }] = await Promise.all([getPrivacySettings(viewer), getI18n()]);
+  const s = t.settings.privacy;
   return (
     <Panel>
       <ActionForm action={updatePrivacyAction} className="flex flex-col gap-5">
-        <Field label="Who can see your profile" name="visibility">
+        <Field label={s.visibility} name="visibility">
           <Select name="visibility" defaultValue={p.visibility}>
-            <option value="PUBLIC">Everyone, including people who aren&apos;t signed in</option>
-            <option value="MEMBERS">Signed-in members only</option>
+            <option value="PUBLIC">{s.visibilityPublic}</option>
+            <option value="MEMBERS">{s.visibilityMembers}</option>
           </Select>
         </Field>
-        <Field label="Who can see your connections" name="connectionsVisible">
+        <Field label={s.connections} name="connectionsVisible">
           <Select name="connectionsVisible" defaultValue={p.connectionsVisible}>
-            <option value="EVERYONE">Everyone who can see your profile</option>
-            <option value="CONNECTIONS">Only your connections</option>
-            <option value="ONLY_ME">Only me</option>
+            <option value="EVERYONE">{s.connectionsEveryone}</option>
+            <option value="CONNECTIONS">{s.connectionsConnections}</option>
+            <option value="ONLY_ME">{s.connectionsOnlyMe}</option>
           </Select>
         </Field>
-        <Field label="Who can message you" name="messagePermission" hint="People you've exchanged applications with or share a team with can always reach you.">
+        <Field label={s.messages} name="messagePermission" hint={s.messagesHint}>
           <Select name="messagePermission" defaultValue={p.messagePermission}>
-            <option value="EVERYONE">Any member</option>
-            <option value="CONNECTIONS">Only my connections</option>
+            <option value="EVERYONE">{s.messagesEveryone}</option>
+            <option value="CONNECTIONS">{s.messagesConnections}</option>
           </Select>
         </Field>
         <div className="flex flex-col gap-3">
-          <Checkbox name="showLocation" label="Show my location on my profile" description="Hidden locations are also excluded from location filters." defaultChecked={p.showLocation} />
-          <Checkbox name="searchable" label="Show me in search and recommendations" defaultChecked={p.searchable} />
-          <Checkbox name="followApproval" label="Approve new followers" description="People who aren't connected with you need your approval to follow you." defaultChecked={p.followApproval} />
+          <Checkbox name="showLocation" label={s.showLocation} description={s.showLocationHint} defaultChecked={p.showLocation} />
+          <Checkbox name="searchable" label={s.searchable} defaultChecked={p.searchable} />
+          <Checkbox name="followApproval" label={s.followApproval} description={s.followApprovalHint} defaultChecked={p.followApproval} />
         </div>
         <FormActions>
-          <SubmitButton>Save privacy settings</SubmitButton>
+          <SubmitButton>{s.save}</SubmitButton>
         </FormActions>
       </ActionForm>
     </Panel>

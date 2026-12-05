@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { getViewer } from "@/server/auth/viewer";
 import { needsTermsAcceptance } from "@/server/auth/service";
 import { unreadNotificationCount } from "@/server/notifications";
@@ -6,6 +7,10 @@ import { unreadConversationCount } from "@/server/messaging";
 import { isStaff } from "@/server/auth/types";
 import { env } from "@/server/env";
 import { siteConfig } from "@/lib/constants";
+import { fill, rich } from "@/lib/i18n/text";
+import type { Messages } from "@/lib/i18n/messages/en";
+import { getI18n } from "@/server/i18n";
+import { LanguageSwitcher } from "../i18n/language-switcher";
 import { ButtonLink } from "../ui/button";
 import { ActionButton } from "../ui/action-button";
 import { PixelIcon, type PixelIconName } from "../colmeia/pixel-icon";
@@ -16,10 +21,10 @@ import { UserMenu } from "./user-menu";
 import { ThemeToggle } from "./theme-toggle";
 import { MeetBia } from "./meet-bia";
 
-/** Bia with the pixel wordmark: the Colmeia header identity. */
-export function Wordmark({ href = "/" }: { href?: string }) {
+/** Bia with the pixel wordmark: the Colmeia header identity. `label` names the link (default: English, for the skeleton). */
+export function Wordmark({ href = "/", label = `${siteConfig.name} home` }: { href?: string; label?: string }) {
   return (
-    <Link href={href} className="cm-wordmark" aria-label={`${siteConfig.name} home`}>
+    <Link href={href} className="cm-wordmark" aria-label={label}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/brand/bia-logo-v2.png" width={42} height={42} alt="" aria-hidden="true" />
       <span aria-hidden="true">
@@ -30,15 +35,15 @@ export function Wordmark({ href = "/" }: { href?: string }) {
   );
 }
 
-function SearchBox() {
+function SearchBox({ t }: { t: Messages["nav"] }) {
   return (
-    <form action="/discover" role="search" className="cm-search" aria-label={`Search ${siteConfig.name}`}>
+    <form action="/discover" role="search" className="cm-search" aria-label={fill(t.searchSite, { site: siteConfig.name })}>
       <label htmlFor="global-search" className="sr-only">
-        Search people, projects, organizations and opportunities
+        {t.searchLabel}
       </label>
       <PixelIcon name="search" size={17} />
-      <input id="global-search" name="q" type="search" placeholder="Search the hive…" autoComplete="off" />
-      <button type="submit">Search</button>
+      <input id="global-search" name="q" type="search" placeholder={t.searchPlaceholder} autoComplete="off" />
+      <button type="submit">{t.searchButton}</button>
     </form>
   );
 }
@@ -55,7 +60,8 @@ function Drips() {
 
 /** Top bar. Reads the session, so it renders inside a Suspense boundary. */
 export async function TopBar() {
-  const viewer = await getViewer();
+  const [viewer, { t }] = await Promise.all([getViewer(), getI18n()]);
+  const nav = t.nav;
   const notifications = viewer ? await unreadNotificationCount(viewer.id) : 0;
   // Accounts created before the acceptance records, or after a version bump in src/lib/legal.ts.
   const termsDue = viewer ? await needsTermsAcceptance(viewer.id) : false;
@@ -64,13 +70,13 @@ export async function TopBar() {
     <>
       <header className="cm-header">
         <div className="cm-header-inner">
-          <Wordmark href={viewer ? "/feed" : "/"} />
-          <SearchBox />
+          <Wordmark href={viewer ? "/feed" : "/"} label={fill(t.common.siteHome, { site: siteConfig.name })} />
+          <SearchBox t={nav} />
           <div className="cm-header-actions">
-            <ThemeToggle />
+            <ThemeToggle labels={{ night: nav.night, day: nav.day, nightLabel: nav.nightLabel, dayLabel: nav.dayLabel }} />
             {viewer ? (
               <>
-                <Link href="/notifications" className="cm-header-button" aria-label={notifications ? `Notifications, ${notifications} unread` : "Notifications"}>
+                <Link href="/notifications" className="cm-header-button" aria-label={notifications ? fill(nav.notificationsUnread, { count: notifications }) : nav.notifications}>
                   <PixelIcon name="bell" size={25} />
                   {notifications > 0 && (
                     <span className="cm-header-badge" aria-hidden="true">
@@ -83,22 +89,24 @@ export async function TopBar() {
                   username={viewer.username}
                   avatarKey={viewer.avatarKey}
                   avatarArt={viewer.avatarArt}
+                  menuLabel={fill(nav.accountMenuFor, { name: viewer.displayName })}
+                  signOutLabel={nav.signOut}
                   items={[
                     [
-                      { href: `/u/${viewer.username}`, label: "View profile" },
-                      { href: "/profile/edit", label: "Edit profile" },
+                      { href: `/u/${viewer.username}`, label: nav.viewProfile },
+                      { href: "/profile/edit", label: nav.editProfile },
                     ],
                     [
-                      { href: "/my-projects", label: "My projects & organizations" },
-                      { href: "/opportunities/manage", label: "My opportunities" },
-                      { href: "/applications", label: "My applications" },
-                      { href: "/applications/received", label: "Received applications" },
-                      { href: "/saved", label: "Saved posts" },
+                      { href: "/my-projects", label: nav.myProjects },
+                      { href: "/opportunities/manage", label: nav.myOpportunities },
+                      { href: "/applications", label: nav.myApplications },
+                      { href: "/applications/received", label: nav.receivedApplications },
+                      { href: "/saved", label: nav.savedPosts },
                     ],
                     [
-                      { href: "/analytics", label: "Your analytics" },
-                      { href: "/settings", label: "Settings" },
-                      ...(isStaff(viewer) ? [{ href: "/moderation", label: "Moderation" }, { href: "/admin/funnel", label: "Activation funnel" }] : []),
+                      { href: "/analytics", label: nav.analytics },
+                      { href: "/settings", label: nav.settings },
+                      ...(isStaff(viewer) ? [{ href: "/moderation", label: nav.moderation }, { href: "/admin/funnel", label: nav.funnel }] : []),
                     ],
                   ]}
                 />
@@ -106,10 +114,10 @@ export async function TopBar() {
             ) : (
               <>
                 <Link href="/login" className="cm-header-button">
-                  Sign in
+                  {t.common.signIn}
                 </Link>
                 <ButtonLink href="/signup" size="sm" className="min-h-10">
-                  Join
+                  {t.common.join}
                 </ButtonLink>
               </>
             )}
@@ -120,9 +128,9 @@ export async function TopBar() {
       {viewer && isStaff(viewer) && !viewer.twoFactorEnabled && (
         <div className="cm-verify">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 pt-4 text-[13px]">
-            <span>Your staff role requires two-factor authentication before you can use the moderation tools.</span>
+            <span>{nav.staffNeeds2fa}</span>
             <Link href="/settings/security" className="font-semibold underline underline-offset-2">
-              Set it up
+              {nav.setItUp}
             </Link>
           </div>
         </div>
@@ -130,15 +138,13 @@ export async function TopBar() {
       {viewer && !viewer.emailVerified && (
         <div className="cm-verify">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 pt-4 text-[13px]">
-            <span>
-              Confirm <strong>{viewer.email}</strong> to publish, apply, connect and message.
-            </span>
+            <span>{rich(nav.confirmEmail, { email: <strong>{viewer.email}</strong> })}</span>
             <ActionButton action={resendVerificationAction} variant="ghost" size="sm" className="h-7 text-warn">
-              Resend link
+              {nav.resendLink}
             </ActionButton>
             {env().NODE_ENV !== "production" && (
               <Link href="/dev/mailbox" className="underline underline-offset-2">
-                Open dev mailbox
+                {nav.devMailbox}
               </Link>
             )}
           </div>
@@ -148,18 +154,24 @@ export async function TopBar() {
         <div className="cm-verify">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 pt-4 text-[13px]">
             <span>
-              We updated our{" "}
-              <Link href="/terms" className="underline underline-offset-2" target="_blank">
-                Terms<span className="sr-only"> (opens in new tab)</span>
-              </Link>{" "}
-              and{" "}
-              <Link href="/privacy" className="underline underline-offset-2" target="_blank">
-                Privacy Policy<span className="sr-only"> (opens in new tab)</span>
-              </Link>
-              . Please read and accept them to keep using {siteConfig.name}.
+              {rich(nav.termsUpdated, {
+                terms: (
+                  <Link href="/terms" className="underline underline-offset-2" target="_blank">
+                    {t.common.terms}
+                    <span className="sr-only">{t.common.opensInNewTab}</span>
+                  </Link>
+                ),
+                privacy: (
+                  <Link href="/privacy" className="underline underline-offset-2" target="_blank">
+                    {t.common.privacyPolicy}
+                    <span className="sr-only">{t.common.opensInNewTab}</span>
+                  </Link>
+                ),
+                site: siteConfig.name,
+              })}
             </span>
             <ActionButton action={acceptTermsAction} variant="ghost" size="sm" className="h-7 text-warn">
-              I accept
+              {nav.acceptTerms}
             </ActionButton>
           </div>
         </div>
@@ -172,24 +184,25 @@ type RailItem = { href: string; label: string; icon: PixelIconName; badge?: numb
 
 /** Navigation rail beside the content (tablet and desktop), with the apiary and Bia. */
 export async function SideRail() {
-  const viewer = await getViewer();
+  const [viewer, { t }] = await Promise.all([getViewer(), getI18n()]);
+  const nav = t.nav;
   const messages = viewer ? await unreadConversationCount(viewer.id) : 0;
   const items: RailItem[] = [
-    ...(viewer ? [{ href: "/feed", label: "Feed", icon: "house" as const }] : []),
-    { href: "/discover", label: "Discover", icon: "compass" },
-    { href: "/opportunities", label: "Opportunities", icon: "briefcase" },
+    ...(viewer ? [{ href: "/feed", label: nav.feed, icon: "house" as const }] : []),
+    { href: "/discover", label: t.common.discover, icon: "compass" },
+    { href: "/opportunities", label: t.common.opportunities, icon: "briefcase" },
     ...(viewer
       ? [
-          { href: "/network", label: "My network", icon: "users" as const },
-          { href: "/messages", label: "Messages", icon: "envelope" as const, badge: messages },
-          { href: "/saved", label: "Saved", icon: "bookmark" as const },
+          { href: "/network", label: nav.network, icon: "users" as const },
+          { href: "/messages", label: nav.messages, icon: "envelope" as const, badge: messages },
+          { href: "/saved", label: nav.saved, icon: "bookmark" as const },
         ]
       : []),
   ];
   return (
-    <aside className="cm-rail" aria-label="Sections">
+    <aside className="cm-rail" aria-label={nav.sections}>
       <div className="panel cm-rail-inner">
-        <nav className="cm-nav" aria-label="Main">
+        <nav className="cm-nav" aria-label={nav.main}>
           {items.map((i) => (
             <NavLink key={i.href} href={i.href} variant="rail" badge={i.badge} match={i.match}>
               <PixelIcon name={i.icon} size={24} />
@@ -199,13 +212,13 @@ export async function SideRail() {
           {!viewer && (
             <p className="px-2 pt-3 text-[13px] text-muted">
               <Link href="/login" className="link font-semibold">
-                Sign in
+                {t.common.signIn}
               </Link>{" "}
-              to see your feed, network and messages.
+              {nav.railSignInPrompt}
             </p>
           )}
         </nav>
-        <MeetBia />
+        <MeetBia t={t.bia} closeLabel={t.common.close} />
         {/* Hive scene from the approved concept (docs/design/references/hive-rail-concept.png). */}
         <div className="cm-apiary" aria-hidden="true">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -237,26 +250,37 @@ export function TopBarSkeleton() {
   );
 }
 
+/** Site footer, with the language switcher. Reads the request's locale, so it streams in behind its own boundary. */
 export function Footer() {
   return (
+    <Suspense fallback={<div className="mx-auto mt-16 h-20 w-[min(100%-24px,1480px)] border-t border-line-strong" aria-hidden="true" />}>
+      <FooterContent />
+    </Suspense>
+  );
+}
+
+async function FooterContent() {
+  const { t, locale } = await getI18n();
+  return (
     <footer className="mx-auto mt-16 w-[min(100%-24px,1480px)] border-t border-line-strong px-1 py-6 text-xs text-muted">
-      <div className="flex flex-wrap gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span>{siteConfig.name}</span>
         <Link href="/terms" className="hover:text-ink">
-          Terms
+          {t.footer.terms}
         </Link>
         <Link href="/privacy" className="hover:text-ink">
-          Privacy
+          {t.footer.privacy}
         </Link>
         <Link href="/discover" className="hover:text-ink">
-          Discover
+          {t.common.discover}
         </Link>
         <Link href="/opportunities" className="hover:text-ink">
-          Opportunities
+          {t.common.opportunities}
         </Link>
         <Link href="/contact" className="hover:text-ink">
-          Contact
+          {t.footer.contact}
         </Link>
+        <LanguageSwitcher current={locale} label={t.language.label} className="sm:ml-auto" />
       </div>
     </footer>
   );

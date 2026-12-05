@@ -4,6 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { CHALLENGE_FIELD, CHALLENGE_ORIGIN, type ChallengeAction } from "@/lib/challenge";
 import { useFieldError, useFormResult } from "./ui/form";
 
+/** Messages shown around the widget, in the request's language (the page passes `t.auth.challenge`). */
+type ChallengeLabels = { noscript: string; failed: string };
+
+const ENGLISH: ChallengeLabels = {
+  noscript: "The security check needs JavaScript. Turn it on and reload the page.",
+  failed: "The security check couldn't load. Check your connection or turn off content blockers, then reload the page.",
+};
+
 type TurnstileApi = {
   render(container: HTMLElement, options: Record<string, unknown>): string;
   reset(widgetId: string): void;
@@ -41,7 +49,17 @@ function loadTurnstile(): Promise<TurnstileApi> {
  * With `whenAsked`, it appears only once the server has asked for it (repeated failed sign-ins)
  * and then stays. Tokens are single-use, so the widget resets after every submission.
  */
-export function BotChallenge({ siteKey, action, whenAsked = false }: { siteKey: string | null; action: ChallengeAction; whenAsked?: boolean }) {
+export function BotChallenge({
+  siteKey,
+  action,
+  whenAsked = false,
+  labels = ENGLISH,
+}: {
+  siteKey: string | null;
+  action: ChallengeAction;
+  whenAsked?: boolean;
+  labels?: ChallengeLabels;
+}) {
   const error = useFieldError(CHALLENGE_FIELD);
   const result = useFormResult();
   const [asked, setAsked] = useState(false);
@@ -92,10 +110,10 @@ export function BotChallenge({ siteKey, action, whenAsked = false }: { siteKey: 
     <div className="flex flex-col gap-1.5">
       <input type="hidden" name={CHALLENGE_FIELD} value={token} />
       <noscript>
-        <p className="text-xs text-muted">The security check needs JavaScript. Turn it on and reload the page.</p>
+        <p className="text-xs text-muted">{labels.noscript}</p>
       </noscript>
       <div ref={container} className="min-h-[65px]" />
-      {failed && <p className="text-xs text-muted">The security check couldn&apos;t load. Check your connection or turn off content blockers, then reload the page.</p>}
+      {failed && <p className="text-xs text-muted">{labels.failed}</p>}
       {error && <p className="text-xs font-medium text-danger">{error}</p>}
     </div>
   );

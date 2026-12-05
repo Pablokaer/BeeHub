@@ -25,6 +25,8 @@ export type Viewer = Actor & {
   headline: string | null;
   /** Whether the account has a confirmed authenticator (staff are prompted until it does). */
   twoFactorEnabled: boolean;
+  /** Saved interface language (`User.locale`, see src/lib/i18n/locales.ts); null or absent: no preference. */
+  locale?: string | null | undefined;
 };
 
 export type RequestContext = {

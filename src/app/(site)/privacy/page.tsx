@@ -377,7 +377,7 @@ const sections: LegalSection[] = [
         <p>Settings → Your data downloads one JSON file with everything we hold about you:</p>
         <List>
           <li>
-            Your account (email and any new address waiting for confirmation, username, role, status, sign-up and last sign-in dates), profile, skills and interests, experience, education, linked sign-in providers and
+            Your account (email and any new address waiting for confirmation, username, role, status, interface language, sign-up and last sign-in dates), profile, skills and interests, experience, education, linked sign-in providers and
             notification preferences.
           </li>
           <li>
@@ -419,6 +419,7 @@ const sections: LegalSection[] = [
           rows={[
             ["ch_session", "Cookie (HTTP-only, secure)", "Keeps you signed in", `Until you sign out, or ${R.session}`],
             ["ch_flash", "Cookie", "Shows a one-time confirmation message after an action", "30 seconds"],
+            ["locale", "Cookie", "Remembers the interface language you chose (English or Portuguese)", "1 year"],
             ["ch-theme", "Browser local storage", "Remembers whether you chose the light or dark theme", "Until you clear it"],
           ]}
         />

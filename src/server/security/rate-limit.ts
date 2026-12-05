@@ -42,6 +42,8 @@ export const RATE_RULES = {
   organizationCreate: { limit: 10, windowSec: 24 * 60 * 60 },
   // Rewrites the search vector and tags.
   profileUpdate: { limit: 60, windowSec: 60 * 60 },
+  // Saving the interface language to the account (the switcher; signed-out visitors only get a cookie).
+  localeUpdate: { limit: 30, windowSec: 60 * 60 },
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
   appeal: { limit: 5, windowSec: 24 * 60 * 60 },

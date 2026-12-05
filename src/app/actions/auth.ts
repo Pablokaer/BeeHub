@@ -7,6 +7,8 @@ import type { ActionState } from "@/lib/action-state";
 import { CHALLENGE_FIELD } from "@/lib/challenge";
 import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema, twoFactorCodeSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
+import { getI18n } from "@/server/i18n";
+import { fill } from "@/lib/i18n/text";
 import { authenticate, cancelAccountDeletion, confirmEmailChange, isNewAccount, requestPasswordReset, resendVerification, resetPassword, revertEmailChange, signup, verifyEmail } from "@/server/auth/service";
 import { completeLoginChallenge, issueLoginChallenge } from "@/server/auth/two-factor";
 import { ValidationError } from "@/server/errors";
@@ -26,7 +28,8 @@ export async function signupAction(_prev: ActionState, formData: FormData): Prom
     // The same answer whether or not the address was already registered (no account enumeration): a
     // new account gets a confirmation link, an existing holder an email saying someone tried to sign up.
     await signup(input, await contextWithChallenge(formData));
-    return { ok: true, message: `Check your inbox: we sent an email to ${input.email.trim().toLowerCase()} with the next step.` };
+    const { t } = await getI18n();
+    return { ok: true, message: fill(t.auth.signup.sent, { email: input.email.trim().toLowerCase() }) };
   });
 }
 
@@ -66,7 +69,7 @@ export async function forgotPasswordAction(_prev: ActionState, formData: FormDat
   return runAction(async () => {
     const input = parseForm(forgotPasswordSchema, formData);
     await requestPasswordReset(input.email, await contextWithChallenge(formData));
-    return { ok: true, message: "If an account exists for that email, a reset link is on its way." };
+    return { ok: true, message: (await getI18n()).t.auth.forgot.sent };
   });
 }
 

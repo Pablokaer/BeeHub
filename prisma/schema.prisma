@@ -414,6 +414,9 @@ model User {
   /// (MINIMUM_AGE in src/lib/legal.ts at the time). Null for accounts created before LAUNCH-11.
   ageConfirmedAt      DateTime?
   ageConfirmedMinimum Int?
+  /// Saved interface language, "en" or "pt-BR" (src/lib/i18n/locales.ts LOCALES); null until the member
+  /// picks one, when the locale cookie or the browser's Accept-Language decides (I18N-01, #71).
+  locale              String?
   /// Deletion requested and pending: the account is DEACTIVATED until then, and erased by the
   /// `erase-deleted-accounts` task once this time passes, unless the member cancels.
   deletionScheduledFor DateTime?
