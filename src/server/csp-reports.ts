@@ -42,20 +42,15 @@ const DIRECTIVES = new Set([
 const BLOCKED_KEYWORDS = new Set(["inline", "eval", "wasm-eval", "trusted-types-policy", "trusted-types-sink", "self", "data", "blob"]);
 
 /**
- * Static path segments of the app's pages (src/app, without route groups and dynamic segments). Any
- * other segment is an id, slug or handle and becomes `:param`. tests/unit/csp-report.test.ts fails
- * when a page adds a static segment missing here.
+ * Static path segments of the app's pages (src/app, without route groups and dynamic segments, plus the
+ * metadata routes). Never kept by hand: next.config.ts reads them from the app directory at build time
+ * (src/lib/route-segments.ts) and inlines them as BEEHUB_ROUTE_SEGMENTS; vitest.config.ts does the same
+ * for tests. Any other segment is an id, slug or handle and becomes `:param`, so a missing list is safe:
+ * every segment is then reported as `:param`.
  */
-export const STATIC_SEGMENTS = new Set([
-  "admin", "analytics", "applications", "contact", "recovery", "support", "blocked", "confirm-email-change", "connections", "data", "dev", "discover",
-  "appeal", "e2e-auth-error", "e2e-error", "edit", "funnel", "staff",
-  "feed", "forgot-password", "gallery", "invitations", "login", "mailbox", "manage", "members", "messages",
-  "moderation", "my-projects", "network", "new", "notifications", "o", "opportunities", "orgs", "p", "partners", "posts",
-  "privacy", "profile", "projects", "received", "requests", "reset-password", "restore-account", "revert-email-change",
-  "saved", "security", "settings", "signup", "tags", "team", "terms", "two-factor", "u", "unsubscribe", "verify", "verify-email",
-  // File-based metadata routes (robots.ts, sitemap.ts, manifest.ts, opengraph-image / twitter-image).
-  "manifest.webmanifest", "opengraph-image", "robots.txt", "sitemap.xml", "twitter-image",
-]);
+export const STATIC_SEGMENTS: ReadonlySet<string> = new Set(
+  (process.env.BEEHUB_ROUTE_SEGMENTS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
+);
 
 export type CspViolation = { directive: string; blockedHost: string; route: string; disposition: "enforce" | "report" };
 
