@@ -6,6 +6,7 @@ import { areConnected } from "./social/graph";
 import { haveApplicationRelation } from "./applications";
 import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
+import { accountTrust, assertContentCaps, contentHash, contentSignals, duplicateMessageCount, flagIfSpam, limitedAccountRateLimit } from "./security/spam";
 import { publishNewMessage } from "./realtime/message-hub";
 import type { MessageCursor } from "@/lib/message-cursor";
 import type { Actor } from "./auth/types";
@@ -82,6 +83,8 @@ export async function startConversation(actor: Actor, recipientId: string) {
   const existing = await db.conversation.findUnique({ where: { pairKey }, select: { id: true } });
   if (existing) return existing.id;
   await rateLimit("newConversation", actor.id);
+  // Limited accounts may only open a few conversations a day with members they aren't connected to.
+  if (!(await areConnected(actor.id, recipientId))) await limitedAccountRateLimit(await accountTrust(actor), "conversation", actor.id);
   const conv = await db.conversation.upsert({
     where: { pairKey },
     create: { pairKey, participants: { create: [{ userId: actor.id }, { userId: recipientId }] } },
@@ -116,13 +119,21 @@ export async function sendMessage(actor: Actor, conversationId: string, body: st
   if (other.user.status !== "ACTIVE") throw new ValidationError("This member is no longer available.");
   if (await isBlockedEitherWay(actor.id, other.userId)) throw new ForbiddenError("You can't message this member.");
   await rateLimit("message", actor.id);
+  const trust = await accountTrust(actor);
+  const signals = contentSignals(body);
+  assertContentCaps(trust, signals, "message");
+  await limitedAccountRateLimit(trust, "message", actor.id);
+  const hash = contentHash(body);
+  const duplicates = await duplicateMessageCount(actor.id, conversationId, hash);
   const now = new Date();
   const msg = await db.$transaction(async (tx) => {
-    const m = await tx.message.create({ data: { conversationId, senderId: actor.id, body } });
+    const m = await tx.message.create({ data: { conversationId, senderId: actor.id, body, contentHash: hash } });
     await tx.conversation.update({ where: { id: conversationId }, data: { lastMessageAt: now } });
     await tx.conversationParticipant.update({ where: { conversationId_userId: { conversationId, userId: actor.id } }, data: { lastReadAt: now } });
     return m;
   });
+  // Private messages stay private: a suspected spammer is flagged as an account, not by message.
+  await flagIfSpam({ type: "USER", id: actor.id }, actor.id, { ...signals, duplicates, trust });
   // Committed: wake the open streams of this conversation (the payload is only the id).
   await publishNewMessage(conversationId);
   // One unread notification per conversation is enough. It never quotes the message: notification

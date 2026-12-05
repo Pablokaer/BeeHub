@@ -1,3 +1,5 @@
+import { MAX_CURSOR_LENGTH } from "./cursor";
+
 export type SP = Record<string, string | string[] | undefined>;
 
 export function str(sp: SP, key: string): string | undefined {
@@ -20,6 +22,13 @@ export function enumList<T extends string>(sp: SP, key: string, labels: Record<T
 export function page(sp: SP): number {
   const n = Number(str(sp, "page"));
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
+}
+
+/** Raw keyset cursor (not trimmed to 200 chars like `str`); the search service validates it. */
+export function cursor(sp: SP): string | undefined {
+  const v = sp.cursor;
+  const s = Array.isArray(v) ? v[0] : v;
+  return s && s.length <= MAX_CURSOR_LENGTH ? s : undefined;
 }
 
 export function bool(sp: SP, key: string): boolean | undefined {
