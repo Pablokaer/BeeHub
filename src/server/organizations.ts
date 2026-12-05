@@ -11,6 +11,7 @@ import { setOrganizationTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
+import { closeOpenOpportunities } from "./opportunities";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { opportunityCardSelect, personSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
@@ -220,7 +221,9 @@ export async function setOrganizationArchived(actor: Actor, organizationId: stri
   await assertOrgPermission(actor, organizationId, "owner");
   await db.organization.update({ where: { id: organizationId }, data: { status: archived ? "ARCHIVED" : "ACTIVE" } });
   if (archived) {
-    await db.opportunity.updateMany({ where: { organizationId, status: "OPEN" }, data: { status: "CLOSED", closedAt: new Date() } });
+    // Everything the organization owns follows it: its own opportunities and those of its projects.
+    await closeOpenOpportunities({ organizationId }, actor.id);
+    await closeOpenOpportunities({ project: { organizationId } }, actor.id);
   }
   await audit({ actorId: actor.id, action: archived ? "org.archived" : "org.restored", entityType: "Organization", entityId: organizationId });
 }
