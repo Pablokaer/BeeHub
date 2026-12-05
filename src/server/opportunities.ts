@@ -9,6 +9,7 @@ import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedWithAny } from "./authz";
 import { setOpportunityTags, TagUsageChanges } from "./tags";
+import { invalidateOpportunityMatchScores } from "./match-scores";
 import { explainMatch } from "./matching";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
 import { opportunityCardSelect, personSelect } from "./selects";
@@ -204,6 +205,7 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
     });
     await setOpportunityTags(opportunityId, "SKILL", input.skills, tx, tagUsage);
     await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx, tagUsage);
+    await invalidateOpportunityMatchScores(opportunityId, tx);
     if (publishNow) await enqueueMatching(tx, opportunityId, actor.id);
   });
   await tagUsage.apply();

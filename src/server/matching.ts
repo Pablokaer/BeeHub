@@ -46,7 +46,7 @@ type OppRow = {
   tags: { kind: string; tag: { slug: string; name: string } }[];
 };
 
-function toOpportunity(o: OppRow): MatchOpportunity {
+export function toOpportunity(o: OppRow): MatchOpportunity {
   return {
     skills: o.tags.filter((t) => t.kind === "SKILL").map((t) => t.tag),
     topics: o.tags.filter((t) => t.kind === "TOPIC").map((t) => t.tag),
@@ -59,6 +59,12 @@ function toOpportunity(o: OppRow): MatchOpportunity {
 
 async function loadPerson(userId: string) {
   return db.user.findUnique({ where: { id: userId }, select: personSelect });
+}
+
+/** The member's matching inputs, or null if the user doesn't exist. */
+export async function loadMatchPerson(userId: string): Promise<MatchPerson | null> {
+  const person = await loadPerson(userId);
+  return person ? toPerson(person) : null;
 }
 
 export async function explainMatch(userId: string, opportunityId: string): Promise<MatchResult | null> {
