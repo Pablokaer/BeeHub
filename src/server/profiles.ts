@@ -6,12 +6,26 @@ import { NotFoundError, ValidationError } from "./errors";
 import { isArtId } from "@/lib/art-catalog";
 import { ART_CONFLICT_MESSAGE } from "@/lib/validation";
 import { isBlockedEitherWay } from "./authz";
-import { setUserTags } from "./tags";
+import { setUserTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
 import type { Actor, Viewer } from "./auth/types";
 
 export type ProfileLink = { label: string; url: string };
+
+/**
+ * Who may open a member's profile: "none" for missing, inactive, profile-less or blocked
+ * (either way) members, "restricted" for a members-only profile seen signed out, else "full".
+ * Shared by the profile page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export async function profileAccess(
+  viewer: Pick<Viewer, "id"> | null,
+  user: { id: string; status: string; profile: { visibility: string } | null } | null,
+): Promise<"none" | "restricted" | "full"> {
+  if (!user || user.status !== "ACTIVE" || !user.profile) return "none";
+  if (viewer && (await isBlockedEitherWay(viewer.id, user.id))) return "none";
+  return user.profile.visibility === "MEMBERS" && !viewer ? "restricted" : "full";
+}
 
 /**
  * Public profile view. Applies privacy settings server-side: hidden fields are never
@@ -28,11 +42,13 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
       educations: { orderBy: [{ endYear: "desc" }, { startYear: "desc" }] },
     },
   });
-  if (!user || user.status !== "ACTIVE" || !user.profile) return null;
-  if (viewer && (await isBlockedEitherWay(viewer.id, user.id))) return null;
+  const access = await profileAccess(viewer, user);
+  if (access === "none" || !user?.profile) return null;
   const isSelf = viewer?.id === user.id;
   const p = user.profile;
-  if (p.visibility === "MEMBERS" && !viewer) return { restricted: true as const, username: user.username, displayName: p.displayName, avatarKey: p.avatarKey, avatarArt: p.avatarArt };
+  // Members-only: the visitor already knows the username (it is in the URL) but gets no
+  // name or portrait, matching the placeholder used on every other surface.
+  if (access === "restricted") return { restricted: true as const, username: user.username };
 
   const rel = await relationship(viewer?.id, user.id);
   const connected = rel.connection === "ACCEPTED";
@@ -56,8 +72,9 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
     }),
     Promise.all([
       canSeeConnections ? connectionCount(user.id) : Promise.resolve(null),
-      followerCount({ userId: user.id }),
-      followingCount(user.id),
+      // Same audience as the lists themselves (see canSeeNetwork): no counts for lists shown as private.
+      canSeeConnections ? followerCount({ userId: user.id }) : Promise.resolve(null),
+      canSeeConnections ? followingCount(user.id) : Promise.resolve(null),
     ]),
     viewer && !isSelf ? mutualConnections(viewer.id, user.id, 3) : Promise.resolve({ count: 0, users: [] }),
   ]);
@@ -154,11 +171,12 @@ function assertProfileArt(input: Pick<z.infer<typeof profileSchema>, "avatarKey"
 export async function updateProfile(actor: Actor, input: z.infer<typeof profileSchema>) {
   assertProfileArt(input);
   const current = await db.profile.findUnique({ where: { userId: actor.id }, select: { avatarKey: true, avatarArt: true, coverKey: true } });
-  // Unchanged keys are kept as-is; newly referenced keys must be the actor's own uploads.
-  await assertOwnedMedia(actor, [input.avatarKey, input.coverKey].filter((k) => k && k !== current?.avatarKey && k !== current?.coverKey));
   // Availability "Unavailable" is exclusive.
   const availability = input.availability.includes("UNAVAILABLE") ? ["UNAVAILABLE" as const] : input.availability;
+  const tagUsage = new TagUsageChanges();
   await db.$transaction(async (tx) => {
+    // Unchanged keys are kept as-is; newly referenced keys must be the actor's own uploads.
+    await assertOwnedMedia(tx, actor, [input.avatarKey, input.coverKey].filter((k) => k && k !== current?.avatarKey && k !== current?.coverKey));
     await tx.profile.update({
       where: { userId: actor.id },
       data: {
@@ -178,9 +196,10 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
         coverArt: input.coverArt ?? null,
       },
     });
-    await setUserTags(actor.id, "SKILL", input.skills, tx);
-    await setUserTags(actor.id, "INTEREST", input.interests, tx);
+    await setUserTags(actor.id, "SKILL", input.skills, tx, tagUsage);
+    await setUserTags(actor.id, "INTEREST", input.interests, tx, tagUsage);
   });
+  await tagUsage.apply();
 }
 
 export async function updatePrivacy(actor: Actor, input: z.infer<typeof privacySchema>) {

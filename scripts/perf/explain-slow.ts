@@ -33,12 +33,13 @@ client.$on("query", (e) => {
 async function main() {
   const { getFeed } = await import("../../src/server/feed");
   const search = await import("../../src/server/search");
+  const { listPostsFor } = await import("../../src/server/posts");
   const { listConnections } = await import("../../src/server/social/graph");
   const matching = await import("../../src/server/matching");
 
   const viewer = async (id: string) => {
     const u = await client.user.findUniqueOrThrow({ where: { id }, select: { id: true, email: true, username: true, role: true, status: true } });
-    return { ...u, emailVerified: true, displayName: u.username, avatarKey: null, avatarArt: null, headline: null };
+    return { ...u, emailVerified: true, displayName: u.username, avatarKey: null, avatarArt: null, headline: null, twoFactorEnabled: false };
   };
   const median = await viewer("u25000");
   const heavy = await viewer("u1");
@@ -49,15 +50,19 @@ async function main() {
     await fn(); // second run: warm cache, this is the one we keep timings for
   };
   await run("feed-latest-heavy", () => getFeed(heavy, { mode: "latest" }));
-  await run("feed-latest-p20", () => getFeed(median, { mode: "latest", page: 20 }));
+  currentLabel = "feed-latest-p20-walk";
+  let latestP20: string | undefined;
+  for (let p = 1; p < 20; p++) latestP20 = (await getFeed(median, { mode: "latest", cursor: latestP20 })).nextCursor ?? undefined;
+  await run("feed-latest-p20", () => getFeed(median, { mode: "latest", cursor: latestP20 }));
   await run("feed-for-you-heavy", () => getFeed(heavy, { mode: "for-you" }));
   await run("search-posts-q", () => search.searchPosts(median, { q: "react" }));
   await run("search-posts-tag", () => search.searchPosts(median, { tag: "react" }));
+  await run("tag-page-posts", () => listPostsFor(median, { tagSlug: "react" }, { take: 10 }));
   await run("search-people-q", () => search.searchPeople(median, { q: "react design lisbon" }));
   await run("search-projects-q", () => search.searchProjects(median, { q: "climate" }));
   await run("search-opportunities-q", () => search.searchOpportunities(median, { q: "design" }));
   await run("search-opportunities-match", () => search.searchOpportunities(median, { sort: "match" }));
-  await run("list-connections-heavy", () => listConnections("u1", { page: 1 }));
+  await run("list-connections-heavy", () => listConnections({ id: "u1" }, "u1"));
   await run("recommend-opportunities", () => matching.recommendOpportunities("u500"));
   await run("suggest-people-heavy", () => matching.suggestPeople("u1"));
 

@@ -3,10 +3,21 @@ import type { Prisma } from "@/generated/prisma/client";
 
 /** Shared Prisma `select` shapes for list/card views. They never include private fields. */
 
+/**
+ * Profile fields of a person shown on a card or byline. `visibility` lets `redactPeople`
+ * (person-visibility.ts) hide members-only profiles from signed-out visitors, so every
+ * person select must include it. Redaction fails closed: a person selected without
+ * `profile.visibility` is treated as members-only and shown as a placeholder.
+ */
+export const personProfileSelect = { displayName: true, headline: true, avatarKey: true, avatarArt: true, visibility: true } as const;
+
+/** A person in bylines and member lists (post authors, commenters, team members, creators). */
+export const personSelect = { id: true, username: true, status: true, profile: { select: personProfileSelect } } as const;
+
 export const userCardSelect = {
   id: true,
   username: true,
-  profile: { select: { displayName: true, headline: true, avatarKey: true, avatarArt: true, location: true, showLocation: true, availability: true } },
+  profile: { select: { ...personProfileSelect, location: true, showLocation: true, availability: true } },
 } as const;
 
 export const projectCardSelect = {
@@ -59,7 +70,7 @@ export const opportunityCardSelect = {
   tags: { select: { kind: true, tag: { select: { slug: true, name: true } } } },
   project: { select: { id: true, slug: true, name: true, logoKey: true } },
   organization: { select: { id: true, slug: true, name: true, logoKey: true } },
-  createdBy: { select: { id: true, username: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true } } } },
+  createdBy: { select: personSelect },
   _count: { select: { applications: true } },
 } as const;
 

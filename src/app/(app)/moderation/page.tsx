@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
-import { requireViewerPage } from "@/server/auth/viewer";
-import { isStaff } from "@/server/auth/types";
+import { requireStaffPage } from "@/server/auth/viewer";
 import { backgroundJobsOverview, listAuditLog, listReports, moderationStats } from "@/server/moderation";
 import { reportReasonLabels } from "@/lib/constants";
 import { timeAgo } from "@/lib/format";
-import { resolveReportAction } from "@/app/actions/social";
+import { resolveReportAction, revealAuditNetworkAction } from "@/app/actions/social";
+import { AuditNetwork } from "./audit-network";
+import { AUDIT_LOG_IP_RETENTION_DAYS } from "@/server/retention";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, EmptyState, PageHeader, Panel, Stat, Tabs } from "@/components/ui/misc";
 import type { ReportStatus } from "@/generated/prisma/enums";
@@ -19,9 +19,9 @@ const isAutoReport = (r: { automatic: boolean }) => r.automatic;
 
 export default async function ModerationPage({ searchParams }: PageProps<"/moderation">) {
   const sp = await searchParams;
-  const viewer = await requireViewerPage("/moderation");
-  if (!isStaff(viewer)) notFound();
   const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : "open";
+  // Staff only, with two-factor on and a code entered in the last few minutes (SEC-09).
+  const viewer = await requireStaffPage(tab === "open" ? "/moderation" : `/moderation?tab=${tab}`);
   const stats = await moderationStats(viewer);
   return (
     <div className="mx-auto max-w-5xl">
@@ -110,31 +110,34 @@ async function Reports({ viewer, status }: { viewer: Parameters<typeof listRepor
 async function Audit({ viewerPromise }: { viewerPromise: Parameters<typeof listAuditLog>[0] }) {
   const rows = await listAuditLog(viewerPromise, 150);
   return (
-    <Panel className="overflow-x-auto p-0">
-      <table className="w-full text-[13px]">
-        <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">
-          <tr>
-            <th scope="col" className="px-4 py-2 font-semibold">When</th>
-            <th scope="col" className="px-4 py-2 font-semibold">Actor</th>
-            <th scope="col" className="px-4 py-2 font-semibold">Action</th>
-            <th scope="col" className="px-4 py-2 font-semibold">Entity</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line">
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td className="whitespace-nowrap px-4 py-2 text-muted">{timeAgo(r.createdAt)}</td>
-              <td className="px-4 py-2">{r.actor ? `@${r.actor.username}` : "system"}</td>
-              <td className="px-4 py-2 font-mono text-xs">{r.action}</td>
-              <td className="px-4 py-2 font-mono text-xs text-muted">
-                {r.entityType}
-                {r.entityId ? `:${r.entityId.slice(0, 10)}` : ""}
-              </td>
+    <>
+      <Panel className="overflow-x-auto p-0">
+        <table className="w-full text-[13px]">
+          <thead className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">
+            <tr>
+              <th scope="col" className="px-4 py-2 font-semibold">When</th>
+              <th scope="col" className="px-4 py-2 font-semibold">Actor</th>
+              <th scope="col" className="px-4 py-2 font-semibold">Action</th>
+              <th scope="col" className="px-4 py-2 font-semibold">Entity</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </Panel>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td className="whitespace-nowrap px-4 py-2 text-muted">{timeAgo(r.createdAt)}</td>
+                <td className="px-4 py-2">{r.actor ? `@${r.actor.username}` : "system"}</td>
+                <td className="px-4 py-2 font-mono text-xs">{r.action}</td>
+                <td className="px-4 py-2 font-mono text-xs text-muted">
+                  {r.entityType}
+                  {r.entityId ? `:${r.entityId.slice(0, 10)}` : ""}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+      {viewerPromise.role === "ADMIN" && <AuditNetwork action={revealAuditNetworkAction} ipRetentionDays={AUDIT_LOG_IP_RETENTION_DAYS} />}
+    </>
   );
 }
 

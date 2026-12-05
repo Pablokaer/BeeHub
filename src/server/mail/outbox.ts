@@ -7,7 +7,20 @@ import { logger } from "../logger";
 import { randomToken, sha256 } from "../security/crypto";
 import { EmailDeliveryError, describeDeliveryError, sendEmail } from "./mailer";
 import { isSuppressed } from "./suppression";
-import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTemplate, resetPasswordTemplate, verifyEmailTemplate } from "./templates";
+import {
+  accountDeletionTemplate,
+  deletionCancelledTemplate,
+  emailChangeConfirmTemplate,
+  emailChangeNoticeTemplate,
+  emailChangeRevertedTemplate,
+  emailInUseTemplate,
+  failedLoginsTemplate,
+  notificationDigestTemplate,
+  passwordChangedTemplate,
+  resetPasswordTemplate,
+  signupAttemptTemplate,
+  verifyEmailTemplate,
+} from "./templates";
 
 /**
  * Asynchronous email (outbox + `send-email` job).
@@ -22,20 +35,58 @@ import { failedLoginsTemplate, notificationDigestTemplate, passwordChangedTempla
  * So the token is not issued when the email is requested but when the job sends it: the job creates
  * the AuthToken, renders the link in memory and hands it to SMTP. The job payload holds only the
  * outbox id, the outbox row holds only the recipient and the template name until the email is sent,
- * and error text is sanitized. In production the rendered body is never written to the database (not
- * even after sending); elsewhere it is stored once the email is finished, for /dev/mailbox and tests.
+ * and error text is sanitized. The rendered body is never written to the database (not even after
+ * sending) unless MAIL_STORE_BODIES is on, which is for local development only (/dev/mailbox and the
+ * integration tests) and refused in production. Rows stored before this rule were redacted by the
+ * 20261204000000_redact_outbox_token_links migration; purging old outbox rows is the retention job (#16).
  */
 
-export type EmailKind = "verify-email" | "password-reset" | "password-changed" | "failed-logins" | "notification-digest";
+export type EmailKind =
+  | "verify-email"
+  | "password-reset"
+  | "password-changed"
+  | "failed-logins"
+  /** To the holder of a registered address someone tried to sign up with. */
+  | "signup-attempt"
+  | "notification-digest"
+  /** To the requested new address: the link that applies an email change. */
+  | "email-change-confirm"
+  /** To the current address: an email change was requested, with a link to undo it. */
+  | "email-change-notice"
+  /** To a requested new address that already has an account, instead of a confirmation link. */
+  | "email-in-use"
+  /** To the address an account was taken back from by a revert link. */
+  | "email-change-reverted"
+  /** The deletion was scheduled, with the restore link (ACCOUNT_RESTORE). */
+  | "account-deletion"
+  /** A pending deletion was cancelled by signing in. */
+  | "deletion-cancelled";
 
 /** With the backoff of src/server/jobs/runner.ts, 10 attempts span up to about 1.5 hours of provider outage. */
 export const SEND_EMAIL_MAX_ATTEMPTS = 10;
 export const VERIFY_TTL_MS = 48 * 3600 * 1000;
 export const RESET_TTL_MS = 3600 * 1000;
+export const EMAIL_CHANGE_TTL_MS = 24 * 3600 * 1000;
+/** Long enough for the owner to notice a hijack after it was confirmed. */
+export const EMAIL_REVERT_TTL_MS = 7 * 24 * 3600 * 1000;
+
+/** Tokens sent by email. TWO_FACTOR_LOGIN challenges live in a cookie (src/server/auth/two-factor.ts). */
+type EmailedTokenType = Exclude<AuthTokenType, "TWO_FACTOR_LOGIN">;
+
+/** A restore link (ACCOUNT_RESTORE) has no fixed lifetime: it expires when the deletion grace period ends. */
+const TOKEN_TTL_MS: Record<Exclude<EmailedTokenType, "ACCOUNT_RESTORE">, number> = {
+  EMAIL_VERIFY: VERIFY_TTL_MS,
+  PASSWORD_RESET: RESET_TTL_MS,
+  EMAIL_CHANGE: EMAIL_CHANGE_TTL_MS,
+  EMAIL_REVERT: EMAIL_REVERT_TTL_MS,
+};
 
 const PENDING_SUBJECT = "(rendered when sent)";
 const PENDING_BODY = "[Rendered when the email is sent]";
-export const OMITTED_BODY = "[Email body omitted in production]";
+export const OMITTED_BODY = "[Email body not stored (MAIL_STORE_BODIES is off)]";
+
+/** Whether finished emails keep their rendered body in the outbox (MAIL_STORE_BODIES, local development only). */
+const storeBodies = () => env().MAIL_STORE_BODIES;
 
 /**
  * Queues an email for `userId` at address `to`. Pass the transaction of the change that causes it.
@@ -58,7 +109,7 @@ export async function queueEmail(tx: Tx, email: { kind: EmailKind; to: string; u
 export async function cancelQueuedEmails(tx: Tx, userId: string, kinds: EmailKind[]) {
   await tx.emailOutbox.updateMany({
     where: { userId, kind: { in: kinds }, status: "QUEUED" },
-    data: { status: "CANCELLED", ...(env().NODE_ENV === "production" ? { text: OMITTED_BODY } : {}) },
+    data: { status: "CANCELLED", ...(storeBodies() ? {} : { text: OMITTED_BODY }) },
   });
 }
 
@@ -95,7 +146,7 @@ export async function failOutboxEmail(outboxId: string) {
   const failed = await db.$transaction(async (tx) => {
     const { count } = await tx.emailOutbox.updateMany({
       where: { id: outboxId, status: "QUEUED" },
-      data: { status: "FAILED", ...(env().NODE_ENV === "production" ? { text: OMITTED_BODY } : {}) },
+      data: { status: "FAILED", ...(storeBodies() ? {} : { text: OMITTED_BODY }) },
     });
     if (count) await tx.notification.updateMany({ where: { emailOutboxId: outboxId, emailStatus: "QUEUED" }, data: { emailStatus: "FAILED" } });
     return count > 0;
@@ -104,12 +155,14 @@ export async function failOutboxEmail(outboxId: string) {
 }
 
 /**
- * Records the final status (and, outside production, the rendered email). Digest notifications follow
+ * Records the final status, the rendered subject and (with MAIL_STORE_BODIES only) the rendered body. Digest notifications follow
  * the email, or with `release` go back to the unclaimed QUEUED pool for the next digest run.
  */
 async function finish(row: OutboxRow, status: EmailStatus, rendered?: Rendered, opts: { release?: boolean } = {}) {
-  const production = env().NODE_ENV === "production";
-  const content = production ? { text: OMITTED_BODY, ...(rendered ? { subject: rendered.subject } : {}) } : rendered ? { subject: rendered.subject, text: rendered.text } : {};
+  const content = {
+    ...(rendered ? { subject: rendered.subject } : {}),
+    ...(!storeBodies() ? { text: OMITTED_BODY } : rendered ? { text: rendered.text } : {}),
+  };
   await db.$transaction(async (tx) => {
     const { count } = await tx.emailOutbox.updateMany({
       where: { id: row.id, status: "QUEUED" },
@@ -131,7 +184,7 @@ async function discardToken(rendered: Rendered) {
 }
 
 const nameOf = (u: { username: string; profile: { displayName: string } | null }) => u.profile?.displayName ?? u.username;
-const userSelect = { email: true, username: true, status: true, emailVerifiedAt: true, profile: { select: { displayName: true } } } as const;
+const userSelect = { email: true, pendingEmail: true, username: true, status: true, emailVerifiedAt: true, profile: { select: { displayName: true } } } as const;
 
 /** Renders the email; null when it no longer applies (CANCELLED), RELEASE for a digest whose recipient changed. */
 async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null> {
@@ -141,12 +194,35 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       return issueTokenAndRender(row, row.userId, "EMAIL_VERIFY");
     case "password-reset":
       return issueTokenAndRender(row, row.userId, "PASSWORD_RESET");
+    case "account-deletion":
+      return issueTokenAndRender(row, row.userId, "ACCOUNT_RESTORE");
+    case "email-change-confirm":
+      return issueTokenAndRender(row, row.userId, "EMAIL_CHANGE");
+    case "email-change-notice":
+      return issueTokenAndRender(row, row.userId, "EMAIL_REVERT");
+    case "email-in-use": {
+      // Only while that address is still the pending request; a newer request or a cancel supersedes it.
+      const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
+      if (!user || user.status === "DELETED" || !sameAddress(user.pendingEmail, row.to)) return null;
+      return emailInUseTemplate();
+    }
+    case "email-change-reverted": {
+      const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
+      if (!user || user.status === "DELETED") return null;
+      return emailChangeRevertedTemplate();
+    }
     case "password-changed":
-    case "failed-logins": {
+    case "failed-logins":
+    case "signup-attempt":
+    case "deletion-cancelled": {
       // Security alerts go to the address the account had when the event happened, even if it changed since.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED") return null;
-      return row.kind === "password-changed" ? passwordChangedTemplate(nameOf(user)) : failedLoginsTemplate(nameOf(user));
+      const name = nameOf(user);
+      if (row.kind === "password-changed") return passwordChangedTemplate(name);
+      if (row.kind === "failed-logins") return failedLoginsTemplate(name);
+      if (row.kind === "signup-attempt") return signupAttemptTemplate(name);
+      return deletionCancelledTemplate(name);
     }
     case "notification-digest": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
@@ -166,27 +242,62 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
   }
 }
 
+const sameAddress = (a: string | null | undefined, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
+
+type User = { email: string; pendingEmail: string | null; status: string; emailVerifiedAt: Date | null; deletionScheduledFor: Date | null };
+
 /**
- * Issues the verification or reset token for this email, under the user's row lock (the same lock the
- * credential changes take). Returns null when the email no longer applies: cancelled meanwhile, the
- * address changed, already verified, or the account can no longer use the link.
+ * Whether the email still applies, and the address the token is bound to (AuthToken.email). For the
+ * notice to the previous address, `newEmail` is the address being moved to.
  */
-async function issueTokenAndRender(row: OutboxRow, userId: string, type: AuthTokenType): Promise<Rendered | null> {
+function tokenTarget(type: EmailedTokenType, user: User, to: string): { email: string | null; newEmail?: string } | null {
+  switch (type) {
+    case "EMAIL_VERIFY":
+      return user.email === to && !user.emailVerifiedAt && user.status !== "DELETED" ? { email: null } : null;
+    case "PASSWORD_RESET":
+      return user.email === to && user.status !== "DELETED" && user.status !== "SUSPENDED" ? { email: null } : null;
+    case "EMAIL_CHANGE":
+      return sameAddress(user.pendingEmail, to) && user.status !== "DELETED" && user.status !== "SUSPENDED" ? { email: to } : null;
+    case "EMAIL_REVERT": {
+      if (user.status === "DELETED") return null;
+      // Still pending, or already confirmed (the account moved away from this address). Neither: the
+      // change was cancelled or superseded, so there is nothing to undo.
+      const newEmail = user.pendingEmail ?? (user.email !== to ? user.email : null);
+      return newEmail ? { email: to, newEmail } : null;
+    }
+    case "ACCOUNT_RESTORE":
+      // Only while the deletion is still pending; the link expires with the grace period.
+      return user.email === to && user.status !== "DELETED" && !!user.deletionScheduledFor && user.deletionScheduledFor > new Date() ? { email: null } : null;
+  }
+}
+
+/**
+ * Issues the token for this email, under the user's row lock (the same lock the credential changes
+ * take). Returns null when the email no longer applies: cancelled meanwhile, the address changed,
+ * already verified, the change or the deletion was cancelled, or the account can no longer use the link.
+ * A restore link expires when the deletion grace period ends.
+ */
+async function issueTokenAndRender(row: OutboxRow, userId: string, type: EmailedTokenType): Promise<Rendered | null> {
   const token = randomToken(32);
   const tokenHash = sha256(token);
-  const name = await db.$transaction(async (tx) => {
+  const issued = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const current = await tx.emailOutbox.findUnique({ where: { id: row.id }, select: { status: true } });
     if (current?.status !== "QUEUED") return null;
-    const user = await tx.user.findUnique({ where: { id: userId }, select: userSelect });
-    if (!user || user.email !== row.to) return null;
-    if (type === "EMAIL_VERIFY" && (user.emailVerifiedAt || user.status === "DELETED")) return null;
-    if (type === "PASSWORD_RESET" && (user.status === "DELETED" || user.status === "SUSPENDED")) return null;
-    const ttl = type === "EMAIL_VERIFY" ? VERIFY_TTL_MS : RESET_TTL_MS;
-    await tx.authToken.create({ data: { userId, type, tokenHash, expiresAt: new Date(Date.now() + ttl) } });
-    return nameOf(user);
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { ...userSelect, deletionScheduledFor: true } });
+    const target = user && tokenTarget(type, user, row.to);
+    if (!user || !target) return null;
+    const expiresAt = type === "ACCOUNT_RESTORE" ? user.deletionScheduledFor! : new Date(Date.now() + TOKEN_TTL_MS[type]);
+    await tx.authToken.create({ data: { userId, type, tokenHash, email: target.email, expiresAt } });
+    return { name: nameOf(user), newEmail: target.newEmail, expiresAt };
   });
-  if (name === null) return null;
-  const tpl = type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token) : resetPasswordTemplate(name, token);
+  if (issued === null) return null;
+  const { name, newEmail, expiresAt } = issued;
+  const tpl =
+    type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token)
+    : type === "PASSWORD_RESET" ? resetPasswordTemplate(name, token)
+    : type === "EMAIL_CHANGE" ? emailChangeConfirmTemplate(name, token)
+    : type === "ACCOUNT_RESTORE" ? accountDeletionTemplate(name, token, expiresAt)
+    : emailChangeNoticeTemplate(name, newEmail ?? "", token);
   return { subject: tpl.subject, text: tpl.text, tokenHash };
 }

@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // A real SMTP transport (mocked at nodemailer), so delivery can fail and succeed on demand.
 const sendMail = vi.hoisted(() => vi.fn());
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail }) } }));
-const settings = vi.hoisted(() => ({ NODE_ENV: "test" as "test" | "production" }));
+// .env.test turns MAIL_STORE_BODIES on so tests can read links from the outbox; the tests below turn it off.
+const settings = vi.hoisted(() => ({ MAIL_STORE_BODIES: true }));
 vi.mock("@/server/env", async (orig) => {
   const real = await orig<typeof import("@/server/env")>();
   return { ...real, env: () => ({ ...real.env(), SMTP_URL: "smtp://test.invalid", ...settings }) };
@@ -38,7 +41,7 @@ beforeEach(async () => {
   await resetDb();
   sendMail.mockReset();
   sendMail.mockResolvedValue({});
-  settings.NODE_ENV = "test";
+  settings.MAIL_STORE_BODIES = true;
 });
 
 describe("asynchronous email", () => {
@@ -148,15 +151,54 @@ describe("asynchronous email", () => {
     }
   });
 
-  it("stores no body in production, before or after sending", async () => {
-    settings.NODE_ENV = "production";
+  it("with MAIL_STORE_BODIES off, a stored reset email contains no token, before or after sending", async () => {
+    settings.MAIL_STORE_BODIES = false;
     const u = await createUser();
     await requestPasswordReset(u.email, { ip: "1.2.3.4" });
     expect((await db.emailOutbox.findFirstOrThrow()).text).not.toContain("token=");
     await drainJobs();
     const row = await db.emailOutbox.findFirstOrThrow();
-    expect(row).toMatchObject({ status: "SENT", text: OMITTED_BODY });
-    expect(tokenIn(sentTexts()[0]!)).toBeTruthy(); // the member still got the link
+    expect(row).toMatchObject({ status: "SENT", subject: expect.stringContaining("Reset your"), text: OMITTED_BODY });
+    const token = tokenIn(sentTexts()[0]!)!;
+    expect(token).toBeTruthy(); // the member still got the link
+    expect(JSON.stringify(await db.emailOutbox.findMany())).not.toContain(token);
+    await expect(resetPassword(token, "a brand new password")).resolves.toMatchObject({ id: u.id });
+  });
+
+  it("with MAIL_STORE_BODIES off, failed and cancelled emails keep no body either", async () => {
+    settings.MAIL_STORE_BODIES = false;
+    const u = await createUser();
+    sendMail.mockRejectedValue(smtpError());
+    await requestPasswordReset(u.email, { ip: "1.2.3.4" });
+    await db.job.updateMany({ data: { maxAttempts: 1 } });
+    await drainJobs();
+    await requestPasswordReset(u.email, { ip: "1.2.3.4" });
+    await changePassword(u, "correct horse battery", "another good password", null);
+    const rows = await db.emailOutbox.findMany({ where: { kind: "password-reset" }, orderBy: { createdAt: "asc" } });
+    expect(rows.map((r) => [r.status, r.text])).toEqual([
+      ["FAILED", OMITTED_BODY],
+      ["CANCELLED", OMITTED_BODY],
+    ]);
+  });
+
+  it("the redaction migration strips bodies that hold token links, and only those", async () => {
+    const sql = readFileSync(path.join(process.cwd(), "prisma/migrations/20261204000000_redact_outbox_token_links/migration.sql"), "utf8");
+    const base = { to: "old@example.test", subject: "s", status: "SENT" as const };
+    await db.emailOutbox.createMany({
+      data: [
+        { ...base, kind: "verify-email", text: "Confirm: http://localhost:3000/verify-email?token=live-verify-token" },
+        { ...base, kind: "password-reset", text: "Reset: https://app.test/reset-password?token=live-reset-token\nIt expires in 1 hour." },
+        { ...base, kind: "password-changed", text: "Your password was changed." },
+      ],
+    });
+    await db.$executeRawUnsafe(sql);
+    await db.$executeRawUnsafe(sql); // idempotent
+    const rows = await db.emailOutbox.findMany({ orderBy: { kind: "asc" } });
+    expect(rows.map((r) => [r.kind, r.text])).toEqual([
+      ["password-changed", "Your password was changed."],
+      ["password-reset", "[Email body redacted: it contained a verification or reset link]"],
+      ["verify-email", "[Email body redacted: it contained a verification or reset link]"],
+    ]);
   });
 
   it("respects the suppression list: no token, no send", async () => {
@@ -234,5 +276,51 @@ describe("notification digests", () => {
     expect(sendMail.mock.calls.map((c) => (c[0] as { to: string }).to).sort()).toEqual(users.map((u) => u.email).sort());
     expect(await db.notification.count({ where: { emailStatus: "SENT" } })).toBe(15);
     expect(await queueNotificationDigests()).toEqual({ users: 0, notifications: 0 });
+  });
+
+  it("walks the queue in batches and still sends each member one digest", async () => {
+    const [a, b, c] = [await createUser(), await createUser(), await createUser()];
+    const gone = await createUser();
+    await db.user.update({ where: { id: gone.id }, data: { status: "SUSPENDED" } });
+    // Interleaved in time, so every member's notifications span several batches of 2.
+    const start = Date.now() - 60_000;
+    const order = [a, b, c, gone, a, b, c, gone, a, b, c];
+    await db.notification.createMany({
+      data: order.map((u, i) => ({ userId: u.id, type: "CONNECTION_REQUEST" as const, href: "/network/requests", text: `Update ${i}`, emailStatus: "QUEUED" as const, createdAt: new Date(start + i * 1000) })),
+    });
+
+    expect(await queueNotificationDigests({ batchSize: 2 })).toEqual({ users: 3, notifications: 9 });
+    const digests = await db.emailOutbox.findMany({ where: { kind: "notification-digest" } });
+    expect(digests.map((d) => d.userId).sort()).toEqual([a.id, b.id, c.id].sort());
+    for (const d of digests) expect(await db.notification.count({ where: { emailOutboxId: d.id } })).toBe(3);
+    // The ineligible member's notifications leave the queue without an email.
+    expect((await db.notification.findMany({ where: { userId: gone.id } })).map((n) => n.emailStatus)).toEqual([null, null]);
+  });
+
+  it("stops after maxBatches and leaves the rest for the next run", async () => {
+    const users = [await createUser(), await createUser(), await createUser()];
+    const start = Date.now() - 60_000;
+    await db.notification.createMany({
+      data: users.map((u, i) => ({ userId: u.id, type: "CONNECTION_REQUEST" as const, href: "/network/requests", text: `Update ${i}`, emailStatus: "QUEUED" as const, createdAt: new Date(start + i * 1000) })),
+    });
+    expect(await queueNotificationDigests({ batchSize: 1, maxBatches: 2 })).toEqual({ users: 2, notifications: 2 });
+    const left = await db.notification.findFirstOrThrow({ where: { emailOutboxId: null } });
+    expect(left.userId).toBe(users[2]!.id);
+    expect(await queueNotificationDigests({ batchSize: 1, maxBatches: 2 })).toEqual({ users: 1, notifications: 1 });
+  });
+
+  it("reads the queue through the partial index", async () => {
+    const b = await createUser();
+    await queueDigest(b, 3);
+    await db.$executeRawUnsafe(`ANALYZE "Notification"`);
+    const plan = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL enable_seqscan = off`);
+      return tx.$queryRawUnsafe<{ "QUERY PLAN": string }[]>(
+        `EXPLAIN SELECT id, "userId", "createdAt" FROM "Notification"
+         WHERE "emailStatus" = 'QUEUED' AND "emailOutboxId" IS NULL AND ("createdAt", id) > ('2000-01-01', '')
+         ORDER BY "createdAt", id LIMIT 500 FOR UPDATE SKIP LOCKED`,
+      );
+    });
+    expect(plan.map((r) => r["QUERY PLAN"]).join("\n")).toContain("Notification_email_queued_idx");
   });
 });
