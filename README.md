@@ -91,7 +91,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 - **For you** (ranked) and **Latest from your network** modes. Each post shows why it is in your feed ("From your network", "Matches your skills"…).
 
 ### Messaging and notifications
-- One-to-one conversations with unread state, respecting message permissions and blocks.
+- One-to-one conversations with unread state, respecting message permissions and blocks. New messages are pushed over server-sent events (Postgres LISTEN/NOTIFY, one listening connection per server process), with backed-off polling as the fallback. The DATABASE_URL must allow LISTEN (not a transaction-mode pooler such as PgBouncer).
 - In-app notifications for connections, follows, comments, replies, likes, shares, mentions, messages, applications, matches, invitations, partnerships and updates from followed entities, with per-type preferences and optional **email digests**.
 
 ### Settings, data and safety
@@ -154,7 +154,7 @@ Candidate posts from the last 21 days (your network's newest posts, posts and op
 Weights add up to 100 (required skills 40, availability 15, topics 10, interests 10, collaboration type 10, work mode 5, experience 5, location 5). Items appear in recommendations from a score of 35; publishing an opportunity notifies up to 50 members scoring 60 or more. See `src/config/matching.ts`. "Best match" sorting reads scores precomputed per member (`OpportunityMatchScore`, `src/server/match-scores.ts`): they are filled on the first match search, dropped when the profile or the opportunity changes, and recomputed automatically when the weights change.
 
 ### Search
-Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules. Posts use full-text search instead: a trigger-maintained, weighted `tsvector` (tag names and slugs, then body) with a GIN index, queried with `websearch_to_tsquery` (whole words, `"phrases"`, `or`, `-exclude`). Tag pages read posts in order from a `PostTag (tagId, createdAt, postId)` index.
+Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules. Posts use full-text search instead: a trigger-maintained, weighted `tsvector` (tag names and slugs, then body) with a GIN index, queried with `websearch_to_tsquery` (whole words, `"phrases"`, `or`, `-exclude`). People use full-text search too: one trigger-maintained, weighted `tsvector` per profile (username and name, skill and interest tags, headline and bio) with a GIN index, where every word of the query must prefix-match a word of the profile ("pab" finds "pablo"). Tag pages read posts in order from a `PostTag (tagId, createdAt, postId)` index.
 
 ### Notifications and email
 Services create notifications as side effects of actions. Emails are asynchronous (`src/server/mail/outbox.ts`): requesting one writes an `EmailOutbox` row (status `QUEUED`) and a `send-email` [background job](#background-jobs) in the transaction of the change that causes it, so no request waits on SMTP. The job renders and delivers the email and records the outcome:
@@ -482,7 +482,7 @@ src/app/                routes
                         notifications, profiles (/u), projects (/p), organizations (/o),
                         management pages, settings, saved, analytics, moderation
   actions/              server actions (session → validate → service → refresh)
-  api/                  uploads, media, tag and mention autocomplete, message polling,
+  api/                  uploads, media, tag and mention autocomplete, message stream + polling,
                         data export, health, cron
 src/server/             domain services: auth, authz, profiles, organizations, projects,
                         opportunities, applications, posts, feed, search, matching,
