@@ -544,9 +544,13 @@ model Profile {
   followApproval     Boolean             @default(false)
   searchable         Boolean             @default(true)
   updatedAt          DateTime            @updatedAt
+  /// Weighted full-text document (username and name A, skill/interest tags B, headline and bio C),
+  /// maintained by triggers; queried with raw SQL in searchPeople.
+  searchVector       Unsupported("tsvector")?
   user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([displayName])
+  @@index([searchVector], type: Gin)
 }
 
 model Experience {
@@ -1150,6 +1154,8 @@ model Notification {
   @@index([emailOutboxId])
   /// Retention purge of read notifications (src/server/retention.ts).
   @@index([readAt])
+  // Plus the partial index "Notification_email_queued_idx" on (createdAt, id) for the unclaimed QUEUED rows
+  // the digest reads, in SQL only (migration 20261205816500): Prisma needs a preview feature for partial indexes.
 }
 
 model NotificationPreference {

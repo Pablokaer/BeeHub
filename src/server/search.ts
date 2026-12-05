@@ -27,7 +27,8 @@ import type { Viewer } from "./auth/types";
  * Discovery search across people, projects, organizations, opportunities and posts.
  * Free text is split into terms; every term must match a name/description field or a
  * tag (AND of ORs). Text columns are backed by pg_trgm GIN indexes, so ILIKE stays fast.
- * Posts are the exception: they use the full-text "searchVector" column (see searchPosts).
+ * Posts and people are the exception: they use full-text "searchVector" columns (see searchPosts and
+ * searchPeople).
  * Private data (hidden profiles, private projects, hidden locations) is filtered here;
  * members-only people that still appear (opportunity creators, post authors) are
  * redacted for signed-out viewers by `redactPeople`.
@@ -78,40 +79,54 @@ export type PeopleFilters = {
   page?: number;
 };
 
+/** `%text%` for ILIKE, with the pattern characters escaped (Prisma's `contains` does the same). */
+const likeContains = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+
+/**
+ * Members matching free text and filters, most recently updated profile first. Free text is matched
+ * against the GIN-indexed Profile."searchVector" (username, display name, skill and interest tags,
+ * headline, bio) with prefix words (search_prefix_query in the profile_search_vector migration). Filters
+ * and privacy rules apply to the same Profile ⋈ User row, so the whole search is one join.
+ * Prisma cannot express it, so the page of ids comes from raw SQL and the cards are loaded by id.
+ */
 export async function searchPeople(viewer: Viewer | null, f: PeopleFilters) {
   const { page, skip, take } = paged(f.page);
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
-  const and: Prisma.UserWhereInput[] = [
-    { status: "ACTIVE" },
-    { profile: { searchable: true, ...(viewer ? {} : { visibility: "PUBLIC" }) } },
+  const and: Prisma.Sql[] = [
+    Prisma.sql`u.status = 'ACTIVE'`,
+    Prisma.sql`pr.searchable`,
+    // Members-only profiles are hidden from signed-out visitors.
+    ...(viewer ? [] : [Prisma.sql`pr.visibility = 'PUBLIC'`]),
   ];
-  if (blocked.length) and.push({ id: { notIn: blocked } });
-  for (const t of terms(f.q)) {
-    and.push({
-      OR: [
-        { username: { contains: t, mode: "insensitive" } },
-        { profile: { displayName: { contains: t, mode: "insensitive" } } },
-        { profile: { headline: { contains: t, mode: "insensitive" } } },
-        { profile: { bio: { contains: t, mode: "insensitive" } } },
-        { skills: { some: tagMatch(t) } },
-      ],
-    });
-  }
-  for (const s of slugs(f.skills)) and.push({ skills: { some: { kind: "SKILL", tag: { slug: s } } } });
-  for (const s of slugs(f.interests)) and.push({ skills: { some: { kind: "INTEREST", tag: { slug: s } } } });
-  if (f.location) and.push({ profile: { showLocation: true, location: { contains: f.location.trim(), mode: "insensitive" } } });
-  if (f.availability?.length) and.push({ profile: { availability: { hasSome: f.availability } } });
-  if (f.experience?.length) and.push({ profile: { experienceLevel: { in: f.experience } } });
-  if (f.language) and.push({ profile: { languages: { has: f.language.trim() } } });
-  const where = { AND: and };
-  const rows = await db.user.findMany({
-    where,
-    orderBy: [{ profile: { updatedAt: "desc" } }],
-    skip,
-    take,
-    select: { ...userCardSelect, skills: { where: { kind: "SKILL" }, take: 6, select: { tag: { select: { slug: true, name: true } } } } },
-  });
-  return pageOf(redactPeople(viewer, rows), page);
+  if (blocked.length) and.push(Prisma.sql`u.id <> ALL(${blocked})`);
+  // Every word must prefix-match a word of the document ("pab" finds "pablo", "next-js" finds "Next.js").
+  const words = terms(f.q);
+  if (words.length) and.push(Prisma.sql`pr."searchVector" @@ search_prefix_query(${words.join(" ")})`);
+  const tagged = (kind: "SKILL" | "INTEREST", slug: string) =>
+    Prisma.sql`EXISTS (SELECT 1 FROM "UserTag" ut JOIN "Tag" t ON t.id = ut."tagId" WHERE ut."userId" = u.id AND ut.kind = ${kind}::"UserTagKind" AND t.slug = ${slug})`;
+  for (const s of slugs(f.skills)) and.push(tagged("SKILL", s));
+  for (const s of slugs(f.interests)) and.push(tagged("INTEREST", s));
+  // A hidden location can't be used to find someone.
+  if (f.location?.trim()) and.push(Prisma.sql`pr."showLocation" AND pr.location ILIKE ${likeContains(f.location.trim())}`);
+  if (f.availability?.length) and.push(Prisma.sql`pr.availability::text[] && ${f.availability}::text[]`);
+  if (f.experience?.length) and.push(Prisma.sql`pr."experienceLevel"::text = ANY(${f.experience}::text[])`);
+  if (f.language?.trim()) and.push(Prisma.sql`${f.language.trim()} = ANY(pr.languages)`);
+  const where = Prisma.join(and, " AND ");
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT u.id FROM "Profile" pr JOIN "User" u ON u.id = pr."userId" WHERE ${where}
+    ORDER BY pr."updatedAt" DESC, pr."userId" DESC
+    LIMIT ${take} OFFSET ${skip}`;
+  // Load cards only for the visible page, not the look-ahead row.
+  const { items, hasMore } = pageOf(rows, page);
+  const ids = items.map((r) => r.id);
+  const users = ids.length
+    ? await db.user.findMany({
+        where: { id: { in: ids } },
+        select: { ...userCardSelect, skills: { where: { kind: "SKILL" }, take: 6, select: { tag: { select: { slug: true, name: true } } } } },
+      })
+    : [];
+  const byId = new Map(users.map((u) => [u.id, u]));
+  return { items: redactPeople(viewer, ids.flatMap((id) => byId.get(id) ?? [])), page, hasMore };
 }
 
 // ───────────── Projects ─────────────
