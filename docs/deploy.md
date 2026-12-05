@@ -126,6 +126,8 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `LOG_LEVEL` | `debug`, `info` (default), `warn`, `error`. |
 | `METRICS_TOKEN` | Bearer token for `GET /api/metrics`. Empty disables it; when set, at least 32 characters and not a placeholder. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Optional OpenTelemetry tracing; off while the endpoint is empty. |
+| `ERROR_REPORTER` | Error reporter for the app and the worker: `otel` (default: `error.reported` log line, span exception, `beehub_error_reports_total`) or `none`. A vendor tracker is added as another name; see [OBSERVABILITY.md](OBSERVABILITY.md#plugging-in-an-error-tracker). |
+| `APP_RELEASE` | Optional build id (e.g. the git SHA) attached to every error report as `release`. |
 
 `NODE_ENV=production`, `PORT=3000`, `HOSTNAME=0.0.0.0` and `APP_VERSION` (the build's git sha, from the `GIT_SHA` build arg; not a secret, and only a hex sha is ever echoed) are set by the image. Do not set `SCRYPT_FAST` or `JOBS_INLINE` in production.
 

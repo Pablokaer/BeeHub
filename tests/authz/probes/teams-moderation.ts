@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import sharp from "sharp";
 import { NextRequest } from "next/server";
 import { db } from "@/server/db";
-import { env } from "@/server/env";
+import { env, originOf } from "@/server/env";
 import { cancelPartnershipRequest, endPartnership, requestPartnership, respondToPartnership, type EntityRef } from "@/server/partnerships";
 import { cancelInvitation, inviteToOrganization, listMyInvitations, respondToInvitation } from "@/server/invitations";
 import { getOrganizationForManage, getOrganizationPage } from "@/server/organizations";
@@ -29,6 +29,7 @@ import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as healthLiveRoute } from "@/app/api/health/live/route";
 import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import { POST as clientErrorsRoute } from "@/app/api/client-errors/route";
 import { POST as cspReportRoute } from "@/app/api/csp-report/route";
 import sitemap from "@/app/sitemap";
 import { getPublicOpportunityCard, getPublicProjectCard } from "@/server/seo";
@@ -368,6 +369,20 @@ async function checkCron(k: string) {
   else expect((await routeAs(k, () => cronCall("Bearer "))).status, "secret unset").toBe(403);
 }
 
+const clientErrorCall = (origin: string) =>
+  clientErrorsRoute(
+    new NextRequest("http://localhost/api/client-errors", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "error", name: "Error", message: "authz probe" }),
+    }),
+  );
+
+async function checkClientErrors(k: string) {
+  expect((await routeAs(k, () => clientErrorCall(originOf(env().APP_URL)!))).status, "same-origin report").toBe(204);
+  expect((await routeAs(k, () => clientErrorCall("https://evil.example"))).status, "cross-origin report").toBe(403);
+}
+
 /** Bounce/complaint webhooks: a session is no credential, and missing or forged credentials suppress nothing. */
 async function checkEmailWebhooks(k: string) {
   const target = `${uniq("victim")}@x.test`;
@@ -428,6 +443,7 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+  "EP-05": { custom: { ANON: () => checkClientErrors("ANON"), MBR: () => checkClientErrors("MBR") } },
   // Public by design, and the same for everyone: "A" when the public project is listed and the private one
   // is not, even for the private project's own owner.
   "EP-06": {

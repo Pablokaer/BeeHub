@@ -54,6 +54,10 @@ export const RATE_RULES = {
   limitedConnectionRequest: { limit: 10, windowSec: 24 * 60 * 60 },
   // New conversations with members who aren't connections.
   limitedConversation: { limit: 5, windowSec: 24 * 60 * 60 },
+  // Browser error reports (POST /api/client-errors), per hashed client address; each page load sends
+  // at most 10. The site-wide budget applies when the address is unknown (no trusted proxy).
+  clientError: { limit: 30, windowSec: 10 * 60 },
+  clientErrorGlobal: { limit: 300, windowSec: 10 * 60 },
   // CSP violation reports (POST /api/csp-report), per client address; one page view can trigger several.
   cspReport: { limit: 60, windowSec: 10 * 60 },
   // Site-wide cap used when the client address is unknown (no trusted proxy).
