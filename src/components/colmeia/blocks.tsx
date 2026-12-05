@@ -43,13 +43,12 @@ export function Metrics({ items, className }: { items: Metric[]; className?: str
     <div className={cn("cm-metrics", className)} style={{ ["--cm-metric-count" as string]: items.length }}>
       {items.map((m) =>
         m.href ? (
-          <Link key={m.label} href={m.href} aria-label={`${m.value} ${m.label}${m.hint ? `, ${m.hint}` : ""}`}>
-            <span className="cm-metric-number" aria-hidden="true">
-              {m.value}
-            </span>
-            <span className="cm-metric-label" aria-hidden="true">
-              {m.label}
-            </span>
+          // The name comes from the visible text (WCAG 2.5.3, axe label-content-name-mismatch):
+          // the space between the spans keeps it "12 Followers"; the flex column drops it visually.
+          <Link key={m.label} href={m.href}>
+            <span className="cm-metric-number">{m.value}</span>{" "}
+            <span className="cm-metric-label">{m.label}</span>
+            {m.hint && <span className="sr-only">, {m.hint}</span>}
           </Link>
         ) : (
           <div key={m.label}>
