@@ -444,6 +444,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm test` | Unit and integration tests (uses the database in `.env.test`, or `TEST_DATABASE_URL` when set) |
 | `npm run test:coverage` | The same tests with V8 coverage of `src/server` and `src/lib`; fails below the thresholds in `vitest.config.mts` (CI runs it and uploads `coverage/`) |
 | `npm run test:e2e` | Playwright end-to-end tests against the standalone production server (`.next/standalone/server.js`, as in Docker) on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
+| `E2E_CROSS_BROWSER=1 npx playwright test --project firefox --project webkit` | The account-flow, feed and phone specs on Firefox and WebKit (iPhone 14). CI runs it nightly (`.github/workflows/cross-browser.yml`, or start it by hand from the Actions tab); pull requests stay on Chromium. Needs `npx playwright install firefox webkit` |
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations (the partial and trigram indexes exist only in the SQL migrations; if `migrate dev` generates a `DROP INDEX` for one of them, delete that line) |
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |

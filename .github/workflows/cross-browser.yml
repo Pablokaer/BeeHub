@@ -1,0 +1,53 @@
+name: Cross-browser E2E
+
+# Firefox and WebKit (iPhone 14) run the account-flow, feed and phone specs every night and on demand.
+# Pull requests stay on Chromium (ci.yml) so their time stays short; see the projects in playwright.config.ts.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Firefox and WebKit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: collab_hub_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub_test
+      E2E_DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub_e2e
+      E2E_CROSS_BROWSER: "1"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: PGPASSWORD=hub psql -h localhost -U hub -d collab_hub_test -c "CREATE DATABASE collab_hub_e2e"
+      - run: npm run build
+      # Only these engines: Chromium runs in ci.yml on every pull request.
+      - run: npx playwright install --with-deps firefox webkit
+      - run: npx playwright test --project firefox --project webkit
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-results-cross-browser
+          path: test-results/

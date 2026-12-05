@@ -6,7 +6,7 @@ import { expect, type Browser, type Locator, type Page } from "@playwright/test"
  */
 export const L = (page: Page, label: string | RegExp, opts?: { exact?: boolean }) => page.getByLabel(label, opts).filter({ visible: true });
 export const T = (page: Page, text: string | RegExp, opts?: { exact?: boolean }) => page.getByText(text, opts).filter({ visible: true }).first();
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import pg from "pg";
 
 const url = process.env.E2E_DATABASE_URL ?? "postgresql://hub:hub@localhost:5432/collab_hub_e2e";
@@ -116,4 +116,72 @@ export async function pickPosition(page: Page, typed: string, label: string, fie
   const box = page.getByRole("combobox", { name: field }).filter({ visible: true });
   await box.fill(typed);
   await page.getByRole("option", { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) }).first().click();
+}
+
+export type EmailedTokenType = "PASSWORD_RESET" | "ACCOUNT_RESTORE" | "EMAIL_CHANGE" | "EMAIL_REVERT";
+
+/**
+ * Expects the email of `kind` to be queued for `to`, then issues a token for that link the way the server
+ * does (only the SHA-256 hash is stored) and returns it. Production builds keep no body in the outbox (no
+ * links at rest), so this is how a test follows an emailed link, like signUpAndVerify does for EMAIL_VERIFY.
+ * `email` is the address the token is bound to (EMAIL_CHANGE: the new one, EMAIL_REVERT: the one to restore).
+ * An ACCOUNT_RESTORE token expires with the deletion grace period, as the real one does.
+ */
+export async function issueEmailedToken(userEmail: string, kind: string, to: string, type: EmailedTokenType, email: string | null = null) {
+  const queued = await query<{ n: string }>(`SELECT count(*) AS n FROM "EmailOutbox" WHERE "to" = $1 AND kind = $2`, [to, kind]);
+  expect(Number(queued[0]?.n), `${kind} email queued for ${to}`).toBeGreaterThan(0);
+  const token = randomBytes(32).toString("base64url");
+  const inserted = await query(
+    `INSERT INTO "AuthToken" (id, "userId", type, "tokenHash", email, "expiresAt")
+     SELECT $1, id, $2::text::"AuthTokenType", $3, $4::text,
+       CASE WHEN $2::text = 'ACCOUNT_RESTORE' THEN "deletionScheduledFor" ELSE now() + interval '1 hour' END
+     FROM "User" WHERE email = $5 RETURNING id`,
+    [`e2e-${uid()}${uid()}`, type, createHash("sha256").update(token).digest("hex"), email, userEmail],
+  );
+  expect(inserted, `token issued for ${userEmail}`).toHaveLength(1);
+  return token;
+}
+
+/** Signs this browser out by dropping its cookies (the session cookie and any sign-in challenge). */
+export async function signOut(page: Page) {
+  await page.context().clearCookies();
+}
+
+/** Fills in and sends the sign-in form, without waiting for where it lands. */
+export async function submitLogin(page: Page, email: string, password: string) {
+  await page.goto("/login");
+  await L(page, "Email").fill(email);
+  await L(page, "Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+function base32Decode(input: string) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of input.toUpperCase().replace(/[\s=-]/g, "")) {
+    const idx = alphabet.indexOf(ch);
+    if (idx < 0) throw new Error(`Not base32: ${ch}`);
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+/**
+ * The 6-digit TOTP code (RFC 6238: HMAC-SHA1, 30-second steps) an authenticator app shows for this setup
+ * key at `timeMs`. The app's own module is server-only, so the test computes the code itself.
+ */
+export function totpCode(secret: string, timeMs = Date.now()) {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(timeMs / 1000 / 30)));
+  const mac = createHmac("sha1", base32Decode(secret)).update(counter).digest();
+  const offset = mac[mac.length - 1]! & 0x0f;
+  const bin = ((mac[offset]! & 0x7f) << 24) | (mac[offset + 1]! << 16) | (mac[offset + 2]! << 8) | mac[offset + 3]!;
+  return String(bin % 1_000_000).padStart(6, "0");
 }
