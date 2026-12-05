@@ -369,6 +369,30 @@ export async function revokeOtherSessions(userId: string, keepSessionId: string 
   await tx.session.deleteMany({ where: { userId, ...(keepSessionId ? { id: { not: keepSessionId } } : {}) } });
 }
 
+/**
+ * Signs every member out, staff included: the incident-response "sign out everyone" step
+ * (docs/ops/incident-response.md). Run it from the CLI (`npm run security:sign-out-everyone`), never
+ * from a request: it is meant to work when the app's own admin surface may be compromised.
+ * Deletes every session and writes one audit entry (`auth.sessions_revoked_all`, no actor, with
+ * the count, the reason and the operator) in the same transaction. Returns the number deleted.
+ */
+export async function revokeAllSessions(opts: { reason: string; operator: string }) {
+  const reason = opts.reason.trim().slice(0, 500);
+  const operator = opts.operator.trim().slice(0, 100);
+  if (!reason) throw new ValidationError("Give a reason; it goes into the audit log.");
+  if (!operator) throw new ValidationError("Say who is running this; it goes into the audit log.");
+  const count = await db.$transaction(async (tx) => {
+    const { count } = await tx.session.deleteMany({});
+    await audit(
+      { actorId: null, action: "auth.sessions_revoked_all", entityType: "Session", metadata: { count, reason, operator }, requestId: null, userAgent: null },
+      tx,
+    );
+    return count;
+  });
+  logger.warn("auth.sessions_revoked_all", { count, operator });
+  return count;
+}
+
 // ───────────── Email verification ─────────────
 
 /**

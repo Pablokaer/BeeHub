@@ -41,13 +41,21 @@ async function credentialUser(status: UserStatus = "ACTIVE") {
   return u;
 }
 
-/** Issues a single-use auth link token. The raw value is a random 32-byte token (as in production), not a
- *  password, so storing its SHA-256 is right: a high-entropy token needs no slow hash. */
-async function issueAuthToken(userId: string, type: "PASSWORD_RESET" | "EMAIL_VERIFY") {
+/** Issue a single-use auth link token of each kind. The raw value is a random 32-byte token (as in production),
+ *  not a password, so storing its SHA-256 is right: a high-entropy token needs no slow hash. */
+async function resetToken(userId: string) {
   const raw = randomToken(32);
-  await db.authToken.create({ data: { userId, type, tokenHash: sha256(raw), expiresAt: new Date(Date.now() + 3600_000) } });
+  await db.authToken.create({ data: { userId, type: "PASSWORD_RESET", tokenHash: sha256(raw), expiresAt: inOneHour() } });
   return raw;
 }
+
+async function verifyToken(userId: string) {
+  const raw = randomToken(32);
+  await db.authToken.create({ data: { userId, type: "EMAIL_VERIFY", tokenHash: sha256(raw), expiresAt: inOneHour() } });
+  return raw;
+}
+
+const inOneHour = () => new Date(Date.now() + 3600_000);
 
 // ───────────── §1 AUTH ─────────────
 
@@ -80,7 +88,7 @@ const auth: ProbeTable = {
   "AUTH-04": {
     run: async (status) => {
       const u = await mkUser({ status: status as UserStatus });
-      const t = await issueAuthToken(u.id, "PASSWORD_RESET");
+      const t = await resetToken(u.id);
       return act(() => resetPassword(t, "a brand new password"));
     },
   },
@@ -159,7 +167,7 @@ const auth: ProbeTable = {
     // The link works without a session: every column verifies a token it holds.
     run: async () => {
       const u = await mkUser({ verified: false });
-      const t = await issueAuthToken(u.id, "EMAIL_VERIFY");
+      const t = await verifyToken(u.id);
       return act(() => verifyEmail(t));
     },
   },

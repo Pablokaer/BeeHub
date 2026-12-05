@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { env } from "@/server/env";
-import { changePassword, createSession, revokeOtherSessions, viewerFromSessionToken } from "@/server/auth/service";
+import { changePassword, createSession, revokeAllSessions, revokeOtherSessions, viewerFromSessionToken } from "@/server/auth/service";
 import { setSiteRole, setUserSuspended } from "@/server/moderation";
 import { createUser, resetDb, withRecentTwoFactor } from "../helpers";
 
@@ -144,6 +144,44 @@ describe("sessions", () => {
       // Restoring the account doesn't bring the session back.
       await setUserSuspended(mod, u.id, false);
       expect(await viewerFromSessionToken(s.token)).toBeNull();
+    });
+  });
+  describe("sign out everyone (incident response)", () => {
+    it("deletes every session, staff included, and audits it once with the count, reason and operator", async () => {
+      const admin = await createUser({ role: "ADMIN" });
+      const ana = await createUser();
+      const bob = await createUser();
+      const sessions = [await createSession(admin.id), await createSession(ana.id), await createSession(ana.id), await createSession(bob.id)];
+
+      expect(await revokeAllSessions({ reason: "  INC-1: session store exposed  ", operator: "on-call" })).toBe(4);
+
+      expect(await db.session.count()).toBe(0);
+      for (const s of sessions) expect(await viewerFromSessionToken(s.token)).toBeNull();
+      const entries = await db.auditLog.findMany({ where: { action: "auth.sessions_revoked_all" } });
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        actorId: null,
+        entityType: "Session",
+        requestId: null,
+        metadata: { count: 4, reason: "INC-1: session store exposed", operator: "on-call" },
+      });
+    });
+
+    it("lets members sign in again afterwards", async () => {
+      const u = await createUser();
+      await createSession(u.id);
+      await revokeAllSessions({ reason: "drill", operator: "on-call" });
+      const fresh = await createSession(u.id);
+      expect(await viewerFromSessionToken(fresh.token)).toMatchObject({ id: u.id });
+    });
+
+    it("refuses to run without a reason or an operator, and then deletes nothing", async () => {
+      const u = await createUser();
+      await createSession(u.id);
+      await expect(revokeAllSessions({ reason: "  ", operator: "on-call" })).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(revokeAllSessions({ reason: "drill", operator: "" })).rejects.toMatchObject({ code: "VALIDATION" });
+      expect(await db.session.count()).toBe(1);
+      expect(await db.auditLog.count({ where: { action: "auth.sessions_revoked_all" } })).toBe(0);
     });
   });
 });

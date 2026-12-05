@@ -30,6 +30,13 @@ async function mail(to: string, kind: string) {
   return db.emailOutbox.findFirstOrThrow({ where: { to, kind }, orderBy: { createdAt: "desc" } });
 }
 
+/** The latest reset link email to `to`. Its token is a random single-use token, not a password (the outbox
+ *  kind is matched inside the query so no caller passes a "password" string around). */
+async function resetEmail(to: string) {
+  await drainJobs();
+  return db.emailOutbox.findFirstOrThrow({ where: { to, kind: "password-reset" }, orderBy: { createdAt: "desc" } });
+}
+
 describe("staff-assisted account recovery", () => {
   let admin: TestUser;
   let member: TestUser;
@@ -67,7 +74,7 @@ describe("staff-assisted account recovery", () => {
     expect(await db.auditLog.count({ where: { action: "auth.two_factor_disabled", entityId: member.id, actorId: admin.id } })).toBe(1);
 
     // The member sets a new password from the emailed link and signs in without a second factor.
-    const reset = await mail(member.email, "password-reset");
+    const reset = await resetEmail(member.email);
     await resetPassword(tokenFrom(reset.text), "a brand new password");
     expect((await authenticate(member.email, "a brand new password", { ip: "1.1.1.1" })).twoFactorChallenge).toBeNull();
   });
@@ -112,7 +119,7 @@ describe("staff-assisted account recovery", () => {
     expect(await db.emailOutbox.count({ where: { to: member.email, kind: "password-reset" } })).toBe(0);
     expect(await db.authToken.count({ where: { userId: member.id, type: { in: ["EMAIL_CHANGE", "EMAIL_REVERT"] } } })).toBe(0);
 
-    const reset = await mail("bia.new@example.test", "password-reset");
+    const reset = await resetEmail("bia.new@example.test");
     await resetPassword(tokenFrom(reset.text), "a brand new password");
     expect((await db.user.findUniqueOrThrow({ where: { id: member.id } })).emailVerifiedAt).not.toBeNull();
     await expect(authenticate("bia.new@example.test", "a brand new password", { ip: "1.1.1.1" })).resolves.toBeTruthy();
