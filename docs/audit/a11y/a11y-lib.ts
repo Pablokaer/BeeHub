@@ -111,15 +111,17 @@ export async function targetSizes(page: Page) {
       return true;
     });
     const rects = els.map((el) => el.getBoundingClientRect());
-    const out: { selector: string; text: string; w: number; h: number; inline: boolean; spacingOk: boolean; conflict?: string }[] = [];
+    const out: { selector: string; text: string; w: number; h: number; inline: boolean; spacingOk: boolean; conflict?: string | undefined }[] = [];
     const describe = (el: Element) => {
       const id = el.id ? `#${el.id}` : "";
       const cls = (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean).slice(0, 3).map((c) => `.${c.replace(/[^\w-]/g, "\\$&")}`).join("");
       const parent = el.parentElement ? el.parentElement.tagName.toLowerCase() + " > " : "";
       return `${parent}${el.tagName.toLowerCase()}${id}${cls}`;
     };
+    const conflictLabel = (other: Element | undefined) => (other ? `${describe(other)} "${(other.textContent ?? "").trim().slice(0, 30)}"` : undefined);
     els.forEach((el, i) => {
       const r = rects[i];
+      if (!r) return;
       if (r.width >= 24 && r.height >= 24) return;
       const s = getComputedStyle(el);
       // Inline exception: a link inside a sentence/paragraph of text.
@@ -129,7 +131,8 @@ export async function targetSizes(page: Page) {
       const cy = r.top + r.height / 2;
       const conflictIdx = rects.findIndex((o, j) => {
         if (j === i) return false;
-        if (els[j].contains(el) || el.contains(els[j])) return false;
+        const other = els[j];
+        if (!other || other.contains(el) || el.contains(other)) return false;
         const dx = Math.max(o.left - cx, 0, cx - o.right);
         const dy = Math.max(o.top - cy, 0, cy - o.bottom);
         return Math.hypot(dx, dy) < 12;
@@ -142,7 +145,7 @@ export async function targetSizes(page: Page) {
         h: Math.round(r.height * 10) / 10,
         inline,
         spacingOk,
-        conflict: conflictIdx < 0 ? undefined : `${describe(els[conflictIdx])} "${(els[conflictIdx].textContent ?? "").trim().slice(0, 30)}"`,
+        conflict: conflictIdx < 0 ? undefined : conflictLabel(els[conflictIdx]),
       });
     });
     return out;
@@ -161,14 +164,15 @@ export async function focusInfo(page: Page) {
     // Resolve any CSS colour (rgb, oklab, color-mix…) to sRGB through a canvas.
     const cv = document.createElement("canvas");
     cv.width = cv.height = 1;
-    const cx2d = cv.getContext("2d", { willReadFrequently: true })!;
+    const cx2d = cv.getContext("2d", { willReadFrequently: true });
+    if (!cx2d) throw new Error("2D canvas context unavailable");
     const parseColor = (c: string) => {
       if (!c || c === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
       cx2d.clearRect(0, 0, 1, 1);
       cx2d.fillStyle = "rgba(0,0,0,0)";
       cx2d.fillStyle = c;
       cx2d.fillRect(0, 0, 1, 1);
-      const [r, g, b, a] = cx2d.getImageData(0, 0, 1, 1).data;
+      const [r = 0, g = 0, b = 0, a = 0] = cx2d.getImageData(0, 0, 1, 1).data;
       return { r, g, b, a: a / 255 };
     };
     // Split a computed box-shadow list on top-level commas and keep visible shadows.

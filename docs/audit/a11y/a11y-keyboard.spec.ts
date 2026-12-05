@@ -6,14 +6,15 @@ import { MARKER, PASSWORD, authFile, focusInfo, loadFixtures, query, settle, wri
  * (page.goto for entry points, locators only to observe). Findings are recorded, never asserted,
  * so one broken flow does not hide the others.
  */
-type Step = { action: string; focus?: string; indicator?: boolean; indicatorContrast?: number; note?: string };
+type Step = { action: string; focus?: string; indicator?: boolean | undefined; indicatorContrast?: number | undefined; note?: string | undefined };
 type Flow = { flow: string; steps: Step[]; issues: string[]; ok: string[]; error?: string };
 const flows: Flow[] = [];
 
 const short = (f: FocusInfo) => (f.isBody ? "<body> (focus lost)" : `${f.desc}${f.inMain ? " [main]" : ""}${f.inDialog ? " [dialog]" : ""}${f.inMenu ? " [menu]" : ""}`);
 
 async function ctxFor(browser: Browser, who: "ana" | "out", extra: BrowserContextOptions = {}) {
-  return browser.newContext({ baseURL: test.info().project.use.baseURL, storageState: who === "ana" ? authFile("ana") : undefined, viewport: { width: 1280, height: 800 }, ...extra });
+  const baseURL = test.info().project.use.baseURL;
+  return browser.newContext({ ...(baseURL !== undefined && { baseURL }), ...(who === "ana" && { storageState: authFile("ana") }), viewport: { width: 1280, height: 800 }, ...extra });
 }
 
 type Match = { selector?: string; name?: RegExp };
