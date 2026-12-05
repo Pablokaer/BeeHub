@@ -1,6 +1,6 @@
 # Deploy and rollback runbook
 
-The pipeline in `.github/workflows/deploy.yml` is provider-agnostic. It builds the release images, pushes them to GitHub Container Registry, runs database migrations, then tells your host to deploy. The hosting provider is a human decision (see the checklist); until the secrets exist the workflow only pushes the images and prints notices.
+The pipeline in `.github/workflows/deploy.yml` is provider-agnostic. It builds the release images, pushes them to GitHub Container Registry, runs database migrations, then deploys. The chosen target is a **VPS running Docker Compose** (provider still open): the full setup, from a fresh Ubuntu server to backups and rollback, is in [deploy/vps.md](deploy/vps.md). A PaaS deploy hook is still supported. Until the secrets exist the workflow only pushes the images and prints notices.
 
 ## Pipeline
 
@@ -8,7 +8,7 @@ Triggers: a successful **CI** run on a push to `main` (`workflow_run`), or a man
 
 1. **image**: builds three images from the `Dockerfile` and pushes them with the same tag `sha-<short>` (uses `GITHUB_TOKEN`, `packages: write`; each image is labelled with its source repository, which links the GHCR package to it), then scans each with Trivy (report-only). Manual runs only proceed from `main`.
 2. **migrate**: runs the migrate image it just pushed (`docker run ghcr.io/<owner>/beehub-migrate:sha-<short>`, which runs `prisma migrate deploy`) with `secrets.MIGRATION_DATABASE_URL`, falling back to `secrets.DATABASE_URL` (with a warning, because with the [role split](../README.md#database-connections-roles-and-shutdown) that is the app role, which cannot run DDL). It **fails** when `DEPLOY_HOOK_URL` is set but neither database secret is, so a deploy never goes out unmigrated. Set the repository variable `MIGRATIONS=host` to skip it on purpose (see below). With no secret set it only prints a notice.
-3. **deploy**: only after migrate succeeded, moves `:latest` of all three images to the new `sha-` tag (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the hook ran and the `PUBLIC_URL` variable is set, it polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until HTTP 200 (30 attempts, about 10 minutes at most). The smoke check is skipped when the hook was skipped.
+3. **deploy**: with the `VPS_HOST` secret set, uploads this commit's `deploy/`, `scripts/` and `prisma/migrations` to the server and runs `scripts/deploy/deploy.sh sha-<short>` over SSH (pull, migrate on the server, `up --wait`, readiness and version check, automatic rollback to the previous tag on failure; [deploy/vps.md](deploy/vps.md#8-automatic-deploys-from-github)); the step fails, and nothing below runs, if that deploy fails. Then, only after migrate succeeded, moves `:latest` of all three images to the new `sha-` tag (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the VPS deploy or the hook ran and the `PUBLIC_URL` variable is set, it polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until HTTP 200 (30 attempts, about 10 minutes at most). The smoke check is skipped when neither ran.
 
 ### Release images
 
@@ -20,7 +20,7 @@ Every release publishes three images with the same `sha-<short>` tag. All run as
 | `ghcr.io/<owner>/beehub-worker` | `worker` | the background job worker and scheduler (`scripts/worker.ts`, bundled to `dist/worker.cjs`) | Same environment as the web server. Health check: the job loop touches `/tmp/worker-heartbeat` on every iteration; unhealthy after 5 minutes without one. Mount the same uploads volume at `/app/storage` (purge and account-deletion jobs delete files). Give it a 30 s stop grace period. Run one or more. |
 | `ghcr.io/<owner>/beehub-migrate` | `migrate` | `prisma migrate deploy`, then exits | Needs only `MIGRATION_DATABASE_URL` (the migration role; falls back to `DATABASE_URL`). Contains the Prisma CLI, the schema and the migrations, no application code. Run it before starting the new web and worker containers, and stop the release if it fails. |
 
-A production Compose file pins them like this (sketch; the `x-app-env` anchor holds the shared environment, see [Production environment variables](#production-environment-variables-set-on-the-host)):
+The production Compose file is [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml); in short it pins them like this (sketch; the `x-app-env` anchor holds the shared environment, see [Production environment variables](#production-environment-variables-set-on-the-host)):
 
 ```yaml
 services:
@@ -48,7 +48,8 @@ The host must be configured to **pull** these images (point it at a `sha-` tag o
 
 ### Where migrations run
 
-- **Preferred: on the host**, running the migrate image of the release (`docker run --rm -e MIGRATION_DATABASE_URL ghcr.io/<owner>/beehub-migrate:sha-<short>`, or a one-off Compose service as above) before the new web and worker containers start. The database can stay private. Set the repository variable `MIGRATIONS=host` so the workflow skips its own migration.
+- **VPS (the chosen target):** `deploy.sh` runs the release's migrate image on the server before starting the new containers. Setting `VPS_HOST` makes the workflow skip its own migration, like `MIGRATIONS=host`, so no database secret belongs in GitHub.
+- **Preferred elsewhere: on the host**, running the migrate image of the release (`docker run --rm -e MIGRATION_DATABASE_URL ghcr.io/<owner>/beehub-migrate:sha-<short>`, or a one-off Compose service as above) before the new web and worker containers start. The database can stay private. Set the repository variable `MIGRATIONS=host` so the workflow skips its own migration.
 - **Simple fallback: the workflow** runs the same migrate image on a GitHub runner using `secrets.MIGRATION_DATABASE_URL` (or `secrets.DATABASE_URL`). This needs Postgres reachable from the public internet, because allow-listing GitHub runner IP ranges is impractical. Use TLS (`sslmode=require`), a strong password and a dedicated migration role, and accept that exposure.
 
 ## Secrets and variables
@@ -60,6 +61,8 @@ Set these under Settings > Environments > `production`.
 | `MIGRATION_DATABASE_URL` | secret | for runner migrations | Postgres URL of the migration role, which owns the schema (`?sslmode=require` if the host needs TLS). Used by the runner migration in preference to `DATABASE_URL`. |
 | `DATABASE_URL` | secret | fallback | Production Postgres URL of the app role. The runner migration uses it only when `MIGRATION_DATABASE_URL` is unset, which works only if this role may change the schema. Without either secret, migrations are skipped. |
 | `DEPLOY_HOOK_URL` | secret | for auto-deploy | URL the workflow POSTs to trigger the host. |
+| `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS` | secrets | for the VPS deploy | Server address, the `deploy` user, a private key made only for the workflow, and the server's verified host key line. `VPS_HOST` turns the SSH deploy on (and the runner migration off); the others are then required. See [deploy/vps.md](deploy/vps.md#8-automatic-deploys-from-github). |
+| `VPS_PORT`, `VPS_DEPLOY_DIR` | variables | optional | SSH port (default 22) and deploy directory on the server (default `/opt/beehub`). |
 | `PUBLIC_URL` | variable | for smoke check | Public base URL, e.g. `https://beehub.example.com`. |
 | `MIGRATIONS` | variable | optional | Set to `host` to skip the runner migration on purpose because the host runs `prisma migrate deploy` itself. Without it, a set `DEPLOY_HOOK_URL` requires `MIGRATION_DATABASE_URL` or `DATABASE_URL`. |
 
@@ -116,7 +119,8 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 
 ## Human checklist
 
-- [ ] Choose the hosting provider and record the decision in `docs/ARCHITECTURE.md`.
+- [x] Choose the hosting model: a VPS with Docker Compose, recorded in `docs/ARCHITECTURE.md` (issue #168).
+- [ ] Choose the VPS provider and region, then follow [deploy/vps.md](deploy/vps.md) (provisioning, DNS, first deploy, backups, restore drill).
 - [ ] Provision Postgres with backups and PITR, and run the first restore drill ([backup runbook](ops/backup-restore-runbook.md)).
 - [ ] Create the app service, volume, env vars and health check.
 - [ ] Register the domain, configure DNS and confirm HTTPS.
