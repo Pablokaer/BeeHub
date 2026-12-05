@@ -65,10 +65,10 @@ describe("PERF-11: full-text people search", () => {
     expect(await find("zzqx")).toEqual([]);
     expect(await find("--")).toEqual([]); // no words at all matches nobody
     // Terms shorter than two characters mean "no text filter", as before.
-    expect((await searchPeople(v, { q: " a " })).total).toBe(4);
+    expect((await searchPeople(v, { q: " a " })).items).toHaveLength(4);
   });
 
-  it("combines text with filters, counts and pages by most recently updated profile", async () => {
+  it("combines text with filters and pages by most recently updated profile", async () => {
     const viewer = await createUser();
     const people = [];
     for (let i = 0; i < 21; i++) {
@@ -81,11 +81,13 @@ describe("PERF-11: full-text people search", () => {
     const newestFirst = [...people].reverse().map((u) => u.id);
 
     const p1 = await searchPeople(v, { q: "climate" });
-    expect(p1).toMatchObject({ total: 21, page: 1, pageCount: 2 });
+    expect(p1).toMatchObject({ page: 1, hasMore: true });
     expect(ids(p1)).toEqual(newestFirst.slice(0, 20));
-    expect(ids(await searchPeople(v, { q: "climate", page: 2 }))).toEqual(newestFirst.slice(20));
+    const p2 = await searchPeople(v, { q: "climate", page: 2 });
+    expect(p2.hasMore).toBe(false);
+    expect(ids(p2)).toEqual(newestFirst.slice(20));
 
-    expect((await searchPeople(v, { q: "climate", skills: ["rust"] })).total).toBe(10);
+    expect((await searchPeople(v, { q: "climate", skills: ["rust"] })).items).toHaveLength(10);
     expect(ids(await searchPeople(v, { q: "climate", location: "lisbon" }))).toEqual([people[2].id, people[1].id, people[0].id]);
     expect(ids(await searchPeople(v, { location: "100%" }))).toEqual([]); // LIKE characters are literal
     expect(ids(await searchPeople(v, { availability: ["OPEN_TO_PAID_WORK"] }))).toEqual([people[0].id]);
@@ -101,16 +103,19 @@ describe("PERF-11: full-text people search", () => {
     const unsearchable = await createUser({ name: "Orbit Hidden" });
     const blocked = await createUser({ name: "Orbit Blocked" });
     const suspended = await createUser({ name: "Orbit Suspended" });
+    const pendingDeletion = await createUser({ name: "Orbit Leaving" });
     const hiddenLocation = await createUser({ name: "Orbit Somewhere" });
     await db.profile.update({ where: { userId: membersOnly.id }, data: { visibility: "MEMBERS" } });
     await db.profile.update({ where: { userId: unsearchable.id }, data: { searchable: false } });
     await db.user.update({ where: { id: suspended.id }, data: { status: "SUSPENDED" } });
+    // An account pending deletion is DEACTIVATED during its grace period.
+    await db.user.update({ where: { id: pendingDeletion.id }, data: { status: "DEACTIVATED", deletionScheduledFor: new Date(Date.now() + 86_400_000) } });
     await db.profile.update({ where: { userId: hiddenLocation.id }, data: { location: "Lisbon", showLocation: false } });
     await blockUser(viewerOf(viewer), blocked.id);
 
     expect(sorted(ids(await searchPeople(viewerOf(viewer), { q: "orbit" })))).toEqual(sorted([visible.id, membersOnly.id, hiddenLocation.id]));
     // Signed-out visitors see public profiles only and are not subject to the viewer's blocks.
     expect(sorted(ids(await searchPeople(null, { q: "orbit" })))).toEqual(sorted([visible.id, blocked.id, hiddenLocation.id]));
-    expect((await searchPeople(viewerOf(viewer), { location: "Lisbon" })).total).toBe(0);
+    expect((await searchPeople(viewerOf(viewer), { location: "Lisbon" })).items).toHaveLength(0);
   });
 });

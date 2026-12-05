@@ -118,9 +118,9 @@ export function Tabs({ items, label }: { items: { href: string; label: ReactNode
   );
 }
 
-/** Page links that preserve the current query string. */
-export function Pagination({ page, pageCount, baseHref, params }: { page: number; pageCount: number; baseHref: string; params: Record<string, string | string[] | undefined> }) {
-  if (pageCount <= 1) return null;
+/** Previous/next page links that preserve the current query string. There is no page count: `hasMore` says whether a next page exists. */
+export function Pagination({ page, hasMore, baseHref, params }: { page: number; hasMore: boolean; baseHref: string; params: Record<string, string | string[] | undefined> }) {
+  if (page <= 1 && !hasMore) return null;
   const href = (p: number) => {
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -140,10 +140,10 @@ export function Pagination({ page, pageCount, baseHref, params }: { page: number
       ) : (
         <span />
       )}
-      <span className="font-mono text-xs text-muted">
-        Page {page} of {pageCount}
+      <span className="font-mono text-xs text-muted" aria-current="page">
+        Page {page}
       </span>
-      {page < pageCount ? (
+      {hasMore ? (
         <Link href={href(page + 1)} className="inline-flex h-8 items-center gap-1 rounded-md border border-line-strong bg-surface px-2.5 hover:bg-sunken" rel="next">
           Next <ChevronRight className="size-4" aria-hidden />
         </Link>
