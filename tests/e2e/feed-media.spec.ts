@@ -1,6 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { account, signUpAndVerify, uid } from "./helpers";
+import { account, hydrated, signUpAndVerify, uid } from "./helpers";
 
 const PANORAMA = path.join(__dirname, "fixtures", "pixel-garden.webp");
 
@@ -16,9 +16,14 @@ test("a panoramic image posted from the composer keeps its framing; Back works f
 
   // Every browser project shares the e2e database and signs up a "Mira Mel", so the post is found by its own text.
   const text = `The apiary is ready! Looking for someone to draw the garden sprites (${uid()}).`;
-  await page.getByLabel("Post text").fill(text);
+  // Typed before hydration (WebKit hydrates later), the text would be wiped by the controlled textarea's first render.
+  const body = page.getByLabel("Post text");
+  await hydrated(body);
+  await body.fill(text);
+  await expect(body).toHaveValue(text);
   await composer.locator('input[type="file"]').setInputFiles(PANORAMA);
   await expect(composer.locator('input[name="imageKeys"]')).toHaveCount(1);
+  await expect(body).toHaveValue(text);
   await composer.getByRole("button", { name: /Post/ }).click();
 
   const post = page.getByRole("article", { name: `Post by ${a.name}` }).filter({ hasText: text }).first();
