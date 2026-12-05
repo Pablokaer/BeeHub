@@ -1,11 +1,19 @@
 import "server-only";
-import { createHash } from "node:crypto";
 import { env } from "../env";
 import { ValidationError } from "../errors";
 import { logger } from "../logger";
 
 const RANGE_URL = "https://api.pwnedpasswords.com/range/";
 const LOOKUP_TIMEOUT_MS = 2500;
+
+/**
+ * Uppercase hex SHA-1, the lookup key the range API defines. This is not password storage (that is
+ * scrypt, see ./crypto.ts): the digest is never stored or logged, and only 5 characters leave.
+ */
+async function rangeKey(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
 
 /**
  * How many times a password appears in the Have I Been Pwned "Pwned Passwords" corpus, using the
@@ -17,7 +25,7 @@ export async function pwnedPasswordCount(
   password: string,
   opts: { fetch?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<number | null> {
-  const hash = createHash("sha1").update(password, "utf8").digest("hex").toUpperCase();
+  const hash = await rangeKey(password);
   const prefix = hash.slice(0, 5);
   const suffix = hash.slice(5);
   try {

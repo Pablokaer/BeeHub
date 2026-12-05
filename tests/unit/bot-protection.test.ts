@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { CHALLENGE_ORIGIN, challengeConfigured } from "@/lib/challenge";
@@ -6,8 +5,6 @@ import { buildCsp } from "@/lib/csp";
 import { proxy } from "@/proxy";
 import { assertPasswordNotBreached, pwnedPasswordCount, setBreachedPasswordCheck } from "@/server/security/pwned-passwords";
 import { verifyTurnstileToken } from "@/server/security/turnstile";
-
-const sha1 = (s: string) => createHash("sha1").update(s).digest("hex").toUpperCase();
 
 /** A mocked fetch answering with `body`, recording its calls. */
 function fetchReturning(body: string | object, status = 200) {
@@ -23,7 +20,8 @@ afterEach(() => {
 
 describe("Have I Been Pwned range check", () => {
   const password = "correct horse battery";
-  const hash = sha1(password);
+  // SHA-1 of the password above, as the range API expects (printf %s "correct horse battery" | sha1sum).
+  const hash = "98DECC62ECE399A22ED30D490EF333BE7FDE7385";
 
   it("sends only the 5-character hash prefix, asks for padding and finds the suffix", async () => {
     const f = fetchReturning(`0018A45C4D1DEF81644B54AB7F969B88D65:3\r\n${hash.slice(5)}:42\r\nFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF:0`);
