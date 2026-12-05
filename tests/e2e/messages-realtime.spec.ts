@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { account, newUserPage, signUpAndVerify, L, T } from "./helpers";
+import { account, newUserPage, sendMessage, signUpAndVerify, L, T } from "./helpers";
 
 test("two people exchange direct messages without reloading", async ({ page, browser }) => {
   const ana = account("rt-ana", "Ana Realtime");
@@ -13,9 +13,7 @@ test("two people exchange direct messages without reloading", async ({ page, bro
   await page.getByRole("button", { name: "Message" }).filter({ visible: true }).click();
   await page.waitForURL(/\/messages\/[a-z0-9]+$/);
   const thread = new URL(page.url()).pathname;
-  await L(page, "Message", { exact: true }).fill("Hi Bo, are you around?");
-  await page.getByRole("button", { name: "Send" }).click();
-  await expect(T(page, "Hi Bo, are you around?")).toBeVisible();
+  await sendMessage(page, "Hi Bo, are you around?");
 
   // Bo has the thread open and stays on it; nothing below reloads either page.
   const streamed = b.waitForResponse((r) => r.url().includes("/stream") && r.status() === 200);
