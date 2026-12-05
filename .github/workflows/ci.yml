@@ -71,3 +71,133 @@ jobs:
         with:
           name: playwright-results
           path: test-results/
+
+  # Builds the shipped worker and migrate images (Dockerfile targets `worker` and `migrate`, the ones
+  # deploy.yml pushes) and runs them against a throwaway Postgres: the migrate image applies every
+  # migration, then the worker image must log worker.started, report healthy, and stop cleanly on SIGTERM.
+  worker-image:
+    name: Worker and migrate images
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: collab_hub_worker
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub_worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Reads the caches deploy.yml writes (the default scope has the shared deps and build layers).
+      - name: Build the migrate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          load: true
+          tags: beehub-migrate:ci
+          cache-from: |
+            type=gha
+            type=gha,scope=migrate
+      - name: Build the worker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: worker
+          load: true
+          tags: beehub-worker:ci
+          cache-from: |
+            type=gha
+            type=gha,scope=worker
+      - name: Both images run as the non-root app user
+        run: |
+          for image in beehub-migrate:ci beehub-worker:ci; do
+            user=$(docker image inspect -f '{{.Config.User}}' "$image")
+            echo "$image runs as '$user'"
+            [ "$user" = app ] || { echo "::error::$image must run as the app user"; exit 1; }
+          done
+      - name: Migrate with the migrate image
+        run: docker run --rm --network host -e DATABASE_URL beehub-migrate:ci
+      - name: Run the worker image
+        run: |
+          # A production environment as strict as a real one: NODE_ENV=production comes from the image, and
+          # the worker exits at start-up on an unsafe value. MAIL_TRANSPORT=log: nothing is sent.
+          docker run -d --name worker --network host \
+            --health-interval 2s --health-start-period 0s \
+            -e DATABASE_URL \
+            -e APP_URL=https://beehub.ci.invalid \
+            -e TRUSTED_PROXY_HOPS=0 \
+            -e MAIL_TRANSPORT=log \
+            -e TWO_FACTOR_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            beehub-worker:ci
+          ok=""
+          for i in $(seq 1 30); do
+            sleep 2
+            running=$(docker inspect -f '{{.State.Running}}' worker)
+            health=$(docker inspect -f '{{.State.Health.Status}}' worker)
+            echo "attempt $i: running=$running health=$health"
+            [ "$running" = true ] || break
+            # Through a file, not a pipe: with pipefail, grep -q closing the pipe early could fail the check.
+            docker logs worker > worker.log 2>&1
+            if [ "$health" = healthy ] && grep -q '"event":"worker.started"' worker.log; then ok=1; break; fi
+          done
+          # Let it poll and run its first scheduler tick against the migrated database.
+          [ -z "$ok" ] || sleep 5
+          docker logs worker > worker.log 2>&1 || true
+          cat worker.log
+          [ -n "$ok" ] || { echo "::error::The worker image did not log worker.started and report healthy."; exit 1; }
+          if grep -q '"level":"error"' worker.log; then
+            echo "::error::The worker image logged an error."; exit 1
+          fi
+          docker stop --time 30 worker
+          code=$(docker inspect -f '{{.State.ExitCode}}' worker)
+          docker logs worker > worker.log 2>&1
+          tail -n 3 worker.log
+          [ "$code" = 0 ] || { echo "::error::The worker exited with code $code after SIGTERM."; exit 1; }
+          grep -q '"event":"worker.stopped"' worker.log || { echo "::error::No worker.stopped after SIGTERM."; exit 1; }
+
+  deploy-blueprint:
+    name: Deploy blueprint (VPS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Renders deploy/docker-compose.prod.yml with the committed example env files as dummies, with and
+      # without the optional profiles, so a syntax or interpolation error fails here and not on the server.
+      - name: docker compose config (production compose file)
+        run: |
+          for f in production migrate postgres; do cp "deploy/.env.$f.example" "deploy/.env.$f"; done
+          export IMAGE_TAG=sha-0000000
+          compose() { docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production "$@"; }
+          compose config --quiet
+          # deploy.sh passes the profiles the same way (a --profile flag can replace COMPOSE_PROFILES).
+          COMPOSE_PROFILES=db,migrate compose config --quiet
+          services=$(COMPOSE_PROFILES=db,migrate compose config --services | sort | tr '\n' ' ')
+          echo "Services with every profile on: $services"
+          [ "$services" = "caddy db migrate web worker " ] || { echo "::error::Unexpected services: $services"; exit 1; }
+          compose config --format json | jq -r '.services.caddy.image' > caddy-image.txt
+      # Same Caddy image as the compose file; the log directory is a tmpfs because validate opens the log file.
+      - name: caddy validate (Caddyfile)
+        run: |
+          docker run --rm --tmpfs /var/log/caddy \
+            -e DOMAIN=beehub.invalid -e ACME_EMAIL=ops@beehub.invalid \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            "$(cat caddy-image.txt)" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: shellcheck (deploy scripts)
+        run: |
+          if ! command -v shellcheck > /dev/null; then
+            # Not preinstalled on every runner image; install it from Ubuntu's archive when possible.
+            sudo apt-get install -y -qq shellcheck > /dev/null 2>&1 \
+              || { sudo apt-get update -qq > /dev/null 2>&1 && sudo apt-get install -y -qq shellcheck > /dev/null 2>&1; } \
+              || true
+          fi
+          if ! command -v shellcheck > /dev/null; then
+            echo "::notice::shellcheck is not available on this runner; skipping."
+            exit 0
+          fi
+          shellcheck --version | head -n 2
+          shellcheck scripts/deploy/*.sh deploy/postgres/init-roles.sh
