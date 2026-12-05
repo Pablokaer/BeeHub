@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { Code2, Globe, Lock, Plus, Settings } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { getProjectPage } from "@/server/projects";
@@ -24,15 +24,19 @@ import { PartnershipRequest } from "@/components/partnership-request";
 import { PartnerList } from "@/components/partner-list";
 import { ReportButton } from "@/components/report-dialog";
 
+// Shared by generateMetadata and the page, so the project loads once per request.
+const loadProject = cache(getProjectPage);
+
 export async function generateMetadata({ params }: PageProps<"/p/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  return { title: slug };
+  const data = await loadProject(await getViewer(), decodeURIComponent(slug));
+  return { title: data?.project.name ?? "Project" };
 }
 
 export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
   const { slug } = await params;
   const viewer = await getViewer();
-  const data = await getProjectPage(viewer, decodeURIComponent(slug));
+  const data = await loadProject(viewer, decodeURIComponent(slug));
   if (!data) notFound();
   const { project: p, viewerRole, opportunities, partners, followers, followStatus } = data;
   const canEdit = hasRank(viewerRole, "EDITOR");
@@ -177,7 +181,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
         </section>
       </div>
 
-      <aside className="flex flex-col gap-4">
+      <aside aria-label="Team, partners and technologies" className="flex flex-col gap-4">
         <Panel>
           <SectionTitle>Team</SectionTitle>
           <ul className="flex flex-col gap-2.5">

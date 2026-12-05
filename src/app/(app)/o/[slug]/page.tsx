@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { Globe, MapPin, Plus, Settings } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { getOrganizationPage } from "@/server/organizations";
@@ -23,15 +23,19 @@ import { PartnershipRequest } from "@/components/partnership-request";
 import { PartnerList } from "@/components/partner-list";
 import { ReportButton } from "@/components/report-dialog";
 
+// Shared by generateMetadata and the page, so the organization loads once per request.
+const loadOrganization = cache(getOrganizationPage);
+
 export async function generateMetadata({ params }: PageProps<"/o/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  return { title: slug };
+  const data = await loadOrganization(await getViewer(), decodeURIComponent(slug));
+  return { title: data?.org.name ?? "Organization" };
 }
 
 export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
   const { slug } = await params;
   const viewer = await getViewer();
-  const data = await getOrganizationPage(viewer, decodeURIComponent(slug));
+  const data = await loadOrganization(viewer, decodeURIComponent(slug));
   if (!data) notFound();
   const { org, viewerRole, projects, opportunities, followers, followStatus, partners } = data;
   const canEdit = hasRank(viewerRole, "EDITOR");
@@ -136,7 +140,7 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
         </section>
       </div>
 
-      <aside className="flex flex-col gap-4">
+      <aside aria-label="People and partners" className="flex flex-col gap-4">
         <Panel>
           <SectionTitle>People</SectionTitle>
           <ul className="flex flex-col gap-2.5">

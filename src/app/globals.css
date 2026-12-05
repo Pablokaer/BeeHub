@@ -113,6 +113,10 @@
     -webkit-text-size-adjust: 100%;
     scrollbar-color: var(--c-line-strong) var(--c-canvas);
   }
+  /* The public site's header is sticky (80px): keep anchored and focused elements below it. */
+  html:has(.site-header) {
+    scroll-padding-top: 96px;
+  }
   body {
     background: var(--c-canvas);
     color: var(--c-ink);
@@ -124,6 +128,10 @@
   :focus-visible {
     outline: 2px solid var(--c-focus);
     outline-offset: 2px;
+  }
+  /* The skip link moves focus to <main>; it is a target, not a control, so it gets no outline. */
+  main[tabindex="-1"]:focus {
+    outline: none;
   }
   input, textarea { caret-color: var(--c-accent); }
   ::selection {

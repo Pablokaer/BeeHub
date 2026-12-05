@@ -161,7 +161,7 @@ export function TagInput({
       <div className="relative">
         <div
           className={cn(
-            "flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border bg-surface px-2 py-1.5 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20",
+            "flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border bg-surface px-2 py-1.5 focus-within:border-accent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-focus",
             error ? "border-danger" : "border-line-strong",
           )}
         >

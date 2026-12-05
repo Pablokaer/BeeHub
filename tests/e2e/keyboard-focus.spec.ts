@@ -58,6 +58,9 @@ test("Connect, Like and Reply keep keyboard focus on the control or its replacem
   // On the post page, a comment is announced, and closing a reply returns focus to "Reply".
   const [row] = await query<{ id: string }>(`SELECT id FROM "Post" WHERE body = $1`, [body]);
   await page.goto(`/posts/${row!.id}`);
+  // The post page names its author in the title and in its visually hidden h1 (A11Y-10).
+  await expect(page).toHaveTitle(`Post by ${a.name} · BeeHub`);
+  await expect(page.getByRole("heading", { level: 1, name: `Post by ${a.name}` })).toHaveCount(1);
   await L(page, "Comment", { exact: true }).fill("A first comment");
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   await expectToast(page, "Comment posted.");
