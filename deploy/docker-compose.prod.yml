@@ -1,0 +1,192 @@
+# Production stack for one VPS: Caddy (HTTPS) -> web, plus the background worker, a one-off migrate service
+# and, for a single-box setup only, Postgres 16. Provider-agnostic: any Ubuntu host with Docker Engine and the
+# Compose plugin. Provisioning, first deploy, backups and rollback: docs/deploy/vps.md.
+#
+# Run it through scripts/deploy/deploy.sh <sha-tag>, which pulls, migrates, starts with --wait, checks the
+# readiness probe and rolls back on failure. By hand, from the deploy directory (e.g. /opt/beehub):
+#   IMAGE_TAG=sha-abc1234 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production ps
+#
+# No secret lives in this file or in the repository. Values come from files next to it, all git-ignored and
+# created on the server from the *.example files (mode 600, owned by the deploy user):
+#   .env.production  the app's environment (web and worker) and the stack settings interpolated below
+#   .env.migrate     MIGRATION_DATABASE_URL only: the schema-owning role never reaches the web or worker
+#   .env.postgres    the bundled Postgres passwords (only with COMPOSE_PROFILES=db)
+#
+# Images: ${IMAGE_REPO}, ${IMAGE_REPO}-worker and ${IMAGE_REPO}-migrate, all pinned to the same IMAGE_TAG
+# (the immutable sha-<short> tag the Deploy workflow pushes). Never run `latest` here: a restart must not
+# silently change the code.
+
+name: beehub
+
+x-logging: &logging
+  # Container stdout/stderr (structured JSON app logs). Rotated so they cannot fill the disk; this is
+  # operational logging only. The access logs kept for the legal period are Caddy's file logs (caddy_logs
+  # volume) and the app's audit log in the database; see docs/deploy/vps.md "Log retention".
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-app: &app
+  env_file:
+    - path: .env.production
+      required: true
+  restart: unless-stopped
+  logging: *logging
+  # The app and worker run as the unprivileged `app` user (uid 1001) baked into the images.
+  security_opt:
+    - no-new-privileges:true
+  # Only used for the bundled Postgres; ignored when the db profile is off (required: false).
+  depends_on:
+    db:
+      condition: service_healthy
+      required: false
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN (the public host name, e.g. beehub.example.com) in .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL (certificate expiry notices) in .env.production}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates and ACME account: keep it, or Let's Encrypt rate limits may bite
+      - caddy_config:/config
+      - caddy_logs:/var/log/caddy # access logs, kept >= 6 months (Marco Civil art. 15)
+    healthcheck:
+      # The admin API listens on localhost inside the container only.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      web:
+        condition: service_started
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: "${CADDY_CPUS:-0.5}"
+          memory: ${CADDY_MEMORY:-256m}
+
+  web:
+    <<: *app
+    image: ${IMAGE_REPO:?set IMAGE_REPO (e.g. ghcr.io/<owner>/beehub) in .env.production}:${IMAGE_TAG:?set IMAGE_TAG to a sha- tag (scripts/deploy/deploy.sh does)}
+    # Not published: only Caddy reaches it, over the internal network.
+    expose:
+      - "3000"
+    volumes:
+      # Local uploads (STORAGE_DRIVER=local). With STORAGE_DRIVER=s3 the volume stays empty and harmless.
+      - uploads:/app/storage
+    healthcheck:
+      # Liveness (never touches the database, so a database outage does not restart the container).
+      # deploy.sh checks readiness (/api/health/ready) itself after `up --wait`.
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    # SIGTERM drains in-flight requests (readiness answers 503 `stopping`), then closes the pool.
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "${WEB_CPUS:-1.5}"
+          memory: ${WEB_MEMORY:-1g}
+
+  # The background job worker. It is also the scheduler for the recurring tasks (digests, purges, the
+  # audit-log retention purge; src/server/jobs/schedule.ts), so no separate cron container is needed.
+  # Several workers never share a job: `--scale worker=2` is safe.
+  worker:
+    <<: *app
+    image: ${IMAGE_REPO}-worker:${IMAGE_TAG}
+    volumes:
+      # Same volume as web: purge and account-deletion jobs delete stored files.
+      - uploads:/app/storage
+    # The image's HEALTHCHECK (loop heartbeat, unhealthy after 5 minutes without one) applies.
+    # SIGTERM finishes the current batch (WORKER_SHUTDOWN_TIMEOUT_MS, 25 s by default).
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_CPUS:-1}"
+          memory: ${WORKER_MEMORY:-768m}
+
+  # One-off `prisma migrate deploy`, run by deploy.sh before the new web and worker start:
+  #   docker compose ... run --rm migrate
+  # The `migrate` profile keeps it out of `up`. It reads only the migration role's URL.
+  migrate:
+    image: ${IMAGE_REPO}-migrate:${IMAGE_TAG}
+    profiles: ["migrate"]
+    env_file:
+      - path: .env.migrate
+        required: true
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+
+  # Optional Postgres 16 on the same box, for a small single-server setup: enable it with
+  # COMPOSE_PROFILES=db in .env.production. A managed Postgres (automated backups, point-in-time recovery,
+  # failover, patching) is RECOMMENDED for production; then leave the profile off and point DATABASE_URL and
+  # MIGRATION_DATABASE_URL at it. Not published on the host: only the containers on this network reach it.
+  # On first start (empty volume) deploy/postgres/init-roles.sh creates the migration and app roles
+  # (README "Database connections, roles and shutdown").
+  db:
+    image: postgres:16
+    profiles: ["db"]
+    env_file:
+      - path: .env.postgres
+        required: true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-collab_hub}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+    # Postgres needs time to checkpoint on shutdown.
+    stop_grace_period: 60s
+    shm_size: 256m
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_CPUS:-1}"
+          memory: ${DB_MEMORY:-1g}
+
+volumes:
+  # Local uploads. Back it up with scripts/deploy/backup.sh, or use STORAGE_DRIVER=s3 (README "Media storage").
+  uploads:
+  # Bundled Postgres data (db profile only).
+  pgdata:
+  caddy_data:
+  caddy_config:
+  caddy_logs:
+
+networks:
+  default:
+    # A fixed name, so one-off containers (backups, admin bootstrap) can join it: --network beehub
+    name: beehub
