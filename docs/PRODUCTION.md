@@ -59,7 +59,17 @@ Rotate routinely (for example yearly), when someone who had the key leaves, and 
    npm run security:reencrypt-2fa -- --operator "<your name>"
    ```
 
-   On the VPS the worker image has no sources or `tsx`, so run it like `admin:bootstrap` ([deploy/vps.md, step 9](deploy/vps.md#9-create-the-first-admin)): from a checkout of the deployed commit, in a throwaway `node:22-bookworm-slim` container on the `beehub` network with `--env-file /opt/beehub/deploy/.env.production`, running `npm ci --include=dev && npm run security:reencrypt-2fa -- --operator "<your name>"`.
+   In production the worker image has no sources or `tsx`, but ships the script bundled as `dist/reencrypt-two-factor.cjs`. Run it like the admin bootstrap, as a one-off container of the **deployed** worker image with the app's environment ([deploy/vps.md, Operator commands](deploy/vps.md#operator-commands-in-the-worker-image)). On the VPS stack:
+
+   ```bash
+   cd /opt/beehub
+   IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+     run --rm --no-deps worker node --conditions=react-server dist/reencrypt-two-factor.cjs --dry-run
+   IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+     run --rm --no-deps worker node --conditions=react-server dist/reencrypt-two-factor.cjs --operator "<your name>"
+   ```
+
+   Elsewhere: `docker run --rm --env-file <app env file> ghcr.io/<owner>/beehub-worker:sha-<short> node --conditions=react-server dist/reencrypt-two-factor.cjs ...`. Start the one-off container only after step 2, so it gets the new environment too.
 
    It prints a JSON summary (`scanned`, `reencrypted`, `current`, `changed`, `failed`) and writes one `security.two_factor_key_rotated` audit entry. It is idempotent and safe while the site is up. `failed` lists user ids whose secret neither key opens (exit code 1): those enrolments were already unusable; the members can sign in with a recovery code and enrol again.
 4. **Check**: run it once more; it must report `reencrypted: 0` and `failed: 0`.
