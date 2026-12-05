@@ -1,6 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { account, signUpAndVerify } from "./helpers";
+import { account, signUpAndVerify, uid } from "./helpers";
 
 const PANORAMA = path.join(__dirname, "fixtures", "pixel-garden.webp");
 
@@ -14,12 +14,14 @@ test("a panoramic image posted from the composer keeps its framing; Back works f
   await expect(composer.getByText("Image", { exact: true })).toBeVisible();
   await expect(composer.getByRole("button", { name: "Link" })).toBeVisible();
 
-  await page.getByLabel("Post text").fill("The apiary is ready! Looking for someone to draw the garden sprites.");
+  // Every browser project shares the e2e database and signs up a "Mira Mel", so the post is found by its own text.
+  const text = `The apiary is ready! Looking for someone to draw the garden sprites (${uid()}).`;
+  await page.getByLabel("Post text").fill(text);
   await composer.locator('input[type="file"]').setInputFiles(PANORAMA);
   await expect(composer.locator('input[name="imageKeys"]')).toHaveCount(1);
   await composer.getByRole("button", { name: /Post/ }).click();
 
-  const post = page.getByRole("article", { name: `Post by ${a.name}` }).first();
+  const post = page.getByRole("article", { name: `Post by ${a.name}` }).filter({ hasText: text }).first();
   const img = post.locator("img[src^='/api/media/']");
   await expect(img).toBeVisible();
   // Rendered at the column width with its own aspect ratio (no crop of the panorama).
