@@ -22,7 +22,7 @@ Every release publishes three images with the same `sha-<short>` tag. All run as
 | Image | Dockerfile target | Runs | Notes |
 | --- | --- | --- | --- |
 | `ghcr.io/<owner>/beehub` | `runner` (default) | `node server.js`, the Next.js standalone server on port 3000 | Health check on `/api/health/live`. Mount the uploads volume at `/app/storage` with `STORAGE_DRIVER=local`. |
-| `ghcr.io/<owner>/beehub-worker` | `worker` | the background job worker and scheduler (`scripts/worker.ts`, bundled to `dist/worker.cjs`) | Same environment as the web server. Health check: the job loop touches `/tmp/worker-heartbeat` on every iteration; unhealthy after 5 minutes without one. Mount the same uploads volume at `/app/storage` (purge and account-deletion jobs delete files). Give it a 30 s stop grace period. Run one or more. |
+| `ghcr.io/<owner>/beehub-worker` | `worker` | the background job worker and scheduler (`scripts/worker.ts`, bundled to `dist/worker.cjs`; also ships the first-admin bootstrap, `dist/admin-bootstrap.cjs`) | Same environment as the web server. Health check: the job loop touches `/tmp/worker-heartbeat` on every iteration; unhealthy after 5 minutes without one. Mount the same uploads volume at `/app/storage` (purge and account-deletion jobs delete files). Give it a 30 s stop grace period. Run one or more. |
 | `ghcr.io/<owner>/beehub-migrate` | `migrate` | `prisma migrate deploy`, then exits | Needs only `MIGRATION_DATABASE_URL` (the migration role; falls back to `DATABASE_URL`). Contains the Prisma CLI, the schema and the migrations, no application code. Run it before starting the new web and worker containers, and stop the release if it fails. |
 
 The production Compose file is [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml); in short it pins them like this (sketch; the `x-app-env` anchor holds the shared environment, see [Production environment variables](#production-environment-variables-set-on-the-host)):
@@ -111,6 +111,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 4. TLS: terminate HTTPS at the host (managed certificates on most PaaS) or at a reverse proxy (Caddy, nginx, Traefik with Let's Encrypt). Set `APP_URL` to the final `https://` URL.
 5. Backups: follow the [backup and restore runbook](ops/backup-restore-runbook.md). Enable automated daily backups with point-in-time recovery on the managed Postgres (14-day window proposed, 7 days at least), schedule `scripts/db/backup.sh` to off-site storage, back up the uploads volume, and run the restore drill before launch.
 6. Add the secrets and variable above, then run the **Deploy** workflow manually (Actions > Deploy > Run workflow) and confirm the smoke check passes.
+7. First admin: sign up on the site and verify the address, then run the admin bootstrap once from the deployed **worker** image, which ships it bundled as `dist/admin-bootstrap.cjs` (the image has no sources or `tsx`, so `npm run admin:bootstrap` works only in a development checkout), with the app's environment and `DATABASE_URL` (the app role), e.g. `docker run --rm --env-file <app env file> ghcr.io/<owner>/beehub-worker:sha-<short> node --conditions=react-server dist/admin-bootstrap.cjs you@example.com` (on the VPS stack: [vps.md, Create the first admin](deploy/vps.md#9-create-the-first-admin)). It refuses once any admin exists; further staff are appointed on `/moderation/staff` ([PRODUCTION.md](PRODUCTION.md) step 11). Never run `db:seed` here.
 
 ## Rollback
 
@@ -134,4 +135,5 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 - [ ] Make the three GHCR packages readable by the host (read token or public).
 - [ ] Configure SMTP and run the worker image (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
+- [ ] Create the first admin with `dist/admin-bootstrap.cjs` from the worker image (step 7) and enrol its two-factor authentication.
 - [ ] Staging: the issue also asks for a staging environment; repeat this setup with a second environment and domain. It is not automated yet.

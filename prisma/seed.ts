@@ -5,9 +5,12 @@
  *
  *   npm run db:seed            (skips if demo data already exists)
  *
- * All demo accounts use the password "collab-demo-2026".
+ * All demo accounts use the password "collab-demo-2026", and "morgan" is an ADMIN. Local development
+ * only: it refuses a non-local DATABASE_URL and NODE_ENV=production (prisma/seed-guard.ts). The first
+ * admin of a real deployment comes from `npm run admin:bootstrap -- <email>`.
  */
 import "dotenv/config";
+import { demoSeedRefusal } from "./seed-guard";
 import { db } from "../src/server/db";
 import { signup } from "../src/server/auth/service";
 import type { Actor } from "../src/server/auth/types";
@@ -47,6 +50,12 @@ async function person(username: string, displayName: string, profile: Partial<P>
 }
 
 async function main() {
+  // Before the first query: never on a production or remote database.
+  const refusal = demoSeedRefusal(process.env);
+  if (refusal) {
+    console.error(refusal);
+    process.exit(1);
+  }
   if (await db.user.findUnique({ where: { username: "ana" } })) {
     console.log("Demo data already present – skipping. Run `npm run db:reset` to start over.");
     return;
