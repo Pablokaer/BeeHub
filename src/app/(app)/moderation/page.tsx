@@ -72,6 +72,11 @@ async function Reports({ viewer, status }: { viewer: Parameters<typeof listRepor
             <Badge tone="danger">{reportReasonLabels[r.reason]}</Badge>
           </div>
           {r.target.body && <p className="prose-plain mt-2 line-clamp-4 rounded-md bg-sunken p-2.5 text-[13px] text-ink-2">{r.target.body}</p>}
+          {r.target.fromEvidence && r.evidence && (
+            <p className="mt-1 text-xs text-muted">
+              Copy kept as evidence when it was reported ({timeAgo(r.evidence.capturedAt)}), written by @{r.evidence.authorUsername ?? "unknown"}
+            </p>
+          )}
           {r.details && <p className="mt-2 text-[13px]"><span className="font-medium">Reporter: </span>{r.details}</p>}
           {r.status === "OPEN" ? (
             <div className="mt-3 flex flex-wrap gap-2">

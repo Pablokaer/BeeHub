@@ -74,7 +74,7 @@ export async function releaseEngagement(tx: Tx, userId: string) {
  * Purges the traces of the member that do not cascade from their rows: mentions of them, the
  * notifications they caused that name them and the pending jobs that would create more,
  * their emails, the IPs and email hash in audit entries about them, what they wrote in reports
- * (and reports about them), and rate-limit counters keyed on their address or id.
+ * (and reports about them), the evidence copied from their content onto reports, and rate-limit counters keyed on their address or id.
  */
 export async function eraseTraces(tx: Tx, user: { id: string; email: string }) {
   const userId = user.id;
@@ -108,6 +108,11 @@ export async function eraseTraces(tx: Tx, user: { id: string; email: string }) {
   // Appeals are the member's own words about a decision; the decision itself stays in the audit log.
   await tx.appeal.deleteMany({ where: { userId } });
   await tx.user.updateMany({ where: { id: userId }, data: { suspensionReason: null } });
+  // Moderation evidence (MOD-02) copied from their content, or about their account, is cleared too.
+  // Keeping it after erasure on legitimate-interest grounds awaits legal sign-off.
+  await tx.$executeRaw`
+    UPDATE "Report" SET evidence = NULL
+    WHERE evidence IS NOT NULL AND (evidence->>'authorId' = ${userId} OR ("targetType" = 'USER' AND "targetId" = ${userId}))`;
 
   // Exact keys only: a substring match would also reset the counters of other accounts
   // (deleting b@x.test must not touch ab@x.test).
