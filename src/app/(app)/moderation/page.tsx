@@ -5,9 +5,10 @@ import { ShieldCheck } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { isStaff } from "@/server/auth/types";
 import { listAuditLog, listReports, moderationStats } from "@/server/moderation";
+import { listAppeals } from "@/server/appeals";
 import { reportReasonLabels } from "@/lib/constants";
 import { timeAgo } from "@/lib/format";
-import { resolveReportAction } from "@/app/actions/social";
+import { resolveAppealAction, resolveReportAction } from "@/app/actions/social";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, EmptyState, PageHeader, Panel, Tabs } from "@/components/ui/misc";
 import type { ReportStatus } from "@/generated/prisma/enums";
@@ -18,7 +19,7 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
   const sp = await searchParams;
   const viewer = await requireViewerPage("/moderation");
   if (!isStaff(viewer)) notFound();
-  const tab = sp.tab === "audit" ? "audit" : sp.tab === "resolved" ? "resolved" : "open";
+  const tab = sp.tab === "audit" ? "audit" : sp.tab === "resolved" ? "resolved" : sp.tab === "appeals" ? "appeals" : "open";
   const stats = await moderationStats(viewer);
   return (
     <div className="mx-auto max-w-5xl">
@@ -28,10 +29,17 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
         items={[
           { href: "/moderation", label: "Open reports", active: tab === "open", count: stats.open },
           { href: "/moderation?tab=resolved", label: "Resolved", active: tab === "resolved" },
+          { href: "/moderation?tab=appeals", label: "Appeals", active: tab === "appeals" },
           { href: "/moderation?tab=audit", label: "Audit log", active: tab === "audit" },
         ]}
       />
-      {tab === "audit" ? <Audit viewerPromise={viewer} /> : <Reports viewer={viewer} status={tab === "open" ? "OPEN" : "ACTIONED"} />}
+      {tab === "audit" ? (
+        <Audit viewerPromise={viewer} />
+      ) : tab === "appeals" ? (
+        <Appeals viewer={viewer} />
+      ) : (
+        <Reports viewer={viewer} status={tab === "open" ? "OPEN" : "ACTIONED"} />
+      )}
     </div>
   );
 }
@@ -91,6 +99,35 @@ async function Reports({ viewer, status }: { viewer: Parameters<typeof listRepor
               ) : null}
             </p>
           )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+async function Appeals({ viewer }: { viewer: Parameters<typeof listAppeals>[0] }) {
+  const appeals = await listAppeals(viewer);
+  if (appeals.length === 0) return <EmptyState icon={<ShieldCheck />} title="No appeals to review" />;
+  return (
+    <ul className="flex flex-col gap-3">
+      {appeals.map((a) => (
+        <li key={a.id} className="panel p-4">
+          <p className="text-sm font-semibold">
+            {a.targetType === "USER" ? "Account suspension" : `Removed ${a.target?.noun ?? "content"}`} · appeal by @{a.user.username}
+          </p>
+          <p className="text-xs text-muted">
+            {timeAgo(a.createdAt)} · current status {a.target?.status ?? "DELETED"}
+            {a.decisionReason ? ` · original reason: ${a.decisionReason}` : ""}
+          </p>
+          <p className="prose-plain mt-2 rounded-md bg-sunken p-2.5 text-[13px] text-ink-2">{a.message}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <ActionButton action={resolveAppealAction} fields={{ appealId: a.id, decision: "overturn" }} confirm="Reverse the decision?">
+              {a.targetType === "USER" ? "Lift suspension" : "Restore content"}
+            </ActionButton>
+            <ActionButton action={resolveAppealAction} fields={{ appealId: a.id, decision: "uphold" }}>
+              Keep decision
+            </ActionButton>
+          </div>
         </li>
       ))}
     </ul>

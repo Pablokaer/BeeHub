@@ -22,6 +22,22 @@ export function resetPasswordTemplate(name: string, token: string) {
   };
 }
 
+export function suspensionNoticeTemplate(name: string, reason: string, token: string) {
+  const link = url(`/appeal?token=${encodeURIComponent(token)}`);
+  return {
+    subject: `Your ${siteConfig.name} account was suspended`,
+    text: `Hi ${name},\n\nOur moderators suspended your ${siteConfig.name} account.\n\nReason: ${reason}\n\nIf you think this is a mistake, you can appeal within 30 days:\n\n${link}\n\nAnother moderator will review your appeal.\n`,
+    link,
+  };
+}
+
+export function suspensionAppealUpheldTemplate(name: string, note: string | null) {
+  return {
+    subject: `Your ${siteConfig.name} appeal was reviewed`,
+    text: `Hi ${name},\n\nA moderator reviewed your appeal and the suspension of your account stays in place.${note ? `\n\nNote from the moderator: ${note}` : ""}\n`,
+  };
+}
+
 export function passwordChangedTemplate(name: string) {
   return {
     subject: `Your ${siteConfig.name} password was changed`,

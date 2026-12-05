@@ -18,6 +18,7 @@ export const RATE_RULES = {
   application: { limit: 30, windowSec: 24 * 60 * 60 },
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
+  appeal: { limit: 5, windowSec: 24 * 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
 } satisfies Record<string, RateRule>;
 
