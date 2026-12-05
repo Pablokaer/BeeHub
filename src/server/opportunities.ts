@@ -9,6 +9,7 @@ import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
 import { setOpportunityTags } from "./tags";
+import { invalidateOpportunityMatchScores } from "./match-scores";
 import { explainMatch, notifyMatchingMembers } from "./matching";
 import { logger } from "./logger";
 import { opportunityCardSelect } from "./selects";
@@ -143,6 +144,7 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
     });
     await setOpportunityTags(opportunityId, "SKILL", input.skills, tx);
     await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx);
+    await invalidateOpportunityMatchScores(opportunityId, tx);
   });
   await audit({ actorId: actor.id, action: "opportunity.updated", entityType: "Opportunity", entityId: opportunityId });
   if (publishNow) await afterPublish(actor, opportunityId, true);

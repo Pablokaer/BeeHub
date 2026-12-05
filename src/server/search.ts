@@ -16,6 +16,8 @@ import { PAGE_SIZE } from "@/lib/constants";
 import { tagSlug } from "@/lib/tags";
 import { scoreMatch, type MatchResult } from "@/lib/matching-engine";
 import { db } from "./db";
+import { refreshMatchScores } from "./match-scores";
+import { toOpportunity } from "./matching";
 import { blockedUserIds } from "./authz";
 import { publicOpportunityWhere } from "./opportunity-visibility";
 import { hydratePosts, postSelect, visiblePostWhere } from "./posts";
@@ -253,39 +255,23 @@ export async function searchOpportunities(viewer: Viewer | null, f: OpportunityF
   const select = { ...opportunityCardSelect, description: true, duration: true, commitment: true, tags: { select: { kind: true, tag: { select: { slug: true, name: true } } } } } as const;
 
   if (f.sort === "match" && viewer) {
-    const [person, rows] = await Promise.all([
-      db.user.findUnique({
-        where: { id: viewer.id },
-        select: {
-          skills: { select: { kind: true, tag: { select: { slug: true, name: true } } } },
-          profile: { select: { availability: true, preferredCollabs: true, preferredWorkModes: true, experienceLevel: true, location: true } },
-        },
+    // Scores are precomputed per member (src/server/match-scores.ts): fill the missing ones,
+    // then order and paginate in SQL. Ties fall back to the most recent, then a stable id.
+    const scored = await refreshMatchScores(viewer.id, where);
+    const scoreWhere: Prisma.OpportunityMatchScoreWhereInput = { userId: viewer.id, stamp: scored?.stamp ?? "", opportunity: where };
+    const [total, rows] = await Promise.all([
+      db.opportunityMatchScore.count({ where: scoreWhere }),
+      db.opportunityMatchScore.findMany({
+        where: scoreWhere,
+        orderBy: [{ score: "desc" }, { opportunity: { publishedAt: { sort: "desc", nulls: "last" } } }, { opportunityId: "desc" }],
+        skip,
+        take,
+        select: { opportunity: { select } },
       }),
-      db.opportunity.findMany({ where, orderBy: { publishedAt: "desc" }, take: 300, select }),
     ]);
-    const p = {
-      skills: person?.skills.filter((s) => s.kind === "SKILL").map((s) => s.tag) ?? [],
-      interests: person?.skills.filter((s) => s.kind === "INTEREST").map((s) => s.tag) ?? [],
-      availability: person?.profile?.availability ?? [],
-      preferredCollabs: person?.profile?.preferredCollabs ?? [],
-      preferredWorkModes: person?.profile?.preferredWorkModes ?? [],
-      experienceLevel: person?.profile?.experienceLevel ?? null,
-      location: person?.profile?.location ?? null,
-    };
-    const scored = rows
-      .map((o) => ({
-        ...o,
-        match: scoreMatch(p, {
-          skills: o.tags.filter((t) => t.kind === "SKILL").map((t) => t.tag),
-          topics: o.tags.filter((t) => t.kind === "TOPIC").map((t) => t.tag),
-          collaborationType: o.collaborationType,
-          workMode: o.workMode,
-          experienceLevel: o.experienceLevel,
-          location: o.location,
-        }) as MatchResult | null,
-      }))
-      .sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0));
-    return pageOf(scored.slice(skip, skip + take), scored.length, page);
+    // Only the page is re-scored, for the reasons shown on each card.
+    const items = rows.map(({ opportunity: o }) => ({ ...o, match: scored ? (scoreMatch(scored.person, toOpportunity(o)) as MatchResult | null) : null }));
+    return pageOf(items, total, page);
   }
 
   const orderBy: Prisma.OpportunityOrderByWithRelationInput[] =

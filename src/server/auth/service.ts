@@ -364,6 +364,7 @@ export async function deleteAccount(actor: Actor, currentPassword: string) {
     await tx.invitation.deleteMany({ where: { inviteeId: userId } });
     await tx.notification.deleteMany({ where: { userId } });
     await tx.userTag.deleteMany({ where: { userId } });
+    await tx.opportunityMatchScore.deleteMany({ where: { userId } });
     await tx.experience.deleteMany({ where: { userId } });
     await tx.education.deleteMany({ where: { userId } });
     await tx.session.deleteMany({ where: { userId } });
