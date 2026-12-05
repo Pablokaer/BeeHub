@@ -64,6 +64,9 @@ describe("Scenario A/B/E: projects, opportunities, discovery and applications", 
     expect((await searchProjects(null, { lookingFor: ["marketing"] })).items).toHaveLength(0);
     expect((await searchProjects(null, { beginnerFriendly: true, openSource: true })).items).toHaveLength(1);
 
+    // "Best match" scores are computed by a background job that the first match search queues.
+    await searchOpportunities(viewerOf(student), { sort: "match" });
+    await drainJobs();
     const opps = await searchOpportunities(viewerOf(student), { skills: ["reactjs"], collaborationType: ["VOLUNTEER"], sort: "match" });
     expect(opps.items[0]?.id).toBe(opp.id);
     expect(opps.items[0]?.match?.score).toBeGreaterThan(60);
@@ -407,12 +410,12 @@ describe("keyset cursors on search", () => {
       expect(r.items.map((p) => p.id)).toEqual(nameFirst.items.map((p) => p.id));
     }
 
-    // A ?page= link from before cursors lands on the first page of a keyset sort.
+    // A ?page= link from before cursors lands on the first page of a keyset sort: no listing reads a page number any more.
     const owner = await createUser({ username: "oldpage" });
     await db.opportunity.createMany({
       data: Array.from({ length: PAGE_SIZE + 1 }, (_, i) => ({ title: `Old page ${i}`, description: "x", category: "ENGINEERING" as const, collaborationType: "VOLUNTEER" as const, status: "OPEN" as const, createdById: owner.id, publishedAt: new Date() })),
     });
-    const legacy = await searchOpportunities(null, { q: "old", page: 2 });
+    const legacy = await searchOpportunities(null, { q: "old", ...({ page: 2 } as object) });
     expect(legacy.page).toBe(1);
     expect(legacy.items).toHaveLength(PAGE_SIZE);
   });

@@ -19,6 +19,7 @@ import { listConnections } from "../../src/server/social/graph";
 import { messagesSince, unreadConversationCount, listConversations } from "../../src/server/messaging";
 import { unreadNotificationCount, listNotifications } from "../../src/server/notifications";
 import { recommendOpportunities, suggestPeople } from "../../src/server/matching";
+import { fillMatchScores } from "../../src/server/match-scores";
 import { createPost, listPostsFor } from "../../src/server/posts";
 import { createOpportunity } from "../../src/server/opportunities";
 import { opportunitySchema, postSchema } from "../../src/lib/validation";
@@ -99,8 +100,14 @@ async function main() {
   await measure("search projects lookingFor=react", "median", () => searchProjects(v, { lookingFor: ["react"] }));
   await measure("search opportunities (no filter)", "median", () => searchOpportunities(v, {}));
   await measure("search opportunities q='design'", "median", () => searchOpportunities(v, { q: "design" }));
-  await measure("search opportunities page 50", "median", () => searchOpportunities(v, { page: 50 }));
+  // The worker fills "Best match" scores in the background; fill them first so the read path is measured.
+  while (!(await fillMatchScores(v.id))) {}
   await measure("search opportunities sort=match", "median", () => searchOpportunities(v, { sort: "match" }));
+  const matchPage1 = await searchOpportunities(v, { sort: "match" });
+  if (matchPage1.nextCursor) {
+    const cursor = matchPage1.nextCursor;
+    await measure("search opportunities sort=match page 2 (cursor)", "median", () => searchOpportunities(v, { sort: "match", cursor }));
+  }
   await measure("search posts q='react'", "median", () => searchPosts(v, { q: "react" }));
   await measure("search posts tag=react", "median", () => searchPosts(v, { tag: "react" }));
   await measure("tag page posts tag=react", "median", () => listPostsFor(v, { tagSlug: "react" }, { take: 10 }));

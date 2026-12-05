@@ -4,7 +4,7 @@ import { getViewer } from "@/server/auth/viewer";
 import { searchOpportunities } from "@/server/search";
 import { resultCountLabel } from "@/lib/pagination";
 import { collaborationLabels, enumKeys, experienceLabels, opportunityCategoryLabels, workModeLabels } from "@/lib/constants";
-import { bool, cursor, enumList, list, page, str, type SP } from "@/lib/search-params";
+import { bool, cursor, enumList, list, str, type SP } from "@/lib/search-params";
 import { OpportunityCard } from "@/components/opportunity-card";
 import { FilterCheck, FilterGroup, FilterPanel, FilterRadio, FilterText } from "@/components/filters";
 import { PositionPicker } from "@/components/position-picker";
@@ -29,9 +29,7 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
     owner: (["project", "org", "person"] as const).find((o) => o === str(sp, "owner")),
     location: str(sp, "location"),
     sort: (["recent", "deadline", "match"] as const).find((s) => s === str(sp, "sort")) ?? "recent",
-    // Keyset cursor for "recent"/"deadline"; the in-memory "match" sort still pages by number.
     cursor: cursor(sp),
-    page: page(sp),
   };
   const results = await searchOpportunities(viewer, { ...f, sort: f.sort === "match" && !viewer ? "recent" : f.sort });
 
@@ -119,6 +117,11 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
           <p className="mb-3 text-[13px] text-muted" aria-live="polite">
             {resultCountLabel(results, "opportunity", "opportunities")}
           </p>
+          {results.scoring && (
+            <p className="mb-3 rounded-lg border border-line bg-sunken px-3 py-2 text-[13px] text-ink-2" role="status">
+              We are still scoring some opportunities for you. Reload in a moment to see every match.
+            </p>
+          )}
           {results.items.length === 0 ? (
             <EmptyState icon={<Briefcase />} title="No opportunities match these filters" action={<ButtonLink href="/opportunities" variant="secondary" size="sm">Clear filters</ButtonLink>}>
               Try fewer filters or different skills. New opportunities are published every day.

@@ -17,7 +17,7 @@ import { cursorOrderBy, decodeCursor, encodeCursor, seekWhere, type CursorSort, 
 import { tagSlug } from "@/lib/tags";
 import { scoreMatch, type MatchResult } from "@/lib/matching-engine";
 import { db } from "./db";
-import { refreshMatchScores } from "./match-scores";
+import { matchScoreContext, requestMatchScoreFill } from "./match-scores";
 import { toOpportunity } from "./matching";
 import { blockedUserIds } from "./authz";
 import { publicOpportunityWhere } from "./opportunity-visibility";
@@ -62,16 +62,9 @@ export type Page<T> = {
   /** 1-based page number, for the result-count label. */
   page: number;
   hasMore: boolean;
-  /** Keyset listings: the cursor of the next page (null on the last). Absent on page-number listings. */
+  /** The cursor of the next page (null on the last). */
   nextCursor?: string | null;
 };
-
-/** Page-number paging, kept only for the in-memory opportunity "match" sort (see #62). */
-function paged(page: number | undefined) {
-  const p = Math.max(1, Math.min(500, page ?? 1));
-  // `take` reads one row past the page; pageOf drops it and reports it as hasMore.
-  return { page: p, skip: (p - 1) * PAGE_SIZE, take: PAGE_SIZE + 1 };
-}
 
 function pageOf<T>(rows: T[], page: number): Page<T> {
   return { items: rows.slice(0, PAGE_SIZE), page, hasMore: rows.length > PAGE_SIZE };
@@ -91,6 +84,12 @@ export const SORTS = {
     keys: [{ field: "deadline", dir: "asc", type: "date", nulls: "last" }, { field: "publishedAt", dir: "desc", type: "date", nulls: "first" }, id("desc")],
   },
   postNew: { tag: "post:new", keys: [{ field: "createdAt", dir: "desc", type: "date" }, id("desc")] },
+  // Precomputed scores (src/server/match-scores.ts); ties fall back to the most recently published.
+  // Rows carry the score, the opportunity's publishedAt and its id.
+  opportunityMatch: {
+    tag: "opportunity:match",
+    keys: [{ field: "score", dir: "desc", type: "int" }, { field: "publishedAt", dir: "desc", type: "date", nulls: "last" }, id("desc")],
+  },
   // People rows carry the profile's updatedAt and the user id (Profile."userId" = User.id).
   personRecent: { tag: "person:recent", keys: [{ field: "updatedAt", dir: "desc", type: "date" }, id("desc")] },
 } satisfies Record<string, CursorSort>;
@@ -151,7 +150,9 @@ const likeContains = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 /**
  * Members matching free text and filters, most recently updated profile first. Free text is matched
  * against the GIN-indexed Profile."searchVector" (username, display name, skill and interest tags,
- * headline, bio) with prefix words (search_prefix_query in the profile_search_vector migration). Filters
+ * headline, bio) with prefix words (search_prefix_query in the profile_search_vector migration; words
+ * are split the same way for any database locale, so "João" stays one word, see the
+ * people_search_unicode_words migration). Filters
  * and privacy rules apply to the same Profile ⋈ User row, so the whole search is one join.
  * Prisma cannot express it, so the page of ids comes from raw SQL and the cards are loaded by id.
  */
@@ -166,8 +167,17 @@ export async function searchPeople(viewer: Viewer | null, f: PeopleFilters) {
   ];
   if (blocked.length) and.push(Prisma.sql`u.id <> ALL(${blocked})`);
   // Every word must prefix-match a word of the document ("pab" finds "pablo", "next-js" finds "Next.js").
+  // A single word of 3+ characters also finds usernames containing it anywhere ("silva" finds "jsilva"),
+  // through the User_username_trgm index. A UNION of the two indexed lookups, because an OR across
+  // the two tables would scan every profile.
   const words = terms(f.q);
-  if (words.length) and.push(Prisma.sql`pr."searchVector" @@ search_prefix_query(${words.join(" ")})`);
+  const docMatch = Prisma.sql`SELECT "userId" FROM "Profile" WHERE "searchVector" @@ search_prefix_query(${words.join(" ")})`;
+  const single = words.length === 1 ? words[0] : undefined;
+  if (single && single.length >= 3) {
+    and.push(Prisma.sql`pr."userId" IN (${docMatch} UNION SELECT id FROM "User" WHERE username::text ILIKE ${likeContains(single)})`);
+  } else if (words.length) {
+    and.push(Prisma.sql`pr."searchVector" @@ search_prefix_query(${words.join(" ")})`);
+  }
   const tagged = (kind: "SKILL" | "INTEREST", slug: string) =>
     Prisma.sql`EXISTS (SELECT 1 FROM "UserTag" ut JOIN "Tag" t ON t.id = ut."tagId" WHERE ut."userId" = u.id AND ut.kind = ${kind}::"UserTagKind" AND t.slug = ${slug})`;
   for (const s of slugs(f.skills)) and.push(tagged("SKILL", s));
@@ -295,10 +305,8 @@ export type OpportunityFilters = {
   owner?: "project" | "org" | "person" | undefined;
   location?: string | undefined;
   sort?: "recent" | "deadline" | "match" | undefined;
-  /** Keyset cursor for the "recent" and "deadline" sorts. */
+  /** Opaque keyset cursor from a previous page's `nextCursor`. */
   cursor?: string | undefined;
-  /** Page number, used only by the in-memory "match" sort (issue #62 replaces it). */
-  page?: number | undefined;
 };
 
 export async function searchOpportunities(viewer: Viewer | null, f: OpportunityFilters) {
@@ -335,29 +343,51 @@ export async function searchOpportunities(viewer: Viewer | null, f: OpportunityF
   const select = { ...opportunityCardSelect, description: true, duration: true, commitment: true, tags: { select: { kind: true, tag: { select: { slug: true, name: true } } } } } as const;
 
   if (f.sort === "match" && viewer) {
-    const { page, skip, take } = paged(f.page);
     const where = { AND: and };
-    // Scores are precomputed per member (src/server/match-scores.ts): fill the missing ones,
-    // then order and paginate in SQL. Ties fall back to the most recent, then a stable id.
-    const scored = await refreshMatchScores(viewer.id, where);
-    const scoreWhere: Prisma.OpportunityMatchScoreWhereInput = { userId: viewer.id, stamp: scored?.stamp ?? "", opportunity: where };
+    const ctx = await matchScoreContext(viewer.id);
+    // Scores are precomputed per member by a background job (src/server/match-scores.ts): queue a fill
+    // when some are missing, and meanwhile order and paginate the current ones in SQL.
+    const scoring = ctx ? await requestMatchScoreFill(viewer.id, ctx.stamp, where) : false;
+    const at = decodeCursor(SORTS.opportunityMatch, f.cursor);
+    const page = at?.page ?? 1;
     const rows = await db.opportunityMatchScore.findMany({
-      where: scoreWhere,
+      where: {
+        AND: [{ userId: viewer.id, stamp: ctx?.stamp ?? "", opportunity: where }, ...(at ? [matchSeek(seekWhere(SORTS.opportunityMatch, at.values))] : [])],
+      },
       orderBy: [{ score: "desc" }, { opportunity: { publishedAt: { sort: "desc", nulls: "last" } } }, { opportunityId: "desc" }],
-      skip,
-      take,
-      select: { opportunity: { select } },
+      take: PAGE_SIZE + 1,
+      select: { score: true, opportunity: { select } },
     });
+    const r = keysetResult(SORTS.opportunityMatch, rows.map(({ score, opportunity }) => ({ ...opportunity, score })), page);
     // Only the page is re-scored, for the reasons shown on each card.
-    const items = rows.map(({ opportunity: o }) => ({ ...o, match: scored ? (scoreMatch(scored.person, toOpportunity(o)) as MatchResult | null) : null }));
-    return pageOf(redactPeople(viewer, items), page);
+    const items = r.items.map(({ score: _score, ...o }) => ({ ...o, match: ctx ? (scoreMatch(ctx.person, toOpportunity(o)) as MatchResult | null) : null }));
+    return { ...r, items: redactPeople(viewer, items), scoring };
   }
 
   const sort = f.sort === "deadline" ? SORTS.opportunityDeadline : SORTS.opportunityRecent;
   const r = await keysetPage(sort, f.cursor, ({ seek, orderBy, take }) =>
     db.opportunity.findMany({ where: withSeek(and, seek), orderBy: orderBy as Prisma.OpportunityOrderByWithRelationInput[], take, select }),
   );
-  return { ...r, items: redactPeople(viewer, r.items.map((o) => ({ ...o, match: null as MatchResult | null }))) };
+  return { ...r, items: redactPeople(viewer, r.items.map((o) => ({ ...o, match: null as MatchResult | null }))), scoring: false };
+}
+
+/**
+ * The match sort's seek predicate (written by seekWhere for rows of { score, publishedAt, id }) on
+ * OpportunityMatchScore, whose publishedAt lives on the opportunity and whose id is "opportunityId".
+ */
+function matchSeek(seek: Record<string, unknown>): Prisma.OpportunityMatchScoreWhereInput {
+  const map = (w: unknown): unknown => {
+    if (Array.isArray(w)) return w.map(map);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(w as Record<string, unknown>)) {
+      if (k === "AND" || k === "OR") out[k] = map(v);
+      else if (k === "publishedAt") out.opportunity = { publishedAt: v };
+      else if (k === "id") out.opportunityId = v;
+      else out[k] = v;
+    }
+    return out;
+  };
+  return map(seek) as Prisma.OpportunityMatchScoreWhereInput;
 }
 
 // ───────────── Posts ─────────────
