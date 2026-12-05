@@ -1,6 +1,7 @@
 import "server-only";
 import type { NotificationType } from "@/generated/prisma/enums";
 import { db, type Tx } from "./db";
+import { safeRedirect } from "@/lib/safe-redirect";
 import { isBlockedEitherWay } from "./authz";
 import type { Actor } from "./auth/types";
 
@@ -113,8 +114,16 @@ export async function unreadNotificationCount(userId: string) {
   return db.notification.count({ where: { userId, readAt: null } });
 }
 
-export async function markNotificationRead(actor: Actor, id: string) {
-  await db.notification.updateMany({ where: { id, userId: actor.id, readAt: null }, data: { readAt: new Date() } });
+/**
+ * Marks one of the actor's notifications read and returns where it links to.
+ * The target comes from the stored row, never from the client, and is still
+ * normalized so only same-origin paths come back (null when not found).
+ */
+export async function markNotificationRead(actor: Actor, id: string): Promise<string | null> {
+  const row = await db.notification.findFirst({ where: { id, userId: actor.id }, select: { href: true, readAt: true } });
+  if (!row) return null;
+  if (!row.readAt) await db.notification.updateMany({ where: { id, userId: actor.id, readAt: null }, data: { readAt: new Date() } });
+  return safeRedirect(row.href, "/notifications");
 }
 
 export async function markAllNotificationsRead(actor: Actor) {

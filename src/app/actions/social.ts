@@ -5,7 +5,7 @@ import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
 import { commentSchema, messageSchema, postSchema, reportSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { requireRecentAuth, requireVerifiedViewer, requireViewer } from "@/server/auth/viewer";
+import { requireVerifiedViewer, requireViewer } from "@/server/auth/viewer";
 import {
   blockUser, cancelConnectionRequest, follow, removeConnection, respondToConnectionRequest, respondToFollowRequest,
   sendConnectionRequest, unfollow, type FollowTarget,
@@ -189,9 +189,9 @@ export async function sendMessageAction(_prev: ActionState, formData: FormData):
 export async function markNotificationReadAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const viewer = await requireViewer();
-    await markNotificationRead(viewer, str(formData, "id"));
-    const href = str(formData, "href");
-    if (href.startsWith("/") && !href.startsWith("//")) redirect(href);
+    // The destination is read from the viewer's own notification row, not the form.
+    const href = await markNotificationRead(viewer, str(formData, "id"));
+    if (href) redirect(href);
     refresh();
     return { ok: true };
   });
@@ -218,7 +218,7 @@ export async function reportAction(_prev: ActionState, formData: FormData): Prom
 
 export async function resolveReportAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
-    const { viewer } = await requireRecentAuth();
+    const viewer = await requireViewer();
     const action = str(formData, "action") as ModerationAction;
     if (!["dismiss", "remove_content", "suspend_user", "restore"].includes(action)) throw new ValidationError("Unknown action.");
     await resolveReport(viewer, str(formData, "reportId"), action, str(formData, "note").slice(0, 500) || undefined);
@@ -229,7 +229,7 @@ export async function resolveReportAction(_prev: ActionState, formData: FormData
 
 export async function suspendUserAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
-    const { viewer } = await requireRecentAuth();
+    const viewer = await requireViewer();
     await setUserSuspended(viewer, str(formData, "userId"), str(formData, "suspended") === "true");
     refresh();
     return { ok: true, message: "Account status updated." };

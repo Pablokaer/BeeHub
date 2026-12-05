@@ -1,15 +1,17 @@
 import "server-only";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { env } from "../env";
 import { clientIpFrom } from "../security/client-ip";
 import { EmailNotVerifiedError, UnauthenticatedError } from "../errors";
-import { assertRecentAuth, createSession, deleteSessionByToken, resolveSession } from "./service";
-import type { RequestContext, Viewer } from "./types";
+import { createSession, deleteSessionByToken, resolveSession } from "./service";
+import { hasRecentTwoFactor, isStaff, type RequestContext, type Viewer } from "./types";
 
 export const SESSION_COOKIE = "ch_session";
+/** Pending second sign-in step (see issueLoginChallenge). Not a session: it only lets its holder submit a code. */
+export const TWO_FACTOR_COOKIE = "ch_2fa";
 
 /** Current session and viewer for this request (deduplicated per render with React cache). */
 const getCurrentSession = cache(async () => {
@@ -42,33 +44,22 @@ export async function requireViewer(): Promise<Viewer> {
   return viewer;
 }
 
-/**
- * For sensitive actions that don't ask for the password inline (staff actions, 2FA changes):
- * throws ReauthRequiredError unless this session checked the password within REAUTH_WINDOW_MINUTES.
- */
-export async function requireRecentAuth(): Promise<{ viewer: Viewer; sessionId: string }> {
-  const current = await getCurrentSession();
-  if (!current) throw new UnauthenticatedError();
-  assertRecentAuth(current.session);
-  return { viewer: current.viewer, sessionId: current.session.id };
-}
-
-/** For pages behind requireRecentAuth: sends the viewer to confirm their password, then back to `next`. */
-export async function requireRecentAuthPage(next: string): Promise<Viewer> {
-  const current = await getCurrentSession();
-  if (!current) redirect(`/login?next=${encodeURIComponent(next)}`);
-  try {
-    assertRecentAuth(current.session);
-  } catch {
-    redirect(`/confirm-password?next=${encodeURIComponent(next)}`);
-  }
-  return current.viewer;
-}
-
 /** Publishing operations require a verified email (configurable). */
 export async function requireVerifiedViewer(): Promise<Viewer> {
   const viewer = await requireViewer();
   assertVerified(viewer);
+  return viewer;
+}
+
+/**
+ * For staff-only pages: a 404 for everyone else, then the enrolment page while the account has no
+ * second factor, then the step-up page when the session's last code is older than the staff window.
+ */
+export async function requireStaffPage(path: string): Promise<Viewer> {
+  const viewer = await requireViewerPage(path);
+  if (!isStaff(viewer)) notFound();
+  if (!viewer.twoFactorEnabled) redirect("/settings/security?required=staff");
+  if (!hasRecentTwoFactor(viewer)) redirect(`/moderation/verify?next=${encodeURIComponent(path)}`);
   return viewer;
 }
 
@@ -91,11 +82,12 @@ export async function getSessionToken() {
 /**
  * Starts a fresh session after a password check (sign-in, sign-up, reset, or a credential change
  * that rotates the current session). The session this browser carried before is deleted.
+ * `twoFactorVerified`: the sign-in included a second factor.
  */
-export async function startSession(userId: string) {
+export async function startSession(userId: string, opts: { twoFactorVerified?: boolean } = {}) {
   const ctx = await getRequestContext();
   const jar = await cookies();
-  const { token, cookieExpiresAt } = await createSession(userId, ctx, jar.get(SESSION_COOKIE)?.value);
+  const { token, cookieExpiresAt } = await createSession(userId, ctx, { ...opts, previousToken: jar.get(SESSION_COOKIE)?.value });
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -110,4 +102,23 @@ export async function endSession() {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (token) await deleteSessionByToken(token);
   jar.delete(SESSION_COOKIE);
+}
+
+export async function setLoginChallengeCookie(token: string, expiresAt: Date) {
+  (await cookies()).set(TWO_FACTOR_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env().NODE_ENV === "production",
+    path: "/login",
+    expires: expiresAt,
+  });
+}
+
+export async function getLoginChallengeToken() {
+  const token = (await cookies()).get(TWO_FACTOR_COOKIE)?.value;
+  return token && token.length <= 100 ? token : null;
+}
+
+export async function clearLoginChallengeCookie() {
+  (await cookies()).delete({ name: TWO_FACTOR_COOKIE, path: "/login" });
 }

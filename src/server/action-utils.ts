@@ -1,12 +1,14 @@
 import "server-only";
-import { cookies, headers } from "next/headers";
-import { redirect, unstable_rethrow } from "next/navigation";
+import { cookies } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 import type { z } from "zod";
 import type { ActionState } from "@/lib/action-state";
 import { fieldErrorsFrom, formToObject } from "@/lib/validation";
-import { safeRedirect } from "@/lib/safe-redirect";
-import { isAppError, ReauthRequiredError, ValidationError } from "./errors";
+import { isAppError, ValidationError } from "./errors";
 import { logger } from "./logger";
+import { runWithContext } from "./observability/context";
+import { reportError } from "./observability/reporter";
+import { incomingRequestId, recordRequest } from "./observability/request";
 
 /** Validates input against a schema, throwing a ValidationError with field messages. */
 export function parse<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
@@ -19,34 +21,38 @@ export function parseForm<S extends z.ZodType>(schema: S, formData: FormData, ar
   return parse(schema, formToObject(formData, arrays));
 }
 
-/** The page the action was posted from, as a local path (the destination after re-authentication). */
-async function refererPath() {
-  const referer = (await headers()).get("referer");
-  if (!referer) return "/feed";
-  try {
-    const url = new URL(referer);
-    return safeRedirect(`${url.pathname}${url.search}`);
-  } catch {
-    return "/feed";
-  }
-}
-
 /**
  * Runs an action body and converts domain errors into ActionState. Framework control
- * flow (redirect, notFound) is re-thrown so Next.js can handle it. An action that needs a
- * recent password check sends the viewer to confirm it, then back to the page they were on.
+ * flow (redirect, notFound) is re-thrown so Next.js can handle it. The body runs in a request
+ * context (log lines carry the proxy's `requestId`), is counted in the request metrics, and
+ * unhandled errors are reported.
  */
 export async function runAction<T>(fn: () => Promise<ActionState<T> | void>): Promise<ActionState<T>> {
-  try {
-    const r = await fn();
-    return { ...(r ?? { ok: true }), at: Date.now() } as ActionState<T>;
-  } catch (e) {
-    unstable_rethrow(e);
-    if (e instanceof ReauthRequiredError) redirect(`/confirm-password?next=${encodeURIComponent(await refererPath())}`);
-    if (isAppError(e)) return { ok: false, message: e.message, fieldErrors: e.fieldErrors, at: Date.now() };
-    logger.error("action.unhandled", { err: e });
-    return { ok: false, message: "Something went wrong on our side. Please try again.", at: Date.now() };
-  }
+  const requestId = await incomingRequestId();
+  const startedAt = performance.now();
+  return runWithContext({ requestId }, async () => {
+    try {
+      const r = await fn();
+      recordRequest("action", "ok", startedAt);
+      return { ...(r ?? { ok: true }), at: Date.now() } as ActionState<T>;
+    } catch (e) {
+      try {
+        unstable_rethrow(e);
+      } catch (signal) {
+        // redirect() after a successful mutation, notFound(): not failures.
+        recordRequest("action", "ok", startedAt);
+        throw signal;
+      }
+      if (isAppError(e)) {
+        recordRequest("action", "client_error", startedAt);
+        return { ok: false, message: e.message, fieldErrors: e.fieldErrors, at: Date.now() };
+      }
+      logger.error("action.unhandled", { err: e });
+      await reportError(e, { source: "action", event: "action.unhandled" });
+      recordRequest("action", "server_error", startedAt);
+      return { ok: false, message: "Something went wrong on our side. Please try again.", at: Date.now() };
+    }
+  });
 }
 
 export const FLASH_COOKIE = "ch_flash";

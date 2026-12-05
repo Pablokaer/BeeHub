@@ -1,0 +1,374 @@
+/** §14 Partnership (PSH), §15 Invitation (INV), §16 Moderation (MOD), §17 Media (MED), §18 Audit log (AUD), §19 Other endpoints (EP). */
+import { expect } from "vitest";
+import sharp from "sharp";
+import { NextRequest } from "next/server";
+import { db } from "@/server/db";
+import { env } from "@/server/env";
+import { cancelPartnershipRequest, endPartnership, requestPartnership, respondToPartnership, type EntityRef } from "@/server/partnerships";
+import { cancelInvitation, inviteToOrganization, listMyInvitations, respondToInvitation } from "@/server/invitations";
+import { getOrganizationForManage, getOrganizationPage } from "@/server/organizations";
+import { fileReport, listAuditLog, resolveReport, setUserSuspended } from "@/server/moderation";
+import { getPost } from "@/server/posts";
+import { getProjectPage } from "@/server/projects";
+import { getOpportunity } from "@/server/opportunities";
+import { updateProfile } from "@/server/profiles";
+import { storeImage } from "@/server/uploads";
+import { canReadMedia } from "@/server/media-access";
+import {
+  cancelInvitationAction, cancelPartnershipAction, endPartnershipAction, inviteToOrgAction, requestPartnershipAction, respondInvitationAction, respondPartnershipAction,
+} from "@/app/actions/teams";
+import { reportAction, resolveReportAction, suspendUserAction } from "@/app/actions/social";
+import { updateProfileAction } from "@/app/actions/settings";
+import InvitationsPage from "@/app/(app)/network/invitations/page";
+import ModerationPage from "@/app/(app)/moderation/page";
+import ManageOrgPage from "@/app/(app)/orgs/[slug]/manage/page";
+import DevMailboxPage from "@/app/(app)/dev/mailbox/page";
+import { POST as uploadRoute } from "@/app/api/uploads/route";
+import { GET as tagsRoute } from "@/app/api/tags/route";
+import { GET as healthRoute } from "@/app/api/health/route";
+import { GET as healthLiveRoute } from "@/app/api/health/live/route";
+import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
+import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
+import { block, mkOpportunity, mkOrg, mkPost, mkProject, mkUser, uniq, who, type OrgLadder, type U } from "../world";
+import { same, type ProbeTable } from "./types";
+import { jar } from "../session-jar";
+
+// ───────────── §14 Partnership ─────────────
+
+/** Side A (requester) and side B (target) are organizations. Keys: MBR, A-ADM, A-EDT, B-ADM, B-EDT. */
+async function asPartners(k: string, fn: (A: OrgLadder, B: OrgLadder, a: U) => Promise<Outcome>, setupB?: (B: OrgLadder) => Promise<unknown>) {
+  const [A, B] = await Promise.all([mkOrg(), mkOrg()]);
+  await setupB?.(B);
+  const actor = { "A-ADM": A.ADM, "A-EDT": A.EDT, "B-ADM": B.ADM, "B-EDT": B.EDT }[k] ?? (await mkUser());
+  return fn(A, B, actor);
+}
+
+const ref = (L: OrgLadder): EntityRef => ({ organizationId: L.org.id });
+
+const partnerships: ProbeTable = {
+  "PSH-01": { gate: { action: requestPartnershipAction }, run: (k) => asPartners(k, (A, B, a) => act(() => requestPartnership(a, ref(A), ref(B)))) },
+  "PSH-02": {
+    gate: { action: requestPartnershipAction },
+    run: async (k) => same([
+      await asPartners(k, async (A, _B, a) => {
+        const p = await db.project.create({ data: { slug: uniq("privtarget"), name: "Private target", summary: "Private", visibility: "PRIVATE" } });
+        return act(() => requestPartnership(a, ref(A), { projectId: p.id }));
+      }),
+      await asPartners(k, (A, B, a) => act(() => requestPartnership(a, ref(A), ref(B))), (B) => db.organization.update({ where: { id: B.org.id }, data: { status: "ARCHIVED" } })),
+      await asPartners(k, (A, B, a) => act(() => requestPartnership(a, ref(A), ref(B))), (B) => db.organization.update({ where: { id: B.org.id }, data: { status: "REMOVED" } })),
+    ]),
+  },
+  "PSH-03": {
+    gate: { action: requestPartnershipAction },
+    // Side A is a PRIVATE project; its ADMIN (direct) or EDITOR asks a public org.
+    run: async (k) => {
+      const [L, B] = await Promise.all([mkProject({ visibility: "PRIVATE" }), mkOrg()]);
+      const a = k === "A-ADM" ? L.ADM : k === "A-EDT" ? L.EDT : await mkUser();
+      const outcome = await act(() => requestPartnership(a, { projectId: L.project.id }, ref(B)));
+      if (outcome === "A") {
+        const leaked = await db.notification.count({ where: { userId: B.OWN.id, type: "PARTNERSHIP_REQUEST", text: { contains: L.project.name } } });
+        expect(leaked, "private project name sent to the target's admins").toBe(1);
+      }
+      return outcome;
+    },
+  },
+  "PSH-04": {
+    run: (k) => asPartners(k, async (A, B, a) => {
+      await requestPartnership(A.OWN, ref(A), ref(B));
+      return act(() => requestPartnership(a, ref(B), ref(A)));
+    }),
+  },
+  "PSH-05": {
+    gate: { action: respondPartnershipAction },
+    run: async (k) => same(await Promise.all([true, false].map((accept) => asPartners(k, async (A, B, a) => {
+      const r = await requestPartnership(A.OWN, ref(A), ref(B));
+      return act(() => respondToPartnership(a, r.id, accept));
+    })))),
+  },
+  "PSH-06": {
+    gate: { action: cancelPartnershipAction },
+    run: (k) => asPartners(k, async (A, B, a) => {
+      const r = await requestPartnership(A.OWN, ref(A), ref(B));
+      return act(() => cancelPartnershipRequest(a, r.id));
+    }),
+  },
+  "PSH-07": {
+    gate: { action: endPartnershipAction },
+    run: (k) => asPartners(k, async (A, B, a) => {
+      const r = await requestPartnership(A.OWN, ref(A), ref(B));
+      await respondToPartnership(B.OWN, r.id, true);
+      return act(() => endPartnership(a, r.id));
+    }),
+  },
+  "PSH-08": {
+    run: (k) => asPartners(k, async (A, B, a) => {
+      const r = await requestPartnership(A.OWN, ref(A), ref(B));
+      await respondToPartnership(B.OWN, r.id, false);
+      return act(() => requestPartnership(a, ref(A), ref(B)));
+    }),
+  },
+  "PSH-09": {
+    // The org page lists a public partner but hides one that is now a PRIVATE project.
+    run: async (k) => {
+      const [B, publicPartner, privatePartner] = await Promise.all([mkOrg(), mkProject(), mkProject()]);
+      for (const p of [publicPartner, privatePartner]) {
+        const r = await requestPartnership(p.OWN, { projectId: p.project.id }, ref(B));
+        await respondToPartnership(B.OWN, r.id, true);
+      }
+      await db.project.update({ where: { id: privatePartner.project.id }, data: { visibility: "PRIVATE" } });
+      const viewer = { "A-ADM": publicPartner.ADM, "A-EDT": publicPartner.EDT, "B-ADM": B.ADM, "B-EDT": B.EDT, ANON: null }[k] ?? (await mkUser());
+      const ids = ((await getOrganizationPage(viewer as never, B.org.slug))?.partners ?? []).map((p) => p.other.id);
+      return ids.includes(publicPartner.project.id) && !ids.includes(privatePartner.project.id) ? "A" : "N";
+    },
+  },
+};
+
+// ───────────── §15 Invitation ─────────────
+
+const INVITER_DEMOTED = "Inviter after demotion/removal";
+const CURRENT_ADMIN = "Current entity ADMIN+";
+
+/** A pending org invitation sent by the org ADMIN. Keys are the INV column headers. */
+async function asInvitation(k: string, fn: (L: OrgLadder, inv: { id: string }, a: U) => Promise<Outcome>, o: { status?: "ARCHIVED" | "REMOVED" } = {}) {
+  const L = await mkOrg();
+  const invitee = await mkUser();
+  const inv = await inviteToOrganization(L.ADM, L.org.id, { username: invitee.username, role: "EDITOR" });
+  if (o.status) await db.organization.update({ where: { id: L.org.id }, data: { status: o.status } });
+  let a: U;
+  if (k === "Invitee") a = invitee;
+  else if (k === CURRENT_ADMIN) a = L.OWN;
+  else if (k === INVITER_DEMOTED) {
+    await db.organizationMember.update({ where: { organizationId_userId: { organizationId: L.org.id, userId: L.ADM.id } }, data: { role: "MEMBER" } });
+    a = L.ADM;
+  } else a = await mkUser();
+  return fn(L, inv, a);
+}
+
+const invitations: ProbeTable = {
+  "INV-01": {
+    gate: { action: inviteToOrgAction },
+    run: (k) => asInvitation(k, async (L, _inv, a) => {
+      const outcome = await act(async () => inviteToOrganization(a, L.org.id, { username: (await mkUser()).username, role: "MEMBER" }));
+      if (k === CURRENT_ADMIN) {
+        // The invitee must be active, not blocked with the inviter and not already a member.
+        const [inactive, blocked] = await Promise.all([mkUser({ status: "SUSPENDED" }), mkUser()]);
+        await block(blocked.id, a.id);
+        for (const username of [inactive.username, blocked.username, L.MEM.username]) {
+          expect(await act(() => inviteToOrganization(a, L.org.id, { username, role: "MEMBER" })), username).toBe("D");
+        }
+      }
+      return outcome;
+    }),
+  },
+  "INV-02": {
+    gate: { action: respondInvitationAction },
+    run: async (k) => same(await Promise.all([true, false].map((accept) => asInvitation(k, (_L, inv, a) => act(() => respondToInvitation(a, inv.id, accept)))))),
+  },
+  "INV-03": {
+    gate: { action: respondInvitationAction },
+    run: async (k) => same(await Promise.all((["ARCHIVED", "REMOVED"] as const).map((status) => asInvitation(k, (_L, inv, a) => act(() => respondToInvitation(a, inv.id, true)), { status })))),
+  },
+  "INV-04": {
+    gate: { action: respondInvitationAction },
+    run: (k) => asInvitation(k, async (L, inv, a) => {
+      // The inviting ADMIN is demoted before the invitee accepts.
+      await db.organizationMember.update({ where: { organizationId_userId: { organizationId: L.org.id, userId: L.ADM.id } }, data: { role: "MEMBER" } });
+      const outcome = await act(() => respondToInvitation(a, inv.id, true));
+      // Refused and voided (F-02, #52): no membership is granted and the invitation can't be retried.
+      expect(await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: L.org.id, userId: a.id } } })).toBeNull();
+      expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
+      return outcome;
+    }),
+  },
+  "INV-05": { gate: { action: cancelInvitationAction }, run: (k) => asInvitation(k, (_L, inv, a) => act(() => cancelInvitation(a, inv.id))) },
+  "INV-06": {
+    gate: { page: () => InvitationsPage() },
+    run: (k) => asInvitation(k, async (_L, inv, a) => ((await listMyInvitations(a)).some((i) => i.id === inv.id) ? "A" : "N")),
+  },
+  "INV-07": {
+    gate: { page: () => ManageOrgPage(pageProps({ slug: "any-org" })) },
+    subjects: { [CURRENT_ADMIN]: [CURRENT_ADMIN, "EDITOR"] },
+    run: (k) => asInvitation(k === "EDITOR" ? "Other MBR" : k, async (L, inv, a) => {
+      const viewer = k === "EDITOR" ? L.EDT : a;
+      return act(async () => {
+        const { org } = await getOrganizationForManage(viewer, L.org.slug);
+        if (!org.invitations.some((i) => i.id === inv.id)) throw new Error("pending invitation not listed");
+      });
+    }),
+  },
+};
+
+// ───────────── §16 Moderation, §18 Audit log ─────────────
+
+const staffOrMember = (k: string) => who({}, k === "ADM" ? "ADMIN" : k);
+
+async function openReport(targetType: "POST" | "USER" | "PROJECT", targetId: string) {
+  const reporter = await mkUser();
+  return fileReport(reporter, { targetType, targetId, reason: "SPAM" });
+}
+
+const moderation: ProbeTable = {
+  "MOD-01": {
+    gate: { action: reportAction },
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const p = await mkPost({ authorId: (await mkUser()).id });
+      return act(() => fileReport(a, { targetType: "POST", targetId: p.id, reason: "SPAM" }));
+    },
+  },
+  "MOD-02": {
+    gate: { action: reportAction },
+    // Reporting the id of a private project the reporter can't see succeeds (existence oracle).
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const L = await mkProject({ visibility: "PRIVATE" });
+      return act(() => fileReport(a, { targetType: "PROJECT", targetId: L.project.id, reason: "SPAM" }));
+    },
+  },
+  "MOD-03": {
+    gate: { page: () => ModerationPage(pageProps()) },
+    run: async (k) => pageOutcome(await staffOrMember(k), () => ModerationPage(pageProps())),
+  },
+  "MOD-04": {
+    gate: { action: resolveReportAction },
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const p = await mkPost({ authorId: (await mkUser()).id });
+      const r = await openReport("POST", p.id);
+      return act(() => resolveReport(a, r.id, "remove_content"));
+    },
+  },
+  "MOD-05": {
+    // "suspend_user" on a POST report removes the post and leaves its author active;
+    // "restore" on an owner-archived project makes it ACTIVE.
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const author = await mkUser();
+      const p = await mkPost({ authorId: author.id });
+      await resolveReport(a, (await openReport("POST", p.id)).id, "suspend_user");
+      const postRemoved = (await db.post.findUniqueOrThrow({ where: { id: p.id } })).status === "REMOVED";
+      const authorActive = (await db.user.findUniqueOrThrow({ where: { id: author.id } })).status === "ACTIVE";
+      const L = await mkProject({ status: "ARCHIVED" });
+      await resolveReport(a, (await openReport("PROJECT", L.project.id)).id, "restore");
+      const reactivated = (await db.project.findUniqueOrThrow({ where: { id: L.project.id } })).status === "ACTIVE";
+      return postRemoved && authorActive && reactivated ? "A" : "N";
+    },
+  },
+  ...Object.fromEntries(([["MOD-06", "USER"], ["MOD-07", "MODERATOR"], ["MOD-08", "ADMIN"]] as const).map(([id, role]) => [id, {
+    gate: { action: suspendUserAction },
+    run: async (k: string) => {
+      const a = await staffOrMember(k);
+      const t = await mkUser({ role });
+      return same([await act(() => setUserSuspended(a, t.id, true)), await act(() => setUserSuspended(a, t.id, false))]);
+    },
+  }])),
+  "MOD-09": {
+    run: async (k) => {
+      const [a, admin] = await Promise.all([staffOrMember(k), who({}, "ADMIN")]);
+      const t = await mkUser();
+      await setUserSuspended(admin, t.id, true);
+      return act(() => setUserSuspended(a, t.id, false));
+    },
+  },
+  "MOD-10": {
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const t = await mkUser({ status: "DEACTIVATED" });
+      await setUserSuspended(a, t.id, false);
+      return (await db.user.findUniqueOrThrow({ where: { id: t.id } })).status === "ACTIVE" ? "A" : "N";
+    },
+  },
+  "MOD-11": { gate: { page: () => ModerationPage(pageProps()) }, run: async (k) => act(async () => listAuditLog(await staffOrMember(k))) },
+  "MOD-12": {
+    run: async (k) => {
+      const a = await staffOrMember(k);
+      const L = await mkProject({ visibility: "PRIVATE" });
+      const removed = await mkPost({ authorId: L.OWN.id, status: "REMOVED" });
+      const draft = await mkOpportunity({ createdById: L.OWN.id, status: "DRAFT" });
+      return same([
+        await view(() => getPost(a as never, removed.id)),
+        await view(() => getProjectPage(a as never, L.project.slug)),
+        await view(() => getOpportunity(a as never, draft.id)),
+      ]);
+    },
+  },
+  "AUD-01": { gate: { page: () => ModerationPage(pageProps({}, { tab: "audit" })) }, run: async (k) => act(async () => listAuditLog(await staffOrMember(k))) },
+};
+
+// ───────────── §17 Media ─────────────
+
+async function png() {
+  const data = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#3366ff" } }).png().toBuffer();
+  return new File([new Uint8Array(data)], "pixel.png", { type: "image/png" });
+}
+
+const uploadRequest = async () => {
+  const form = new FormData();
+  form.set("purpose", "post");
+  form.set("file", await png());
+  return uploadRoute(new NextRequest("http://localhost/api/uploads", { method: "POST", body: form, headers: { origin: "http://localhost", host: "localhost" } }));
+};
+
+const media: ProbeTable = {
+  "MED-01": { gate: { route: uploadRequest }, run: async () => act(async () => storeImage(await mkUser(), await png(), "post")) },
+  "MED-02": {
+    run: async (k) => {
+      const [owner, other] = await Promise.all([mkUser(), mkUser()]);
+      const { key } = await storeImage(owner, await png(), "avatar");
+      const a = k === "Uploader" ? owner : other;
+      const base = { displayName: "Name", languages: [], links: [], availability: [], preferredWorkModes: [], preferredCollabs: [], skills: [], interests: [] };
+      return act(() => updateProfile(a, { ...base, avatarKey: key }));
+    },
+    gate: { action: updateProfileAction },
+  },
+  "MED-03": {
+    // An image in a PRIVATE project's gallery, uploaded by a team member.
+    run: async (k) => {
+      const L = await mkProject({ visibility: "PRIVATE" });
+      const key = `2026/${uniq("gallerykey")}cccccccccccccccccccc.webp`;
+      await db.mediaAsset.create({ data: { key, ownerId: L.EDT.id, mimeType: "image/webp", sizeBytes: 1 } });
+      await db.projectImage.create({ data: { projectId: L.project.id, key, position: 0 } });
+      const viewer = k === "Uploader" ? L.EDT : k === "ANON" ? null : await mkUser();
+      return (await canReadMedia(viewer, key)) ? "A" : "N";
+    },
+  },
+};
+
+// ───────────── §19 Other endpoints ─────────────
+
+async function routeAs(k: string, call: () => Promise<Response>) {
+  await signIn(k === "ANON" ? null : await mkUser());
+  try {
+    return await call();
+  } finally {
+    jar.clear();
+  }
+}
+
+const cronCall = (auth?: string) =>
+  cronRoute(new NextRequest("http://localhost/api/cron/notification-emails", { method: "POST", headers: auth ? { authorization: auth } : {} }));
+
+async function checkCron(k: string) {
+  const secret = env().CRON_SECRET;
+  expect((await routeAs(k, () => cronCall())).status, "no secret given").toBe(403);
+  expect((await routeAs(k, () => cronCall("Bearer wrong-secret"))).status, "wrong secret").toBe(403);
+  if (secret) expect((await routeAs(k, () => cronCall(`Bearer ${secret}`))).status, "right secret").toBe(200);
+  else expect((await routeAs(k, () => cronCall("Bearer "))).status, "secret unset").toBe(403);
+}
+
+const endpoints: ProbeTable = {
+  "EP-01": { run: async (k) => ((await routeAs(k, () => tagsRoute(new NextRequest("http://localhost/api/tags?q=re")))).status === 200 ? "A" : "D") },
+  "EP-02": {
+    run: async (k) => {
+      for (const route of [healthRoute, healthLiveRoute, healthReadyRoute]) {
+        if ((await routeAs(k, () => route())).status !== 200) return "D";
+      }
+      return "A";
+    },
+  },
+  "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
+  "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+};
+
+export const teamsModerationProbes: ProbeTable = { ...partnerships, ...invitations, ...moderation, ...media, ...endpoints };

@@ -1,18 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { env } from "@/server/env";
-import {
-  assertRecentAuth,
-  changeEmail,
-  changePassword,
-  confirmPassword,
-  createSession,
-  resolveSession,
-  revokeOtherSessions,
-  viewerFromSessionToken,
-} from "@/server/auth/service";
+import { changePassword, createSession, revokeOtherSessions, viewerFromSessionToken } from "@/server/auth/service";
 import { setSiteRole, setUserSuspended } from "@/server/moderation";
-import { createUser, resetDb } from "../helpers";
+import { createUser, resetDb, withRecentTwoFactor } from "../helpers";
 
 const DAY = 86400_000;
 const ago = (ms: number) => new Date(Date.now() - ms);
@@ -23,12 +14,10 @@ describe("sessions", () => {
   describe("expiry", () => {
     it("starts with the idle timeout and lets the cookie live until the absolute cap", async () => {
       const u = await createUser();
-      const before = Date.now();
       const s = await createSession(u.id);
       const row = await db.session.findUniqueOrThrow({ where: { id: s.id } });
       expect(row.expiresAt.getTime() - row.createdAt.getTime()).toBe(env().SESSION_IDLE_DAYS * DAY);
       expect(s.cookieExpiresAt.getTime() - row.createdAt.getTime()).toBe(env().SESSION_TTL_DAYS * DAY);
-      expect(row.authenticatedAt.getTime()).toBeGreaterThanOrEqual(before);
     });
 
     it("ends a session left idle past its deadline", async () => {
@@ -69,7 +58,7 @@ describe("sessions", () => {
       const u = await createUser();
       const other = await createSession(u.id); // another device: untouched
       const first = await createSession(u.id);
-      const second = await createSession(u.id, {}, first.token);
+      const second = await createSession(u.id, {}, { previousToken: first.token });
       expect(await viewerFromSessionToken(first.token)).toBeNull();
       expect(await viewerFromSessionToken(second.token)).toMatchObject({ id: u.id });
       expect(await viewerFromSessionToken(other.token)).toMatchObject({ id: u.id });
@@ -79,7 +68,7 @@ describe("sessions", () => {
       const a = await createUser();
       const b = await createUser();
       const sa = await createSession(a.id);
-      const sb = await createSession(b.id, {}, sa.token);
+      const sb = await createSession(b.id, {}, { previousToken: sa.token });
       expect(await viewerFromSessionToken(sa.token)).toBeNull();
       expect(await viewerFromSessionToken(sb.token)).toMatchObject({ id: b.id });
     });
@@ -108,19 +97,16 @@ describe("sessions", () => {
       expect(await viewerFromSessionToken(other.token)).toBeNull();
     });
 
-    it("keeps only the current session after an email change", async () => {
+    it("keeps the second-factor mark on a session that replaces the browser's previous one", async () => {
       const u = await createUser();
-      const current = await createSession(u.id);
-      const other = await createSession(u.id);
-      await expect(changeEmail(u, "next@example.test", "wrong password", current.id)).rejects.toMatchObject({ code: "VALIDATION" });
-      expect(await viewerFromSessionToken(other.token)).not.toBeNull();
-      await changeEmail(u, "next@example.test", "correct horse battery", current.id);
-      expect(await viewerFromSessionToken(current.token)).not.toBeNull();
-      expect(await viewerFromSessionToken(other.token)).toBeNull();
+      const first = await createSession(u.id);
+      const second = await createSession(u.id, {}, { previousToken: first.token, twoFactorVerified: true });
+      expect(await viewerFromSessionToken(first.token)).toBeNull();
+      expect((await db.session.findUniqueOrThrow({ where: { id: second.id } })).twoFactorVerifiedAt).toBeInstanceOf(Date);
     });
 
     it("signs a member out everywhere when an admin changes their role", async () => {
-      const admin = await createUser({ role: "ADMIN" });
+      const admin = withRecentTwoFactor(await createUser({ role: "ADMIN" }));
       const u = await createUser();
       const s1 = await createSession(u.id);
       const s2 = await createSession(u.id);
@@ -138,10 +124,11 @@ describe("sessions", () => {
       expect(await viewerFromSessionToken(s3.token)).toBeNull();
     });
 
-    it("only lets admins change site roles, and never their own", async () => {
-      const admin = await createUser({ role: "ADMIN" });
-      const mod = await createUser({ role: "MODERATOR" });
+    it("only lets admins with a recent second factor change site roles, and never their own", async () => {
+      const admin = withRecentTwoFactor(await createUser({ role: "ADMIN" }));
+      const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
       const u = await createUser();
+      await expect(setSiteRole({ ...admin, twoFactorVerifiedAt: null }, u.id, "ADMIN")).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
       await expect(setSiteRole(mod, u.id, "ADMIN")).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(setSiteRole(u, u.id, "ADMIN")).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(setSiteRole(admin, admin.id, "USER")).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -149,7 +136,7 @@ describe("sessions", () => {
     });
 
     it("signs a member out everywhere when suspended", async () => {
-      const mod = await createUser({ role: "MODERATOR" });
+      const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
       const u = await createUser();
       const s = await createSession(u.id);
       await setUserSuspended(mod, u.id, true);
@@ -157,50 +144,6 @@ describe("sessions", () => {
       // Restoring the account doesn't bring the session back.
       await setUserSuspended(mod, u.id, false);
       expect(await viewerFromSessionToken(s.token)).toBeNull();
-    });
-  });
-
-  describe("re-authentication", () => {
-    it("accepts a password checked within the window and rejects an older one", async () => {
-      const window = env().REAUTH_WINDOW_MINUTES * 60_000;
-      expect(() => assertRecentAuth({ authenticatedAt: ago(window - 60_000) })).not.toThrow();
-      expect(() => assertRecentAuth({ authenticatedAt: ago(window + 60_000) })).toThrow(expect.objectContaining({ code: "REAUTH_REQUIRED" }));
-    });
-
-    it("treats a fresh sign-in as recent, and a stale session as needing a password check", async () => {
-      const u = await createUser();
-      const s = await createSession(u.id);
-      const fresh = await resolveSession(s.token);
-      expect(() => assertRecentAuth(fresh!.session)).not.toThrow();
-
-      await db.session.update({ where: { id: s.id }, data: { authenticatedAt: ago(60 * 60_000) } });
-      const stale = await resolveSession(s.token);
-      expect(stale!.session.id).toBe(s.id);
-      expect(() => assertRecentAuth(stale!.session)).toThrow(expect.objectContaining({ code: "REAUTH_REQUIRED" }));
-    });
-
-    it("refreshes the session's password check on confirmation", async () => {
-      const u = await createUser();
-      const s = await createSession(u.id);
-      await db.session.update({ where: { id: s.id }, data: { authenticatedAt: ago(60 * 60_000) } });
-      await expect(confirmPassword(u, s.id, "wrong password")).rejects.toMatchObject({ fieldErrors: { currentPassword: expect.any(String) } });
-      const unchanged = await db.session.findUniqueOrThrow({ where: { id: s.id } });
-      expect(() => assertRecentAuth(unchanged)).toThrow(expect.objectContaining({ code: "REAUTH_REQUIRED" }));
-
-      await confirmPassword(u, s.id, "correct horse battery", { ip: "4.4.4.4" });
-      const after = await resolveSession(s.token);
-      expect(() => assertRecentAuth(after!.session)).not.toThrow();
-      expect(await db.auditLog.findFirstOrThrow({ where: { action: "auth.reauthenticated" } })).toMatchObject({ actorId: u.id, entityId: s.id, ip: "4.4.4.4" });
-    });
-
-    it("can't refresh another member's session", async () => {
-      const u = await createUser();
-      const other = await createUser();
-      const theirs = await createSession(other.id);
-      await db.session.update({ where: { id: theirs.id }, data: { authenticatedAt: ago(60 * 60_000) } });
-      await expect(confirmPassword(u, theirs.id, "correct horse battery")).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
-      const row = await db.session.findUniqueOrThrow({ where: { id: theirs.id } });
-      expect(row.authenticatedAt.getTime()).toBeLessThan(Date.now() - 30 * 60_000);
     });
   });
 });

@@ -10,7 +10,7 @@ export type ErrorCode =
   | "CONFLICT"
   | "RATE_LIMITED"
   | "EMAIL_NOT_VERIFIED"
-  | "REAUTH_REQUIRED"
+  | "STEP_UP_REQUIRED"
   | "INTERNAL";
 
 export class AppError extends Error {
@@ -63,10 +63,10 @@ export class EmailNotVerifiedError extends AppError {
   }
 }
 
-/** The action needs a recent password check (see requireRecentAuth). */
-export class ReauthRequiredError extends AppError {
-  constructor(message = "Please confirm your password to continue.") {
-    super("REAUTH_REQUIRED", message, 403);
+/** Staff tools need two-factor authentication turned on and a code entered in the last few minutes. */
+export class StepUpRequiredError extends AppError {
+  constructor(message = "Confirm it's you with your authenticator code to use moderation tools.") {
+    super("STEP_UP_REQUIRED", message, 403);
   }
 }
 

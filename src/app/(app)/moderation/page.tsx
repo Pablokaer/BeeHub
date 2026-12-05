@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
-import { requireRecentAuthPage, requireViewerPage } from "@/server/auth/viewer";
-import { isStaff } from "@/server/auth/types";
+import { requireStaffPage } from "@/server/auth/viewer";
 import { backgroundJobsOverview, listAuditLog, listReports, moderationStats } from "@/server/moderation";
 import { reportReasonLabels } from "@/lib/constants";
 import { timeAgo } from "@/lib/format";
@@ -16,11 +14,9 @@ export const metadata: Metadata = { title: "Moderation" };
 
 export default async function ModerationPage({ searchParams }: PageProps<"/moderation">) {
   const sp = await searchParams;
-  const viewer = await requireViewerPage("/moderation");
-  if (!isStaff(viewer)) notFound();
   const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : "open";
-  // Staff tools need a recent password check, so a stolen session cookie alone can't moderate.
-  await requireRecentAuthPage(tab === "open" ? "/moderation" : `/moderation?tab=${tab}`);
+  // Staff only, with two-factor on and a code entered in the last few minutes (SEC-09).
+  const viewer = await requireStaffPage(tab === "open" ? "/moderation" : `/moderation?tab=${tab}`);
   const stats = await moderationStats(viewer);
   return (
     <div className="mx-auto max-w-5xl">
