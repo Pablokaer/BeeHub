@@ -54,6 +54,10 @@ export const RATE_RULES = {
   limitedConnectionRequest: { limit: 10, windowSec: 24 * 60 * 60 },
   // New conversations with members who aren't connections.
   limitedConversation: { limit: 5, windowSec: 24 * 60 * 60 },
+  // CSP violation reports (POST /api/csp-report), per client address; one page view can trigger several.
+  cspReport: { limit: 60, windowSec: 10 * 60 },
+  // Site-wide cap used when the client address is unknown (no trusted proxy).
+  cspReportGlobal: { limit: 600, windowSec: 10 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;

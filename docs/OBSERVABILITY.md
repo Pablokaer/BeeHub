@@ -86,6 +86,7 @@ Do the same at the top of `scripts/worker.ts` (without the `NEXT_RUNTIME` check)
 | `beehub_scheduled_task_last_success_timestamp_seconds` | gauge | `task` | Last successful run of each scheduled task (0 when none in the 7-day `DONE` retention) |
 | `beehub_scheduled_task_interval_seconds` | gauge | `task` | Each task's interval |
 | `beehub_db_up` | gauge | | 1 when the endpoint could read the database |
+| `beehub_csp_violations_total` | counter | `directive` (known CSP directives, else `other`), `disposition` (`enforce`, `report`) | Content Security Policy violations reported by browsers to `POST /api/csp-report`; each one is also logged as `csp.violation` with the blocked host and route pattern. Rate-limited reports are not counted |
 
 Notes:
 

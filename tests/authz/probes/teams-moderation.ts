@@ -29,6 +29,7 @@ import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as healthLiveRoute } from "@/app/api/health/live/route";
 import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import { POST as cspReportRoute } from "@/app/api/csp-report/route";
 import sitemap from "@/app/sitemap";
 import { getPublicOpportunityCard, getPublicProjectCard } from "@/server/seo";
 import { POST as emailEventsRoute } from "@/app/api/webhooks/email-events/route";
@@ -435,6 +436,17 @@ const endpoints: ProbeTable = {
       } finally {
         jar.clear();
       }
+    },
+  },
+  "EP-08": {
+    run: async (k) => {
+      await db.rateLimit.deleteMany({ where: { key: { startsWith: "cspReport" } } });
+      const req = new NextRequest("http://localhost/api/csp-report", {
+        method: "POST",
+        headers: { "content-type": "application/csp-report" },
+        body: JSON.stringify({ "csp-report": { "document-uri": "http://localhost/feed", "blocked-uri": "inline", "violated-directive": "script-src" } }),
+      });
+      return (await routeAs(k, () => cspReportRoute(req))).status === 204 ? "A" : "D";
     },
   },
   "EP-09": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },

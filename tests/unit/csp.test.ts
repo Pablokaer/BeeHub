@@ -7,7 +7,7 @@ import { NextRequest } from "next/server";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 import nextConfig from "../../next.config";
 import { THEME_SCRIPT } from "@/components/shell/theme";
-import { buildCsp, createNonce, cspHeaderName, REACT_SHELL_TIME_SCRIPT } from "@/lib/csp";
+import { buildCsp, createNonce, cspHeaderName, REACT_SHELL_TIME_SCRIPT, REPORTING_ENDPOINTS } from "@/lib/csp";
 import { proxy } from "@/proxy";
 
 // The proxy's 404 gate looks entities up in the database; here every entity is missing.
@@ -61,6 +61,23 @@ describe("content security policy", () => {
   it("can ship as report-only for a staged rollout", () => {
     expect(cspHeaderName(false)).toBe("Content-Security-Policy");
     expect(cspHeaderName(true)).toBe("Content-Security-Policy-Report-Only");
+  });
+
+  it("sends violation reports to /api/csp-report through the Reporting API, with report-uri as the fallback", () => {
+    for (const isDev of [false, true]) {
+      const csp = buildCsp("abc123", { isDev });
+      expect(directive(csp, "report-to")).toBe("report-to csp");
+      expect(directive(csp, "report-uri")).toBe("report-uri /api/csp-report");
+    }
+    expect(REPORTING_ENDPOINTS).toBe('csp="/api/csp-report"');
+  });
+
+  it("the proxy sends the Reporting-Endpoints header the policy's report-to names, on pages and the not-found rewrite", async () => {
+    for (const path of ["/discover", "/p/missing"]) {
+      const res = await proxy(new NextRequest(`http://localhost${path}`));
+      expect(res.headers.get("reporting-endpoints")).toBe('csp="/api/csp-report"');
+      expect(directive(res.headers.get("content-security-policy")!, "report-to")).toBe("report-to csp");
+    }
   });
 
   it("the proxy sends a fresh nonce on the request (for Next.js) and the response (for the browser)", async () => {

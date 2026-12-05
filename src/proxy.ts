@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { challengeConfigured } from "@/lib/challenge";
-import { buildCsp, createNonce, cspHeaderName } from "@/lib/csp";
+import { buildCsp, createNonce, cspHeaderName, REPORTING_ENDPOINTS } from "@/lib/csp";
 import { REQUEST_ID_HEADER, requestIdFrom } from "@/lib/request-id";
 import { gatedEntityFor, isEntityVisible } from "@/server/entity-gate";
 import { logger } from "@/server/logger";
@@ -13,7 +13,8 @@ import { siteIndexable } from "@/server/seo";
  *
  * Per-request Content Security Policy: a fresh nonce goes into the CSP header on both the
  * request (Next.js reads it from there and stamps it on its inline scripts while rendering)
- * and the response (the browser enforces it). See `src/lib/csp.ts`.
+ * and the response (the browser enforces it), with the Reporting-Endpoints header that sends
+ * violations to /api/csp-report. See `src/lib/csp.ts`.
  *
  * Search engines: SITE_INDEXABLE=false (staging) adds `X-Robots-Tag: noindex` to every response.
  *
@@ -88,6 +89,7 @@ export async function proxy(req: NextRequest) {
     }
   }
   res.headers.set(header, csp);
+  res.headers.set("Reporting-Endpoints", REPORTING_ENDPOINTS);
   res.headers.set(REQUEST_ID_HEADER, requestId);
   // Staging and previews (SITE_INDEXABLE=false): keep every page out of search results, even
   // ones reached through links that robots.txt can't stop.
