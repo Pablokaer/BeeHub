@@ -25,6 +25,8 @@ const schema = z.object({
   // 32-byte key (base64 or 64 hex characters) that encrypts TOTP secrets at rest with AES-256-GCM.
   // Required in production; development and test fall back to a fixed, public key.
   TWO_FACTOR_ENCRYPTION_KEY: z.string().optional().default(""),
+  // Days a deleted account can still be restored (cancel link, or signing in) before it is erased.
+  ACCOUNT_DELETION_GRACE_DAYS: z.coerce.number().int().min(1).max(30).default(14),
   SMTP_URL: z.string().optional().default(""),
   MAIL_FROM: z.string().default("BeeHub <no-reply@collabhub.local>"),
   // "log" records emails in the outbox without sending (development and test environments).

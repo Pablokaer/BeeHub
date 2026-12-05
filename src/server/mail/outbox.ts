@@ -8,6 +8,8 @@ import { randomToken, sha256 } from "../security/crypto";
 import { EmailDeliveryError, describeDeliveryError, sendEmail } from "./mailer";
 import { isSuppressed } from "./suppression";
 import {
+  accountDeletionTemplate,
+  deletionCancelledTemplate,
   emailChangeConfirmTemplate,
   emailChangeNoticeTemplate,
   emailChangeRevertedTemplate,
@@ -51,7 +53,11 @@ export type EmailKind =
   /** To a requested new address that already has an account, instead of a confirmation link. */
   | "email-in-use"
   /** To the address an account was taken back from by a revert link. */
-  | "email-change-reverted";
+  | "email-change-reverted"
+  /** The deletion was scheduled, with the restore link (ACCOUNT_RESTORE). */
+  | "account-deletion"
+  /** A pending deletion was cancelled by signing in. */
+  | "deletion-cancelled";
 
 /** With the backoff of src/server/jobs/runner.ts, 10 attempts span up to about 1.5 hours of provider outage. */
 export const SEND_EMAIL_MAX_ATTEMPTS = 10;
@@ -64,7 +70,8 @@ export const EMAIL_REVERT_TTL_MS = 7 * 24 * 3600 * 1000;
 /** Tokens sent by email. TWO_FACTOR_LOGIN challenges live in a cookie (src/server/auth/two-factor.ts). */
 type EmailedTokenType = Exclude<AuthTokenType, "TWO_FACTOR_LOGIN">;
 
-const TOKEN_TTL_MS: Record<EmailedTokenType, number> = {
+/** A restore link (ACCOUNT_RESTORE) has no fixed lifetime: it expires when the deletion grace period ends. */
+const TOKEN_TTL_MS: Record<Exclude<EmailedTokenType, "ACCOUNT_RESTORE">, number> = {
   EMAIL_VERIFY: VERIFY_TTL_MS,
   PASSWORD_RESET: RESET_TTL_MS,
   EMAIL_CHANGE: EMAIL_CHANGE_TTL_MS,
@@ -184,6 +191,8 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       return issueTokenAndRender(row, row.userId, "EMAIL_VERIFY");
     case "password-reset":
       return issueTokenAndRender(row, row.userId, "PASSWORD_RESET");
+    case "account-deletion":
+      return issueTokenAndRender(row, row.userId, "ACCOUNT_RESTORE");
     case "email-change-confirm":
       return issueTokenAndRender(row, row.userId, "EMAIL_CHANGE");
     case "email-change-notice":
@@ -200,11 +209,13 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       return emailChangeRevertedTemplate();
     }
     case "password-changed":
-    case "failed-logins": {
+    case "failed-logins":
+    case "deletion-cancelled": {
       // Security alerts go to the address the account had when the event happened, even if it changed since.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED") return null;
-      return row.kind === "password-changed" ? passwordChangedTemplate(nameOf(user)) : failedLoginsTemplate(nameOf(user));
+      const name = nameOf(user);
+      return row.kind === "password-changed" ? passwordChangedTemplate(name) : row.kind === "failed-logins" ? failedLoginsTemplate(name) : deletionCancelledTemplate(name);
     }
     case "notification-digest": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
@@ -226,7 +237,7 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
 
 const sameAddress = (a: string | null | undefined, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
 
-type User = { email: string; pendingEmail: string | null; status: string; emailVerifiedAt: Date | null };
+type User = { email: string; pendingEmail: string | null; status: string; emailVerifiedAt: Date | null; deletionScheduledFor: Date | null };
 
 /**
  * Whether the email still applies, and the address the token is bound to (AuthToken.email). For the
@@ -247,13 +258,17 @@ function tokenTarget(type: EmailedTokenType, user: User, to: string): { email: s
       const newEmail = user.pendingEmail ?? (user.email !== to ? user.email : null);
       return newEmail ? { email: to, newEmail } : null;
     }
+    case "ACCOUNT_RESTORE":
+      // Only while the deletion is still pending; the link expires with the grace period.
+      return user.email === to && user.status !== "DELETED" && !!user.deletionScheduledFor && user.deletionScheduledFor > new Date() ? { email: null } : null;
   }
 }
 
 /**
  * Issues the token for this email, under the user's row lock (the same lock the credential changes
  * take). Returns null when the email no longer applies: cancelled meanwhile, the address changed,
- * already verified, the change was cancelled, or the account can no longer use the link.
+ * already verified, the change or the deletion was cancelled, or the account can no longer use the link.
+ * A restore link expires when the deletion grace period ends.
  */
 async function issueTokenAndRender(row: OutboxRow, userId: string, type: EmailedTokenType): Promise<Rendered | null> {
   const token = randomToken(32);
@@ -262,18 +277,20 @@ async function issueTokenAndRender(row: OutboxRow, userId: string, type: Emailed
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const current = await tx.emailOutbox.findUnique({ where: { id: row.id }, select: { status: true } });
     if (current?.status !== "QUEUED") return null;
-    const user = await tx.user.findUnique({ where: { id: userId }, select: userSelect });
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { ...userSelect, deletionScheduledFor: true } });
     const target = user && tokenTarget(type, user, row.to);
     if (!user || !target) return null;
-    await tx.authToken.create({ data: { userId, type, tokenHash, email: target.email, expiresAt: new Date(Date.now() + TOKEN_TTL_MS[type]) } });
-    return { name: nameOf(user), newEmail: target.newEmail };
+    const expiresAt = type === "ACCOUNT_RESTORE" ? user.deletionScheduledFor! : new Date(Date.now() + TOKEN_TTL_MS[type]);
+    await tx.authToken.create({ data: { userId, type, tokenHash, email: target.email, expiresAt } });
+    return { name: nameOf(user), newEmail: target.newEmail, expiresAt };
   });
   if (issued === null) return null;
-  const { name, newEmail } = issued;
+  const { name, newEmail, expiresAt } = issued;
   const tpl =
     type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token)
     : type === "PASSWORD_RESET" ? resetPasswordTemplate(name, token)
     : type === "EMAIL_CHANGE" ? emailChangeConfirmTemplate(name, token)
+    : type === "ACCOUNT_RESTORE" ? accountDeletionTemplate(name, token, expiresAt)
     : emailChangeNoticeTemplate(name, newEmail ?? "", token);
   return { subject: tpl.subject, text: tpl.text, tokenHash };
 }

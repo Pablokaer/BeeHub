@@ -2,7 +2,10 @@
  * Single source of truth for the Terms of Service and Privacy Policy metadata.
  *
  * - Bump TERMS_VERSION / PRIVACY_VERSION (and the effective date) whenever the text changes
- *   materially; acceptance records (PRIV-03) store these version strings.
+ *   materially; acceptance records (PRIV-03) store these version strings. Each member's accepted
+ *   versions are on their User row (termsVersion / privacyVersion, with the time); after a bump,
+ *   everyone signed in is asked to accept again (the notice under the top bar,
+ *   src/components/shell/app-shell.tsx).
  * - Every value in square brackets is a placeholder only the owner can supply. They are all
  *   listed in docs/legal/README.md. A unit test refuses LEGAL_REVIEWED = true while any
  *   placeholder below is still unfilled.
@@ -18,6 +21,11 @@ export const TERMS_EFFECTIVE_DATE = "2026-12-03";
 
 export const PRIVACY_VERSION = "0.9-draft";
 export const PRIVACY_EFFECTIVE_DATE = "2026-12-03";
+
+/** True when the member has accepted both current versions. */
+export function hasAcceptedCurrentTerms(u: { termsVersion: string | null; privacyVersion: string | null }) {
+  return u.termsVersion === TERMS_VERSION && u.privacyVersion === PRIVACY_VERSION;
+}
 
 export type LegalDocumentMeta = { title: string; version: string; effectiveDate: string };
 
@@ -66,6 +74,11 @@ export const RETENTION = {
   /** Enforced: VERIFY_TTL_MS / RESET_TTL_MS in src/server/auth/service.ts. */
   emailVerificationLink: "48 hours",
   passwordResetLink: "1 hour",
+  /**
+   * Enforced: ACCOUNT_DELETION_GRACE_DAYS default in src/server/env.ts (the `erase-deleted-accounts`
+   * task). If a deployment sets another value, update this text too.
+   */
+  deletionGracePeriod: "14 days",
   securityLogs: "[RETENTION: security and access logs — at least 6 months (Marco Civil da Internet, art. 15)]",
   expiredSessions: "[RETENTION: expired session records]",
   rateLimits: "[RETENTION: rate-limit counters]",

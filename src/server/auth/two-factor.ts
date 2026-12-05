@@ -9,6 +9,7 @@ import { backoffLimit, resetRateLimit } from "../security/rate-limit";
 import { decryptSecret, encryptSecret } from "../security/secret-box";
 import { base32Decode, base32Encode, generateTotpSecret, otpauthUri, verifyTotp } from "../security/totp";
 import { requirePassword } from "./password";
+import { completeSignIn } from "./service";
 import type { Actor, RequestContext } from "./types";
 
 /**
@@ -207,12 +208,8 @@ export async function completeLoginChallenge(token: string, code: string, ctx: R
   const user = await db.user.findUnique({ where: { id: record.userId }, select: { id: true, status: true } });
   if (!user || user.status === "DELETED") throw new ValidationError(EXPIRED);
   if (user.status === "SUSPENDED") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
-  if (user.status === "DEACTIVATED") {
-    await db.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
-    await audit({ actorId: user.id, action: "auth.reactivated", entityType: "User", entityId: user.id, ip: ctx.ip });
-  }
-  await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-  await audit({ actorId: user.id, action: "auth.login", entityType: "User", entityId: user.id, metadata: { twoFactor: method }, ip: ctx.ip });
+  // Same effects as a password-only sign-in (reactivation, cancelling a pending deletion), under the account lock.
+  await completeSignIn(user.id, ctx, { twoFactor: method });
   return { userId: user.id, method };
 }
 

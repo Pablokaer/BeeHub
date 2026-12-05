@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
-import { authenticate, changePassword, createSession, deleteAccount, resetPassword, viewerFromSessionToken } from "@/server/auth/service";
+import { authenticate, changePassword, createSession, requestAccountDeletion, resetPassword, viewerFromSessionToken } from "@/server/auth/service";
 import {
   cancelTwoFactorEnrollment, completeLoginChallenge, confirmStepUp, confirmTwoFactorEnrollment, disableTwoFactor, getTwoFactorStatus,
   CODE_BACKOFF, issueLoginChallenge, MAX_PENDING_CHALLENGES, regenerateRecoveryCodes, startTwoFactorEnrollment,
@@ -11,7 +11,7 @@ import { createProject } from "@/server/projects";
 import { assertProjectPermission } from "@/server/authz";
 import { base32Decode, totp } from "@/server/security/totp";
 import { sha256 } from "@/server/security/crypto";
-import { createUser, resetDb, type TestUser } from "../helpers";
+import { createUser, deleteAccountNow, resetDb, type TestUser } from "../helpers";
 
 const PASSWORD = "correct horse battery";
 
@@ -245,9 +245,22 @@ describe("two-factor authentication", () => {
   it("erases two-factor data with the account", async () => {
     const u = await createUser();
     await enrol(u);
-    await deleteAccount(u, PASSWORD);
+    await deleteAccountNow(u, PASSWORD);
     expect(await db.twoFactor.count()).toBe(0);
     expect(await db.recoveryCode.count()).toBe(0);
+  });
+
+  it("cancels a pending deletion only once the second factor is accepted", async () => {
+    const u = await createUser();
+    const { secret } = await enrol(u);
+    await requestAccountDeletion(u, PASSWORD);
+    const { twoFactorChallenge } = await authenticate(u.email, PASSWORD, { ip: "1.1.1.1" });
+    // The password alone changes nothing: the account stays deactivated and scheduled for erasure.
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ status: "DEACTIVATED", deletionScheduledFor: expect.any(Date) });
+    await completeLoginChallenge(twoFactorChallenge!.token, nextCode(secret), { ip: "1.1.1.1" });
+    expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ status: "ACTIVE", deletionScheduledFor: null });
+    expect(await auditCount("auth.deletion_cancelled", u.id)).toBe(1);
+    expect(await db.auditLog.findFirst({ where: { action: "auth.login", actorId: u.id }, orderBy: { createdAt: "desc" } })).toMatchObject({ metadata: { twoFactor: "totp" } });
   });
 });
 

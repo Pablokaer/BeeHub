@@ -45,7 +45,7 @@ Remove rows from the processor table in the privacy page for services that are n
 - `[RETENTION: uploaded images after account deletion]` (`MediaAsset` rows and files)
 - `[RETENTION: backups]`
 
-Already enforced in code and stated as facts: session lifetime 30 days, verification link 48 h, password reset link 1 h. The session lifetime comes from the `SESSION_TTL_DAYS` env var (default 30): if a deployment sets another value, update `RETENTION.session` in `src/lib/legal.ts` to match.
+Already enforced in code and stated as facts: session lifetime 30 days, verification link 48 h, password reset link 1 h, account deletion grace period 14 days (`ACCOUNT_DELETION_GRACE_DAYS`; update `RETENTION.deletionGracePeriod` if a deployment changes it). The retention jobs that now exist are listed in [docs/privacy/retention.md](../privacy/retention.md); the placeholders above stay until the owner confirms those periods for the published policy. The session lifetime comes from the `SESSION_TTL_DAYS` env var (default 30): if a deployment sets another value, update `RETENTION.session` in `src/lib/legal.ts` to match.
 
 ## Statements that depend on open work
 

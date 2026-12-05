@@ -45,6 +45,7 @@ export async function exportAccountData(actor: Actor) {
     select: {
       id: true, email: true, pendingEmail: true, username: true, role: true, status: true,
       createdAt: true, updatedAt: true, emailVerifiedAt: true, lastLoginAt: true,
+      termsVersion: true, termsAcceptedAt: true, privacyVersion: true, privacyAcceptedAt: true, deletionScheduledFor: true,
       handle: { select: { handle: true } },
       profile: true,
       skills: { select: { kind: true, tag: { select: { name: true } } } },

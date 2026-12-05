@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getViewer } from "@/server/auth/viewer";
+import { needsTermsAcceptance } from "@/server/auth/service";
 import { unreadNotificationCount } from "@/server/notifications";
 import { unreadConversationCount } from "@/server/messaging";
 import { isStaff } from "@/server/auth/types";
@@ -9,6 +10,7 @@ import { ButtonLink } from "../ui/button";
 import { ActionButton } from "../ui/action-button";
 import { PixelIcon, type PixelIconName } from "../colmeia/pixel-icon";
 import { resendVerificationAction } from "@/app/actions/auth";
+import { acceptTermsAction } from "@/app/actions/settings";
 import { NavLink } from "./nav-link";
 import { UserMenu } from "./user-menu";
 import { ThemeToggle } from "./theme-toggle";
@@ -55,6 +57,8 @@ function Drips() {
 export async function TopBar() {
   const viewer = await getViewer();
   const notifications = viewer ? await unreadNotificationCount(viewer.id) : 0;
+  // Accounts created before the acceptance records, or after a version bump in src/lib/legal.ts.
+  const termsDue = viewer ? await needsTermsAcceptance(viewer.id) : false;
 
   return (
     <>
@@ -137,6 +141,26 @@ export async function TopBar() {
                 Open dev mailbox
               </Link>
             )}
+          </div>
+        </div>
+      )}
+      {termsDue && (
+        <div className="cm-verify">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 pt-4 text-[13px]">
+            <span>
+              We updated our{" "}
+              <Link href="/terms" className="underline underline-offset-2" target="_blank">
+                Terms<span className="sr-only"> (opens in new tab)</span>
+              </Link>{" "}
+              and{" "}
+              <Link href="/privacy" className="underline underline-offset-2" target="_blank">
+                Privacy Policy<span className="sr-only"> (opens in new tab)</span>
+              </Link>
+              . Please read and accept them to keep using {siteConfig.name}.
+            </span>
+            <ActionButton action={acceptTermsAction} variant="ghost" size="sm" className="h-7 text-warn">
+              I accept
+            </ActionButton>
           </div>
         </div>
       )}

@@ -226,7 +226,7 @@ const sections: LegalSection[] = [
           <Link href="/settings/data" className="link">
             Settings → Your data
           </Link>{" "}
-          you can download your data, deactivate your account (hidden until you sign in again) or delete it permanently, as described in our Privacy Policy.
+          you can download your data, deactivate your account (hidden until you sign in again) or delete it permanently. A deleted account is deactivated at once and erased after a grace period, during which you can still keep it by signing in, as described in our Privacy Policy.
         </p>
         <p>
           We may suspend or terminate your access if you seriously or repeatedly break these Terms, if we are required to by law or a court order, or if your use creates a risk
