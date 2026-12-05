@@ -74,10 +74,11 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
       select: { role: true, title: true, organization: { select: { id: true, slug: true, name: true, logoKey: true, type: true } } },
     }),
     Promise.all([
-      canSeeConnections ? connectionCount(user.id) : Promise.resolve(null),
       // Same audience as the lists themselves (see canSeeNetwork): no counts for lists shown as private.
-      canSeeConnections ? followerCount({ userId: user.id }) : Promise.resolve(null),
-      canSeeConnections ? followingCount(user.id) : Promise.resolve(null),
+      // Counted as this viewer sees the lists: members blocked either way with them are left out.
+      canSeeConnections ? connectionCount(user.id, viewer?.id ?? null) : Promise.resolve(null),
+      canSeeConnections ? followerCount({ userId: user.id }, viewer?.id ?? null) : Promise.resolve(null),
+      canSeeConnections ? followingCount(user.id, viewer?.id ?? null) : Promise.resolve(null),
     ]),
     viewer && !isSelf ? mutualConnections(viewer.id, user.id, 3) : Promise.resolve({ count: 0, users: [] }),
   ]);
