@@ -70,6 +70,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 4. TLS: terminate HTTPS at the host (managed certificates on most PaaS) or at a reverse proxy (Caddy, nginx, Traefik with Let's Encrypt). Set `APP_URL` to the final `https://` URL.
 5. Backups: follow the [backup and restore runbook](ops/backup-restore-runbook.md). Enable automated daily backups with point-in-time recovery on the managed Postgres (14-day window proposed, 7 days at least), schedule `scripts/db/backup.sh` to off-site storage, back up the uploads volume, and run the restore drill before launch.
 6. Add the secrets and variable above, then run the **Deploy** workflow manually (Actions > Deploy > Run workflow) and confirm the smoke check passes.
+7. First admin: sign up on the site and verify the address, then run `npm run admin:bootstrap -- <email>` once with the app's `DATABASE_URL`, from an image that has the sources and `tsx` (the worker image, not the slim app image), e.g. `docker compose run --rm worker npm run admin:bootstrap -- you@example.com`. It refuses once any admin exists; further staff are appointed on `/moderation/staff` ([PRODUCTION.md](PRODUCTION.md) step 11). Never run `db:seed` here.
 
 ## Rollback
 
@@ -92,4 +93,5 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 - [ ] Make the GHCR package readable by the host (read token or public).
 - [ ] Configure SMTP and run the worker (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
+- [ ] Create the first admin with `npm run admin:bootstrap -- <email>` and enrol its two-factor authentication.
 - [ ] Staging: the issue also asks for a staging environment; repeat this setup with a second environment and domain. It is not automated yet.

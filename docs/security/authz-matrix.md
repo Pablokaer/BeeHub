@@ -382,6 +382,9 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | MOD-10 | Restore a DEACTIVATED (self-deactivated) user | — | — | A* | A* | `moderation.ts:138` — F-16 |
 | MOD-11 | View audit log (all actors, IPs, metadata) | 401 | D / N | A | A | `moderation.ts:144-146`; `moderation/page.tsx:34` — F-16 (confirm intent) |
 | MOD-12 | Staff see REMOVED posts, private projects, drafts | — | — | A | A | `posts.ts:236`; `projects.ts:114`; `opportunities.ts:191`; `authz.ts:76` |
+| MOD-13 | Open `/moderation/staff`, list moderators and admins | 401 | N | N | A | `src/app/(app)/moderation/staff/page.tsx` (`requireStaffPage`, then ADMIN only); `staff.ts (listStaff)` |
+| MOD-14 | Grant or withdraw MODERATOR / ADMIN by username (not one's own role; appointees must be ACTIVE and verified) | 401 | D | D | A | `actions/staff.ts (changeStaffRoleAction)`; `staff.ts (changeStaffRole)` → `moderation.ts (setSiteRole)`: audited, revokes the member's sessions |
+| MOD-15 | Bootstrap the first ADMIN (`npm run admin:bootstrap -- <email>`; CLI only, refused once any ADMIN exists) | — | — | — | — | `scripts/admin/bootstrap.ts`; `staff.ts (bootstrapFirstAdmin)`; covered by `tests/integration/staff.test.ts` |
 
 ## 17. MediaAsset (`MED`)
 

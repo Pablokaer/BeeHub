@@ -30,6 +30,7 @@ export default async function ModerationPage({ searchParams }: PageProps<"/moder
           { href: "/moderation?tab=resolved", label: "Resolved", active: tab === "resolved" },
           { href: "/moderation?tab=audit", label: "Audit log", active: tab === "audit" },
           { href: "/moderation?tab=jobs", label: "Background jobs", active: tab === "jobs" },
+          ...(viewer.role === "ADMIN" ? [{ href: "/moderation/staff", label: "Staff" }] : []),
         ]}
       />
       {tab === "audit" ? (

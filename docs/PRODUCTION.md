@@ -52,3 +52,8 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
 9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
 10. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
+11. **(human)** First admin. Sign up through the app with the operator's address and verify it, then run, with the app's `DATABASE_URL` (the app role, not the migration role), from an image that has the sources and `tsx` (the worker's):
+    ```
+    docker compose run --rm worker npm run admin:bootstrap -- you@example.com
+    ```
+    It promotes that account to `ADMIN` once, while no admin exists, writes `moderation.role_changed` (actor `system`) to the audit log and signs the account out. Sign in again, enrol two-factor authentication and appoint further moderators and admins on `/moderation/staff`. Never run `npm run db:seed` against production: it creates an admin with a published password, and it refuses a non-local `DATABASE_URL` or `NODE_ENV=production`.
