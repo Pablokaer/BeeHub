@@ -3,8 +3,6 @@
 
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
-# prisma generate (postinstall) evaluates prisma.config.ts, which needs a URL; no DB is contacted.
-ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
 COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
 RUN npm ci
