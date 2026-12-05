@@ -91,7 +91,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 - **For you** (ranked) and **Latest from your network** modes. Each post shows why it is in your feed ("From your network", "Matches your skills"…).
 
 ### Messaging and notifications
-- One-to-one conversations with unread state, respecting message permissions and blocks.
+- One-to-one conversations with unread state, respecting message permissions and blocks. New messages are pushed over server-sent events (Postgres LISTEN/NOTIFY, one listening connection per server process), with backed-off polling as the fallback. The DATABASE_URL must allow LISTEN (not a transaction-mode pooler such as PgBouncer).
 - In-app notifications for connections, follows, comments, replies, likes, shares, mentions, messages, applications, matches, invitations, partnerships and updates from followed entities, with per-type preferences and optional **email digests**.
 
 ### Settings, data and safety
@@ -151,7 +151,7 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 Candidate posts from the last 21 days (your network's newest posts, posts and open opportunities tagged with your profile tags, and a small trending and newest pool from the whole site) are scored with explainable signals (your own posts, connections, followed people, followed projects and organizations, your teams, opportunity posts matching your skills, shared tags, engagement) and multiplied by a recency decay with a 36-hour half-life. Weights live in `src/config/feed.ts`.
 
 ### Matching
-Weights add up to 100 (required skills 40, availability 15, topics 10, interests 10, collaboration type 10, work mode 5, experience 5, location 5). Items appear in recommendations from a score of 35; publishing an opportunity notifies up to 50 members scoring 60 or more. See `src/config/matching.ts`.
+Weights add up to 100 (required skills 40, availability 15, topics 10, interests 10, collaboration type 10, work mode 5, experience 5, location 5). Items appear in recommendations from a score of 35; publishing an opportunity notifies up to 50 members scoring 60 or more. See `src/config/matching.ts`. "Best match" sorting reads scores precomputed per member (`OpportunityMatchScore`, `src/server/match-scores.ts`): they are filled on the first match search, dropped when the profile or the opportunity changes, and recomputed automatically when the weights change.
 
 ### Search
 Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules. Posts use full-text search instead: a trigger-maintained, weighted `tsvector` (tag names and slugs, then body) with a GIN index, queried with `websearch_to_tsquery` (whole words, `"phrases"`, `or`, `-exclude`). People use full-text search too: one trigger-maintained, weighted `tsvector` per profile (username and name, skill and interest tags, headline and bio) with a GIN index, where every word of the query must prefix-match a word of the profile ("pab" finds "pablo"). Tag pages read posts in order from a `PostTag (tagId, createdAt, postId)` index.
@@ -194,6 +194,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 | `purge-resolved-reports` | day | Deletes reports actioned or dismissed more than 365 days ago |
+| `purge-report-evidence` | day | Clears the copy of reported content kept on a report (`Report.evidence`) 180 days after the report was resolved, ahead of `purge-resolved-reports` deleting the report itself at 365 days; open reports keep it. Account erasure clears the copies of the erased member's content (PRIV-02) |
 | `clear-audit-log-ips` | day | Clears the IP address of audit log entries older than 183 days (the entries follow `purge-audit-log`) |
 | `erase-deleted-accounts` | hour | Erases accounts whose deletion grace period (`ACCOUNT_DELETION_GRACE_DAYS`) has ended |
 | `purge-orphan-media` | hour | Deletes uploads that nothing has shown for 24 hours, with their files (see [Media storage](#media-storage)) |
@@ -295,6 +296,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes); empty disables them. In production, at least 32 characters and not a placeholder |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Stable Server Actions key for several instances; base64 of 16, 24 or 32 bytes, read at **build** time (see [docs/PRODUCTION.md](docs/PRODUCTION.md)) |
 | `WORKER_SHUTDOWN_TIMEOUT_MS` | Longest the worker waits for its current batch on SIGTERM (default 25000) |
+| `WORKER_HEARTBEAT_FILE` | File the worker touches on every loop iteration, for a container health check (the worker image sets `/tmp/worker-heartbeat` and is unhealthy after 5 minutes without a touch); unset writes nothing |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
 | `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default. Production refuses any value other than `true`, `false` or empty |
 
@@ -447,6 +449,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
 | `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
+| `npm run build:worker` | Bundle the worker into `dist/worker.cjs` for the Docker `worker` image (`node --conditions=react-server dist/worker.cjs`) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `npm run perf:summary` | Markdown tables from the `--json` output of `perf:http` / `perf:services` |
@@ -486,7 +489,7 @@ src/app/                routes
                         notifications, profiles (/u), projects (/p), organizations (/o),
                         management pages, settings, saved, analytics, moderation
   actions/              server actions (session → validate → service → refresh)
-  api/                  uploads, media, tag and mention autocomplete, message polling,
+  api/                  uploads, media, tag and mention autocomplete, message stream + polling,
                         data export, health, cron
 src/server/             domain services: auth, authz, profiles, organizations, projects,
                         opportunities, applications, posts, feed, search, matching,
@@ -508,17 +511,18 @@ docs/                   architecture, phases, audit, security, operations and de
 
 ## Deployment and CI
 
-- `TWO_FACTOR_ENCRYPTION_KEY=$(openssl rand -base64 32) docker compose up --build` (or put the key in `.env`, and keep it) starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
+- `TWO_FACTOR_ENCRYPTION_KEY=$(openssl rand -base64 32) docker compose up --build` (or put the key in `.env`, and keep it) starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker`. Each service uses the Dockerfile target that CI publishes: `runner` (web), `migrate` and `worker`.
 - Health probes: `GET /api/health/live` (process up, no database access) for container liveness/restart checks; `GET /api/health/ready` (database reachable and no unfinished migration; otherwise 503 with `{"status":"error","db":"unavailable"}` or `{"status":"error","migrations":"pending"}`) for load balancer, uptime and post-deploy smoke checks. `/api/health` is an alias of `ready`.
-- Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
+- Each release publishes three images with one `sha-` tag: `ghcr.io/<owner>/beehub` (web), `beehub-worker` and `beehub-migrate`, all non-root with production dependencies only ([docs/deploy.md](docs/deploy.md#release-images)).
+- Deployments must run the worker (the `beehub-worker` image, or `npm run worker`; same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
 - Before the first deploy, follow the checklist in [docs/PRODUCTION.md](docs/PRODUCTION.md). Secrets come from the environment or a git-ignored `.env`, never from `docker-compose.yml`.
 - Production database: run migrations as a separate migration role (`MIGRATION_DATABASE_URL`) and the app and worker as a least-privilege app role, and size `DATABASE_POOL_MAX` for the number of processes; see [Database connections, roles and shutdown](#database-connections-roles-and-shutdown). Allow a 10 to 30 s stop grace period for the graceful shutdown.
 - For multiple instances: build the image with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (a build secret; see docs/PRODUCTION.md), configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
-- GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
+- GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests. Its `worker-image` job builds the worker and migrate images, migrates a throwaway Postgres with one and starts the other.
 - `.github/workflows/nightly.yml` runs the full accessibility sweep and the performance baseline every night and on demand (report only; not a pull request check).
-- `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker image with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
-- `.github/workflows/deploy.yml` builds and pushes the image to GHCR after CI passes on `main`, runs migrations and calls a deploy hook. See the [deploy and rollback runbook](docs/deploy.md).
+- `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker images (web, worker, migrate) with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
+- `.github/workflows/deploy.yml` builds and pushes the images to GHCR after CI passes on `main`, then deploys them: over SSH to a VPS running Docker Compose (`deploy/docker-compose.prod.yml` with Caddy for HTTPS, `scripts/deploy/deploy.sh` migrates, health-checks and rolls back; [docs/deploy/vps.md](docs/deploy/vps.md)), and/or through a PaaS deploy hook. Its `deploy-blueprint` CI job renders the production compose file, validates the Caddyfile and runs shellcheck on the deploy scripts. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
 
@@ -528,6 +532,7 @@ docs/                   architecture, phases, audit, security, operations and de
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design decisions |
 | [docs/deploy.md](docs/deploy.md) | Deploy pipeline, secrets, rollback and human checklist |
+| [docs/deploy/vps.md](docs/deploy/vps.md) | VPS with Docker Compose: provisioning Ubuntu 24.04, first deploy, backups, log retention, rollback |
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
 | [docs/PRODUCTION.md](docs/PRODUCTION.md) | Production configuration: start-up checks, secrets, deployment checklist |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
