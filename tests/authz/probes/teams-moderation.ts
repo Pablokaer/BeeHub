@@ -308,7 +308,9 @@ const uploadRequest = async () => {
   const form = new FormData();
   form.set("purpose", "post");
   form.set("file", await png());
-  return uploadRoute(new NextRequest("http://localhost/api/uploads", { method: "POST", body: form, headers: { origin: "http://localhost", host: "localhost" } }));
+  // assertSameOrigin accepts only the APP_URL origin (SEC-15).
+  const origin = new URL(env().APP_URL).origin;
+  return uploadRoute(new NextRequest(`${origin}/api/uploads`, { method: "POST", body: form, headers: { origin, host: new URL(origin).host } }));
 };
 
 const media: ProbeTable = {
