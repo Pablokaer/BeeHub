@@ -279,7 +279,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Absolute session lifetime (default 30): a session never outlives it, however active |
 | `SESSION_IDLE_DAYS` | Idle timeout (default 7): a session unused this long expires; activity slides it forward, up to `SESSION_TTL_DAYS` |
-| `TWO_FACTOR_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts TOTP secrets at rest. Required in production; development and test use a fixed public key when unset. Changing it makes existing authenticator enrolments unreadable (members must set 2FA up again) |
+| `TWO_FACTOR_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts TOTP secrets at rest. Required in production; development and test use a fixed public key when unset. Never just replace it (existing authenticator enrolments would become unreadable): rotate it as in [docs/PRODUCTION.md](docs/PRODUCTION.md#rotating-two_factor_encryption_key) |
+| `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` | Only during a key rotation: the old key, still read (never written with) until `npm run security:reencrypt-2fa` has re-encrypted every TOTP secret under the new one. Empty otherwise |
 | `ACCOUNT_DELETION_GRACE_DAYS` | Days (1 to 30, default 14) a deleted account can be restored before it is erased; see [docs/privacy/retention.md](docs/privacy/retention.md) |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
@@ -451,6 +452,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
 | `npm run build:worker` | Bundle the worker into `dist/worker.cjs` for the Docker `worker` image (`node --conditions=react-server dist/worker.cjs`) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
+| `npm run security:reencrypt-2fa [-- --dry-run]` | Re-encrypt every stored TOTP secret under `TWO_FACTOR_ENCRYPTION_KEY` during a key rotation (idempotent; see [docs/PRODUCTION.md](docs/PRODUCTION.md#rotating-two_factor_encryption_key)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |
 | `scripts/db/backup.sh` / `restore.sh` / `verify-restore.sh` | Back up a database, restore it into an empty one, and check the result (see the [backup runbook](docs/ops/backup-restore-runbook.md)) |
