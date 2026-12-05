@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { authenticate } from "@/server/auth/service";
-import { createUser, resetDb } from "../helpers";
+import { listAuditLog, listAuditLogNetwork } from "@/server/moderation";
+import { createUser, resetDb, withRecentTwoFactor } from "../helpers";
 
 // Outside a request `headers()` throws; a test sets `request` to simulate one.
 const scope = vi.hoisted(() => ({ request: null as Record<string, string> | null }));
@@ -91,5 +92,54 @@ describe("audit log", () => {
     await expect(db.auditLog.deleteMany()).rejects.toThrow(/append-only/);
     expect(await db.auditLog.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 180 * DAY) } } })).toEqual({ count: 1 });
     expect((await db.auditLog.findMany({ select: { id: true } })).map((r) => r.id)).toEqual(["recent"]);
+  });
+});
+
+describe("audit log access by role", () => {
+  beforeEach(async () => {
+    scope.request = null;
+    await resetDb();
+  });
+
+  it("never gives a moderator IP addresses, user agents or metadata", async () => {
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
+    await append("a1");
+    const rows = await listAuditLog(mod);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r).not.toHaveProperty("ip");
+      expect(r).not.toHaveProperty("userAgent");
+      expect(r).not.toHaveProperty("metadata");
+    }
+    const json = JSON.stringify(rows);
+    expect(json).not.toContain("1.1.1.1");
+    expect(json).not.toContain("10.0."); // the signup entries' IPs
+    expect(json).not.toContain("emailHash");
+    expect(rows.find((r) => r.id === "a1")).toMatchObject({ action: "x.test", entityType: "User", entityId: "u1" });
+  });
+
+  it("keeps the network view from moderators, members and admins without a recent second factor, and writes no entry for refused calls", async () => {
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
+    const staleAdmin = await createUser({ role: "ADMIN" });
+    await expect(listAuditLogNetwork(staleAdmin)).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    const member = await createUser();
+    await expect(listAuditLogNetwork(mod)).rejects.toThrow();
+    await expect(listAuditLogNetwork(member)).rejects.toThrow();
+    await expect(listAuditLog(member)).rejects.toThrow();
+    expect(await db.auditLog.count({ where: { action: "audit_log.personal_data_viewed" } })).toBe(0);
+  });
+
+  it("shows an admin the IP addresses and records the access", async () => {
+    const admin = withRecentTwoFactor(await createUser({ role: "ADMIN" }));
+    await append("a1");
+    scope.request = { "x-request-id": "lb-reveal-0001", "user-agent": "AdminBrowser/1" };
+    const rows = await listAuditLogNetwork(admin, 50, { ip: "3.3.3.3" });
+    expect(rows.find((r) => r.id === "a1")).toMatchObject({ ip: "1.1.1.1", userAgent: "UA" });
+    for (const r of rows) {
+      expect(r).not.toHaveProperty("metadata");
+      expect(r).not.toHaveProperty("requestId");
+    }
+    const access = await db.auditLog.findFirstOrThrow({ where: { action: "audit_log.personal_data_viewed" } });
+    expect(access).toMatchObject({ actorId: admin.id, entityType: "AuditLog", ip: "3.3.3.3", requestId: "lb-reveal-0001", userAgent: "AdminBrowser/1", metadata: { count: rows.length } });
   });
 });
