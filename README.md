@@ -154,7 +154,7 @@ Candidate posts from the last 21 days (your network's newest posts, posts and op
 Weights add up to 100 (required skills 40, availability 15, topics 10, interests 10, collaboration type 10, work mode 5, experience 5, location 5). Items appear in recommendations from a score of 35; publishing an opportunity notifies up to 50 members scoring 60 or more. See `src/config/matching.ts`.
 
 ### Search
-Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules. Posts use full-text search instead: a trigger-maintained, weighted `tsvector` (tag names and slugs, then body) with a GIN index, queried with `websearch_to_tsquery` (whole words, `"phrases"`, `or`, `-exclude`). Tag pages read posts in order from a `PostTag (tagId, createdAt, postId)` index.
+Text search uses PostgreSQL `ILIKE` backed by `pg_trgm` GIN indexes, combined with tag filters (AND of ORs) and visibility rules. Posts use full-text search instead: a trigger-maintained, weighted `tsvector` (tag names and slugs, then body) with a GIN index, queried with `websearch_to_tsquery` (whole words, `"phrases"`, `or`, `-exclude`). People use full-text search too: one trigger-maintained, weighted `tsvector` per profile (username and name, skill and interest tags, headline and bio) with a GIN index, where every word of the query must prefix-match a word of the profile ("pab" finds "pablo"). Tag pages read posts in order from a `PostTag (tagId, createdAt, postId)` index.
 
 ### Notifications and email
 Services create notifications as side effects of actions. Emails are asynchronous (`src/server/mail/outbox.ts`): requesting one writes an `EmailOutbox` row (status `QUEUED`) and a `send-email` [background job](#background-jobs) in the transaction of the change that causes it, so no request waits on SMTP. The job renders and delivers the email and records the outcome:
@@ -189,6 +189,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `reconcile-post-counters` | hour | Recounts the like, comment and share counters of posts touched (`updatedAt`) in the last 2 hours and fixes any that drifted (posts another transaction holds locked are skipped until the next run) |
 | `reconcile-all-post-counters` | day | The same for every post, in chunks of 500, for drift no service touched the post for (moderation, cascades) |
 | `purge-expired-auth` | day | Deletes sessions that expired, and verification or reset tokens that expired or were used, more than 24 hours ago (nothing still usable) |
+| `reconcile-tag-usage` | day | Recounts every tag's `usageCount` from its links, in chunks of 500, and fixes the counts that drifted (writes update counts by delta after their transaction commits, so a lost update or a cascade such as account deletion can leave them off; tags another transaction holds locked are skipped until the next run) |
 | `purge-email-outbox` | day | Deletes finished outbox emails queued more than 30 days ago (see [Data retention](#data-retention)) |
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |

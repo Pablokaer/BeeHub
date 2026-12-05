@@ -12,7 +12,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <Suspense fallback={<SideRailSkeleton />}>
           <SideRail />
         </Suspense>
-        <main id="main" className="min-w-0 pb-10">
+        <main id="main" tabIndex={-1} className="min-w-0 pb-10">
           {children}
         </main>
       </div>
