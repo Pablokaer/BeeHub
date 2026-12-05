@@ -134,7 +134,7 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
             if (!multiple) setText(findPosition(selected[0])?.label ?? text);
           }}
           onKeyDown={onKeyDown}
-          className="h-10 w-full rounded-md border border-line-strong bg-surface pl-3 pr-9 text-sm text-ink placeholder:text-muted/80 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger"
+          className="h-10 w-full rounded-md border border-line-strong bg-surface pl-3 pr-9 text-sm text-ink placeholder:text-muted focus:border-accent aria-[invalid=true]:border-danger"
           {...(label ? {} : a11y)}
         />
         <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />

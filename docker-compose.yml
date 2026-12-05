@@ -1,5 +1,31 @@
-# Local production-like stack: Postgres + one-off migration job + the app.
+# Local production-like stack: Postgres + one-off migration job + the app + the background job worker.
 #   docker compose up --build
+# Secrets are never written here: Compose reads them from the shell or from a `.env` file next to this
+# file (git-ignored). They are optional for this local stack; see docs/PRODUCTION.md for real deployments.
+
+# Settings shared by the app and the worker.
+x-app-env: &app-env
+  DATABASE_URL: postgresql://hub:hub@db:5432/collab_hub
+  APP_URL: http://localhost:3000
+  REQUIRE_EMAIL_VERIFICATION: "true"
+  # Local stack only: record emails in the EmailOutbox table instead of sending them. A real
+  # deployment removes MAIL_TRANSPORT and sets SMTP_URL and a MAIL_FROM on its verified domain.
+  MAIL_TRANSPORT: log
+  SMTP_URL: ""
+  MAIL_FROM: "Collab Hub <no-reply@example.com>"
+  # Empty disables the /api/cron endpoints (the worker below runs jobs and scheduled tasks). If set, the app
+  # refuses placeholders and values under 32 characters: openssl rand -base64 32
+  CRON_SECRET: ${CRON_SECRET:-}
+  EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET:-}
+  # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
+  TRUSTED_PROXY_HOPS: "0"
+  # Encrypts TOTP secrets at rest (AES-256-GCM). Required: set it in the shell or `.env` (openssl rand -base64 32),
+  # and keep it, or existing two-factor enrolments become unreadable. The app refuses placeholders.
+  TWO_FACTOR_ENCRYPTION_KEY: ${TWO_FACTOR_ENCRYPTION_KEY:?set TWO_FACTOR_ENCRYPTION_KEY (openssl rand -base64 32) in the shell or .env}
+  # Uploads stay on the `uploads` volume (STORAGE_DRIVER=local), which suits this single app instance.
+  # To run several app instances, use a bucket instead: STORAGE_DRIVER: s3 plus S3_BUCKET, S3_REGION and,
+  # for R2/MinIO, S3_ENDPOINT (and S3_FORCE_PATH_STYLE: "true" for MinIO). See README "Media storage".
+
 services:
   db:
     image: postgres:16
@@ -19,6 +45,9 @@ services:
       context: .
       target: build
     command: npx prisma migrate deploy
+    # Local stack: one superuser for everything. In production, migrate as the migration role with
+    # MIGRATION_DATABASE_URL and run the app and worker as the app role (README "Database connections,
+    # roles and shutdown").
     environment:
       DATABASE_URL: postgresql://hub:hub@db:5432/collab_hub
     depends_on:
@@ -26,20 +55,41 @@ services:
         condition: service_healthy
 
   app:
-    build: .
+    build:
+      context: .
+      # Next.js embeds the Server Actions key at build time. Optional for one instance; empty lets the
+      # build generate its own key.
+      secrets: [server_actions_key]
     ports:
       - "3000:3000"
     environment:
-      DATABASE_URL: postgresql://hub:hub@db:5432/collab_hub
-      APP_URL: http://localhost:3000
-      REQUIRE_EMAIL_VERIFICATION: "true"
-      # Set a real SMTP server to deliver emails; otherwise they stay in the EmailOutbox table.
-      SMTP_URL: ""
-      MAIL_FROM: "Collab Hub <no-reply@example.com>"
-      CRON_SECRET: change-me
-      NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: change-me-to-a-32-byte-base64-key
+      <<: *app-env
+    # Local upload storage; not needed with STORAGE_DRIVER=s3.
     volumes:
       - uploads:/app/storage
+    # SIGTERM drains in-flight requests, then closes the database pool.
+    stop_grace_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Runs background jobs (emails, follower fan-out, mention and match notifications) with retries,
+  # and is the scheduler for the recurring tasks (digests, purges; src/server/jobs/schedule.ts).
+  # Uses the build stage, which has the sources and tsx; the slim runner image only has the
+  # standalone server. Scale with `docker compose up --scale worker=2`: workers never share a job.
+  worker:
+    build:
+      context: .
+      target: build
+    command: ["node_modules/.bin/tsx", "--conditions=react-server", "scripts/worker.ts"]
+    # The build stage runs as root; the worker only reads its files, so use the image's unprivileged user.
+    user: node
+    environment:
+      <<: *app-env
+      NODE_ENV: production
+    # SIGTERM lets the worker finish its current batch (at most WORKER_SHUTDOWN_TIMEOUT_MS, 25 s) before exiting.
+    stop_grace_period: 30s
+    restart: unless-stopped
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -47,3 +97,8 @@ services:
 volumes:
   pgdata:
   uploads:
+
+secrets:
+  # Read from NEXT_SERVER_ACTIONS_ENCRYPTION_KEY in the shell or `.env` (base64 of 16, 24 or 32 bytes).
+  server_actions_key:
+    environment: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
