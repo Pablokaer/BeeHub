@@ -212,7 +212,15 @@ export async function removeOrgMember(actor: Actor, organizationId: string, user
     const actorRole = await assertOrgPermission(actor, organizationId, "manageMembers");
     if (!canManageMember(actorRole!, target.role)) throw new ForbiddenError();
   }
-  await db.organizationMember.delete({ where: { organizationId_userId: { organizationId, userId } } });
+  await db.$transaction([
+    db.organizationMember.delete({ where: { organizationId_userId: { organizationId, userId } } }),
+    // Control of org projects follows org roles: a former member keeps their place on the
+    // team but no direct owner/admin role over the org's projects.
+    db.projectMember.updateMany({
+      where: { userId, role: { in: ["OWNER", "ADMIN"] }, project: { organizationId } },
+      data: { role: "EDITOR" },
+    }),
+  ]);
   await audit({ actorId: actor.id, action: userId === actor.id ? "org.member.left" : "org.member.removed", entityType: "Organization", entityId: organizationId, metadata: { userId } });
 }
 

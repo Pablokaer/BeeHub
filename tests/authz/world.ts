@@ -78,8 +78,9 @@ export type ProjectLadder = Awaited<ReturnType<typeof mkProject>>;
 
 /**
  * A project with direct OWNER/ADMIN/EDITOR/MEMBER and, by default, an owning organization
- * whose OWNER/ADMIN (delegated project ADMIN), EDITOR (delegated EDITOR) and MEMBER (no
- * project role) have no direct membership.
+ * whose OWNER/ADMIN (delegated project OWNER, #51), EDITOR (delegated EDITOR) and MEMBER (no
+ * project role) have no direct membership. The direct OWNER on an org project stands for
+ * data created before the org_owned_projects migration.
  */
 export async function mkProject(o: { visibility?: ProjectVisibility; status?: EntityStatus; org?: boolean } = {}) {
   const ladder = o.org === false ? null : await mkOrg();
@@ -100,13 +101,15 @@ export async function mkProject(o: { visibility?: ProjectVisibility; status?: En
   };
 }
 
-/** Project subjects of the matrix (§4) → fixture accounts. P-ADM/P-EDT include delegated org roles. */
+/** Project subjects of the matrix (§4) → fixture accounts. P-EDT includes the delegated org EDITOR; O-ADM/O-OWN are the org's delegated owners. */
 export const PROJECT_SUBJECTS: Record<string, string[]> = {
   "O-MEM": ["O_MEM"],
   "P-MEM": ["MEM"],
   "P-EDT": ["EDT", "OD_EDT"],
-  "P-ADM": ["ADM", "OD_ADM", "OD_OWN"],
+  "P-ADM": ["ADM"],
   "P-OWN": ["OWN"],
+  "O-ADM": ["OD_ADM"],
+  "O-OWN": ["OD_OWN"],
   STAFF: ["MOD", "ADMIN"],
 };
 

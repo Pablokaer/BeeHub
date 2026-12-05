@@ -369,7 +369,8 @@ const app: ProbeTable = withSubjects(APP_SUBJECTS, {
         await applyToOpportunity(await mkUser(), { opportunityId: o.id, message });
         const got = async (u: U) => (await db.notification.count({ where: { userId: u.id, type: "APPLICATION_RECEIVED" } })) > 0;
         for (const u of [L.OWN, L.ADM, L.EDT]) expect(await got(u), "direct manager").toBe(true);
-        for (const u of [L.OD_OWN!, L.OD_ADM!, L.OD_EDT!, L.MEM]) expect(await got(u), "delegated or member").toBe(false);
+        for (const u of [L.OD_OWN!, L.OD_ADM!, L.OD_EDT!]) expect(await got(u), "delegated manager").toBe(true);
+        for (const u of [L.MEM, L.O_MEM!]) expect(await got(u), "member").toBe(false);
       },
     },
   },

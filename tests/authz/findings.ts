@@ -4,7 +4,7 @@
  * the pinned test fails on purpose: update the matrix cell and regenerate tests/authz/matrix.ts.
  */
 export const FINDING_ISSUES: Record<string, string> = {
-  "F-01": "#51",
+  "F-01": "#51 follow-up (ORG-23)",
   "F-02": "#52",
   "F-03": "#20",
   "F-04": "SEC-14",

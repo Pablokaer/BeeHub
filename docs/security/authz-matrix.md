@@ -33,7 +33,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | `SELF` | The user the resource belongs to (own profile, own application, own post…). |
 | `BLK` | A `Block` row exists in **either** direction between the viewer and the relevant user (`src/server/authz.ts:148 isBlockedEitherWay`, `authz.ts:156 blockedUserIds`). Staff cannot be blocked (`src/server/social/graph.ts:284`). |
 | `P-OWN/P-ADM/P-EDT/P-MEM` | Effective project role from `src/server/authz.ts:51-69 (getProjectRole)` = max(direct `ProjectMember.role`, delegated role). |
-| `OD-ADM` / `OD-EDT` | Delegated project role from the owning org: org OWNER/ADMIN → project ADMIN, org EDITOR → project EDITOR (`authz.ts:63-67`). Delegation is **capped at ADMIN**; an org OWNER never has project OWNER rank. Wherever a matrix says `P-ADM` it includes `OD-ADM`; `P-EDT` includes `OD-EDT`. |
+| `OD-OWN` / `OD-EDT` | Delegated project role from the owning org: org OWNER/ADMIN → project OWNER, org EDITOR → project EDITOR (`authz.ts ORG_DELEGATION`). Since #51 (SEC-06, F-01) the organization owns its projects: org projects get no direct OWNER (the creator joins as ADMIN, a project moved into an org has its direct OWNER demoted to ADMIN), and leaving or being removed from the org demotes the person's direct OWNER/ADMIN roles on its projects to EDITOR. In §4 the delegated owners are the `O-ADM` / `O-OWN` columns; `P-EDT` includes `OD-EDT`. |
 | `O-MEM` (on projects) | Member of the owning org with role MEMBER: no delegated project role at all. |
 | `O-OWN/O-ADM/O-EDT/O-MEM` | `OrganizationMember.role` (`authz.ts:44 getOrgRole`). No delegation from projects to orgs. |
 | `MGR` | Opportunity manager: `canManageOpportunity` (`src/server/opportunities.ts:43-48`) = project EDITOR+ (effective, incl. delegated) for project-owned, org EDITOR+ for org-owned, `createdById` for personal opportunities. Uses the project's **current** organization. |
@@ -149,41 +149,42 @@ Target is user T. Columns are the viewer.
 
 ## 4. Project (`PRJ`)
 
-`P-ADM` includes `OD-ADM` (org OWNER/ADMIN), `P-EDT` includes `OD-EDT` (org EDITOR). `O-MEM` = MEMBER of the owning org without a direct project role.
+Since #51 (SEC-06, F-01) an organization owns its projects. `P-ADM` / `P-OWN` are direct project roles (the fixtures keep a direct OWNER on the org project, as data had before the `org_owned_projects` migration). `O-ADM` / `O-OWN` are the owning org's ADMIN / OWNER without a direct project role: both are delegated project OWNER. `P-EDT` includes `OD-EDT` (org EDITOR). `O-MEM` = MEMBER of the owning org without a direct project role.
 
-| ID | Action | ANON | MBR | O-MEM | P-MEM | P-EDT | P-ADM | P-OWN | STAFF | Enforced at |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PRJ-01 | View PUBLIC ACTIVE project page | A | A | A | A | A | A | A | A | `src/server/projects.ts:112-116 (getProjectPage)` |
-| PRJ-02 | View PRIVATE project page | N | N | N | A | A | A | A | A | `projects.ts:113-115` |
-| PRJ-03 | View ARCHIVED project page | N | N | N | A | A | A | A | A | `projects.ts:116` |
-| PRJ-04 | View REMOVED project page | N | N | N | N | N | N | N | N | `projects.ts:112` |
-| PRJ-05 | See DRAFT/CLOSED/FILLED opportunities on project page | N | N | N | A | A | A | A | N (OPEN only) | `projects.ts:120` |
-| PRJ-06 | Open `/projects/:slug/manage/*` | 401 | N | N | N | A | A | A | N | `projects.ts:162-163 (getProjectForManage)` + `orNotFound` |
-| PRJ-07 | Edit details, tags, logo/cover (PUBLIC project) | 401 | D | D | D | A | A | A | D | `src/app/actions/teams.ts:104`; `projects.ts:65` (`edit`) |
-| PRJ-08 | Same on a PRIVATE project | 401 | N | N | D | A | A | A | N | `src/server/authz.ts:80` |
-| PRJ-09 | Change visibility PUBLIC↔PRIVATE | 401 | D | D | D | A* | A | A | D | `projects.ts:65` + `projectData` `:27` — F-21; switching to PRIVATE leaves opportunities OPEN (F-07) |
-| PRJ-10 | Change slug (handle) | 401 | D | D | D | D | D | A | D | `projects.ts:68-70` (`owner`) |
-| PRJ-11 | Move project into org X (needs EDITOR+ in X) | 401 | D | D | D | D | D | A* | D | `projects.ts:72-75` — F-01 |
-| PRJ-12 | Detach project from its org | 401 | D | D | D | D | D (incl. org OWNER) | A* | D | `projects.ts:72-73` (only project `owner`) — F-01 |
-| PRJ-13 | Add / remove gallery image (own uploads only) | 401 | D | D | D | A | A | A | D | `teams.ts:114,125`; `projects.ts:186-187,194-195`; `src/server/uploads.ts:74-83` |
-| PRJ-14 | Invite as MEMBER / EDITOR | 401 | D | D | D | D | A | A | D | `teams.ts:178 (verified)`; `invitations.ts:27-28` |
-| PRJ-15 | Invite as ADMIN | 401 | D | D | D | D | D | A | D | `invitations.ts:23` |
-| PRJ-16 | Change role/title of an EDITOR/MEMBER (new role ≤ EDITOR) | 401 | D | D | D | D | A | A | D | `teams.ts:137`; `projects.ts:201-210 (updateProjectMember)` |
-| PRJ-17 | Change role/title of an ADMIN or grant ADMIN | 401 | D | D | D | D | D | A | D | `authz.ts:100-101` |
-| PRJ-18 | Grant OWNER via role change / change own role | 401 | D | D | D | D | D | D | D | `projects.ts:205-206` |
-| PRJ-19 | Remove member below own rank | 401 | D | D | D | D | A | A | D | `projects.ts:224-225 (removeProjectMember)` |
-| PRJ-20 | Remove the OWNER (as OD-ADM / org OWNER) | 401 | D | D | D | D | D | — | D | `authz.ts:100` — F-01 |
-| PRJ-21 | Leave project | 401 | N | N | A | A | A | D (transfer first) | — | `projects.ts:221-222` |
-| PRJ-22 | Transfer ownership to a direct member | 401 | D | D | D | D | D (incl. org OWNER) | A | D | `projects.ts:232-234`; test `tests/integration/networking.test.ts:117` |
-| PRJ-23 | Archive / restore (archive closes OPEN opportunities) | 401 | D | D | D | D | D | A | D | `projects.ts:243-245` |
-| PRJ-24 | Cancel pending project invitation | 401 | D | D | D | D | A | A | D | `invitations.ts:107` |
-| PRJ-25 | Publish post as project | 401 | D | D | D | A | A | A | D | `authz.ts:120-124` (ACTIVE required, PRIVATE allowed); a PRIVATE project's posts notify no followers and mentions carry no excerpt (`posts.ts createPost`, F-20 fixed, #53) |
-| PRJ-26 | Publish (OPEN) opportunity for a PUBLIC project | 401 | D | D | D | A | A | A | D | `src/server/opportunities.ts:71-76` |
-| PRJ-27 | Publish opportunity for a PRIVATE project (drafts allowed) | 401 | N | N | D | D | D | D | N | `opportunities.ts:73-76`, `:125-128`, `:154-157` |
-| PRJ-28 | Follow project | 401 | A (PUBLIC+ACTIVE only) | A | A | A | A | A | A | `graph.ts:196-199` |
-| PRJ-29 | Partnerships (request/respond/cancel/end) for the project | 401 | D | D | D | D | A | A | D | `partnerships.ts:15-18` |
-| PRJ-30 | Delete posts/comments published as the project | 401 | D | D | D | D | A (server); UI only for direct OWNER/ADMIN | A | D | `posts.ts:216-221 (canModeratePost)` vs `posts.ts:95-96,113-115` — F-19 |
-| PRJ-31 | Create project (personal) | 401 | A (UNV: V) | A | A | A | A | A | A | `teams.ts:95`; `projects.ts:37-55` |
+| ID | Action | ANON | MBR | O-MEM | P-MEM | P-EDT | P-ADM | P-OWN | O-ADM | O-OWN | STAFF | Enforced at |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PRJ-01 | View PUBLIC ACTIVE project page | A | A | A | A | A | A | A | A | A | A | `src/server/projects.ts:112-116 (getProjectPage)` |
+| PRJ-02 | View PRIVATE project page | N | N | N | A | A | A | A | A | A | A | `projects.ts:113-115` |
+| PRJ-03 | View ARCHIVED project page | N | N | N | A | A | A | A | A | A | A | `projects.ts:116` |
+| PRJ-04 | View REMOVED project page | N | N | N | N | N | N | N | N | N | N | `projects.ts:112` |
+| PRJ-05 | See DRAFT/CLOSED/FILLED opportunities on project page | N | N | N | A | A | A | A | A | A | N (OPEN only) | `projects.ts:120` |
+| PRJ-06 | Open `/projects/:slug/manage/*` | 401 | N | N | N | A | A | A | A | A | N | `projects.ts:162-163 (getProjectForManage)` + `orNotFound` |
+| PRJ-07 | Edit details, tags, logo/cover (PUBLIC project) | 401 | D | D | D | A | A | A | A | A | D | `src/app/actions/teams.ts:104`; `projects.ts:65` (`edit`) |
+| PRJ-08 | Same on a PRIVATE project | 401 | N | N | D | A | A | A | A | A | N | `src/server/authz.ts:80` |
+| PRJ-09 | Change visibility PUBLIC↔PRIVATE | 401 | D | D | D | A* | A | A | A | A | D | `projects.ts:65` + `projectData` `:27` — F-21; switching to PRIVATE leaves opportunities OPEN (F-07) |
+| PRJ-10 | Change slug (handle) | 401 | D | D | D | D | D | A | A | A | D | `projects.ts:68-70` (`owner`) |
+| PRJ-11 | Move project from its org into org X (needs project owner rank, OWNER of the current org, EDITOR+ in X) | 401 | D | D | D | D | D | D | D | A | D | `projects.ts (updateProject)`: project `owner` + `assertOrgPermission(current org, "owner")` + `publish` in X |
+| PRJ-12 | Detach project from its org (the actor becomes its direct OWNER) | 401 | D | D | D | D | D | D | D | A | D | `projects.ts (updateProject)`: project `owner` + `assertOrgPermission(current org, "owner")` |
+| PRJ-13 | Add / remove gallery image (own uploads only) | 401 | D | D | D | A | A | A | A | A | D | `teams.ts:114,125`; `projects.ts:186-187,194-195`; `src/server/uploads.ts:74-83` |
+| PRJ-14 | Invite as MEMBER / EDITOR | 401 | D | D | D | D | A | A | A | A | D | `teams.ts:178 (verified)`; `invitations.ts:27-28` |
+| PRJ-15 | Invite as ADMIN | 401 | D | D | D | D | D | A | A | A | D | `invitations.ts:23` |
+| PRJ-16 | Change role/title of an EDITOR/MEMBER (new role ≤ EDITOR) | 401 | D | D | D | D | A | A | A | A | D | `teams.ts:137`; `projects.ts:201-210 (updateProjectMember)` |
+| PRJ-17 | Change role/title of an ADMIN or grant ADMIN | 401 | D | D | D | D | D | A | A | A | D | `authz.ts:100-101` |
+| PRJ-18 | Grant OWNER via role change / change own role | 401 | D | D | D | D | D | D | D | D | D | `projects.ts:205-206` |
+| PRJ-19 | Remove member below own rank | 401 | D | D | D | D | A | A | A | A | D | `projects.ts:224-225 (removeProjectMember)` |
+| PRJ-20 | Remove a direct OWNER | 401 | D | D | D | D | D | — | A | A | D | `authz.ts (canManageMember)`; org OWNER/ADMIN are delegated project OWNER |
+| PRJ-21 | Leave project | 401 | N | N | A | A | A | D (transfer first) | — | — | — | `projects.ts:221-222` |
+| PRJ-22 | Transfer ownership of an org project to a direct member (the org owns it) | 401 | D | D | D | D | D | D | D | D | D | `projects.ts (transferProjectOwnership)`: `VALIDATION` on org projects; test `tests/integration/org-projects.test.ts` |
+| PRJ-23 | Archive / restore (archive closes OPEN opportunities) | 401 | D | D | D | D | D | A | A | A | D | `projects.ts:243-245` |
+| PRJ-24 | Cancel pending project invitation | 401 | D | D | D | D | A | A | A | A | D | `invitations.ts:107` |
+| PRJ-25 | Publish post as project | 401 | D | D | D | A | A | A | A | A | D | `authz.ts:120-124` (ACTIVE required, PRIVATE allowed); a PRIVATE project's posts notify no followers and mentions carry no excerpt (`posts.ts createPost`, F-20 fixed, #53) |
+| PRJ-26 | Publish (OPEN) opportunity for a PUBLIC project | 401 | D | D | D | A | A | A | A | A | D | `src/server/opportunities.ts:71-76` |
+| PRJ-27 | Publish opportunity for a PRIVATE project (drafts allowed) | 401 | N | N | D | D | D | D | D | D | N | `opportunities.ts:73-76`, `:125-128`, `:154-157` |
+| PRJ-28 | Follow project | 401 | A (PUBLIC+ACTIVE only) | A | A | A | A | A | A | A | A | `graph.ts:196-199` |
+| PRJ-29 | Partnerships (request/respond/cancel/end) for the project | 401 | D | D | D | D | A | A | A | A | D | `partnerships.ts:15-18` |
+| PRJ-30 | Delete posts/comments published as the project | 401 | D | D | D | D | A | A | A (server); UI only for direct OWNER/ADMIN | A (server); UI only for direct OWNER/ADMIN | D | `posts.ts:216-221 (canModeratePost)` vs `posts.ts:95-96,113-115` — F-19 |
+| PRJ-31 | Create project (personal) | 401 | A (UNV: V) | A | A | A | A | A | A | A | A | `teams.ts:95`; `projects.ts:37-55` |
+| PRJ-32 | Transfer ownership of a personal project to a direct member | 401 | D | — | D | D | D | A | — | — | D | `projects.ts (transferProjectOwnership)`; test `tests/integration/networking.test.ts` |
 
 ---
 
@@ -236,7 +237,7 @@ Target is user T. Columns are the viewer.
 | APP-10 | View received applications incl. applicant card, message, portfolio, events with notes | 401 | N | A | N | N | N | `applications.ts:149-177`; page `src/app/(app)/applications/received/page.tsx:25` |
 | APP-11 | Received list hides blocked applicants | — | — | N (hidden) | — | — | — | `applications.ts (listReceivedApplications)` (F-09 fixed, #53) |
 | APP-12 | Application opens a message channel to managers despite "connections only" | — | A (to creator and direct EDITOR+ members) | A (reverse) | — | — | — | `applications.ts:181-191`; `src/server/messaging.ts:38`; delegated org roles not counted |
-| APP-13 | APPLICATION_RECEIVED notifications | — | — | direct project/org EDITOR+ only (not delegated) | — | — | — | `opportunities.ts:58-68` |
+| APP-13 | APPLICATION_RECEIVED notifications | — | — | effective project EDITOR+ (direct or delegated from the owning org, since #51); org EDITOR+ for org-owned | — | — | — | `opportunities.ts (opportunityManagers)` → `authz.ts (projectRoleHolders)` |
 
 ---
 
@@ -517,6 +518,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Scenario: Org editor E creates "Acme Mobile" under org Acme. Acme's OWNER removes E from the org. E is still the project's OWNER: E can rename the handle, archive it, transfer it to an outsider, or set `organizationId` to null, taking the project (with its posts, opportunities and applicants) out of Acme. Acme's OWNER, acting as delegated ADMIN, cannot remove E (`PRJ-20`), transfer (`PRJ-22`), archive (`PRJ-23`) or detach (`PRJ-12`). Conversely, any org EDITOR who owns a project can attach it to the org's public page without ADMIN approval (`ORG-23`).
 - Note: `tests/integration/networking.test.ts:117` encodes the cap, so this may be intended; it contradicts the expectation that an org owns its projects.
 - Fix: treat org OWNER as project OWNER (delegated OWNER for org OWNER), require org ADMIN+ to attach a project and to detach it, and/or create org projects with the org as the owner (creator as ADMIN).
+- Status: fixed in #51 (SEC-06), except attaching. Org OWNER/ADMIN are delegated project OWNER (`authz.ts ORG_DELEGATION`); org projects carry no direct OWNER (the creator joins as ADMIN, moving a project into an org demotes its direct OWNER to ADMIN, and the `org_owned_projects` migration fixed existing rows); transferring an org project is refused; detaching or moving a project out of its org needs the org's OWNER, who becomes its direct OWNER; leaving or being removed from the org demotes the person's direct OWNER/ADMIN roles on the org's projects to EDITOR. Project notifications (partnerships, applications) now also reach the delegated roles (`projectRoleHolders`). Covered by `tests/authz` (§4 `O-ADM`/`O-OWN` columns, PRJ-11/12/20/22/32, APP-13) and `tests/integration/org-projects.test.ts`. Not done: attaching a personal project still needs only EDITOR in the target org (`ORG-23`, still pinned); the attaching owner is demoted to ADMIN on attach, so the org keeps control.
 
 ### F-02 (P2) Invitations are not re-authorized when accepted
 - Location: `src/server/invitations.ts:68-92` (`respondToInvitation` grants `inv.role` with no check of the inviter's current rights); demotion/removal paths `src/server/projects.ts:200-228`, `src/server/organizations.ts:170-191` don't cancel the person's pending invitations.
@@ -653,7 +655,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - **Resolved in #58**: `assertActiveOrgPermission` rejects ARCHIVED orgs in `createProject`, moving a project and "apply on behalf of".
 
 ### Checked and found correct (no finding)
-- Admins cannot grant ADMIN/OWNER or touch peers via invite, role change or removal (`authz.ts:96-103`, `invitations.ts:21-24`, `projects.ts:205-208`, `organizations.ts:174-176`). Delegated org roles never exceed project ADMIN (`authz.ts:65`).
+- Admins cannot grant ADMIN/OWNER or touch peers via invite, role change or removal (`authz.ts:96-103`, `invitations.ts:21-24`, `projects.ts:205-208`, `organizations.ts:174-176`). Delegated org roles never exceed project ADMIN (`authz.ts:65`) — superseded by #51: org OWNER/ADMIN are now delegated project OWNER (F-01).
 - IDOR on id-based actions: post delete, comment delete, application status/withdraw, partnership accept/cancel/end, invitation accept/cancel, notification mark-read, session revoke, experience/education edit, gallery image removal, unblock, follow/connection responses, messages. All are scoped by actor or re-authorized (citations in the rows above).
 - Reading another user's application events/notes: applicants only get status/date (`applications.ts:143`); notes are visible only to managers (`:175`).
 - Applications on behalf of an org need EDITOR+ in that org (`applications.ts:41`, tested).
@@ -666,7 +668,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 
 ## 22. Test coverage
 
-**Table-driven suite (QA-02).** `tests/authz/authz-matrix.test.ts` asserts every cell of §1–§19 (each non-`—` cell is one test, run as every fixture account the subject stands for, including delegated org roles for `P-ADM`/`P-EDT`). It reads `tests/authz/matrix.ts`, which is generated from this document (`npx tsx tests/authz/generate-matrix.ts`); `tests/authz/matrix-sync.test.ts` fails when the two disagree. `A*`, `NE` and `UI` cells pin today's behaviour and name their finding and issue (`tests/authz/findings.ts`): when a fix lands, that test fails on purpose, so update the cell here and regenerate. The tables below describe coverage before that suite.
+**Table-driven suite (QA-02).** `tests/authz/authz-matrix.test.ts` asserts every cell of §1–§19 (each non-`—` cell is one test, run as every fixture account the subject stands for, including delegated org roles for `P-EDT`; §4 has its own `O-ADM`/`O-OWN` columns for the org's delegated owners). It reads `tests/authz/matrix.ts`, which is generated from this document (`npx tsx tests/authz/generate-matrix.ts`); `tests/authz/matrix-sync.test.ts` fails when the two disagree. `A*`, `NE` and `UI` cells pin today's behaviour and name their finding and issue (`tests/authz/findings.ts`): when a fix lands, that test fails on purpose, so update the cell here and regenerate. The tables below describe coverage before that suite.
 
 Totals: 214 matrix rows / 1,219 action × subject cells in §1-§19, plus 64 cross-surface rules in §20. 85 rows have at least one asserted cell; 129 rows (733 cells) have no test at all. Covered rows are usually asserted for one or two subjects only, so the real number of untested cells is higher. None of the `A*` / `NE` cells (the findings) is tested.
 
@@ -701,7 +703,7 @@ Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `te
 | PRJ-10 | `collaboration.test.ts:136` |
 | PRJ-14 | `collaboration.test.ts:130,137` |
 | PRJ-19 (ADMIN vs OWNER) | `networking.test.ts:119` |
-| PRJ-22 | `networking.test.ts:117-118` |
+| PRJ-22, PRJ-32 | `networking.test.ts:117-118`, `org-projects.test.ts` |
 | PRJ-25 | `social.test.ts:91-92`; `networking.test.ts:114` (delegated) |
 | PRJ-27 | `collaboration.test.ts:116-117` |
 | PRJ-28 | `social.test.ts:62-64` |
