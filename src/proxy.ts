@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { challengeConfigured } from "@/lib/challenge";
 import { buildCsp, createNonce, cspHeaderName } from "@/lib/csp";
 import { REQUEST_ID_HEADER, requestIdFrom } from "@/lib/request-id";
 import { gatedEntityFor, isEntityVisible } from "@/server/entity-gate";
@@ -59,7 +60,11 @@ export async function proxy(req: NextRequest) {
 
   // Both the normal response and the not-found rewrite render a page, so both carry the nonce.
   const header = cspHeaderName();
-  const csp = buildCsp(createNonce(), { isDev: process.env.NODE_ENV === "development" });
+  // The bot challenge (Cloudflare Turnstile) is switched on at run time by its keys.
+  const csp = buildCsp(createNonce(), {
+    isDev: process.env.NODE_ENV === "development",
+    challenge: challengeConfigured(process.env),
+  });
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set(header, csp);
   requestHeaders.set(REQUEST_ID_HEADER, requestId);

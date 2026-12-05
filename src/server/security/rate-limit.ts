@@ -44,6 +44,7 @@ export const RATE_RULES = {
   profileUpdate: { limit: 60, windowSec: 60 * 60 },
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
+  appeal: { limit: 5, windowSec: 24 * 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
   // Each export reads every table about the user into memory.
   dataExport: { limit: 3, windowSec: 60 * 60 },
@@ -59,7 +60,8 @@ export type RateRuleName = keyof typeof RATE_RULES;
 
 /**
  * Fixed-window counter stored in Postgres, so limits hold across server instances.
- * Returns the remaining budget; throws RateLimitError once the limit is exceeded.
+ * Returns the number of attempts in the current window, this one included; throws RateLimitError
+ * once the limit is exceeded.
  */
 export async function rateLimit(name: RateRuleName, subject: string, baseRule: RateRule = RATE_RULES[name]) {
   const rule = scaled(baseRule);
@@ -75,7 +77,7 @@ export async function rateLimit(name: RateRuleName, subject: string, baseRule: R
     RETURNING "count"`;
   const count = Number(rows[0]?.count ?? 1);
   if (count > rule.limit) throw new RateLimitError();
-  return rule.limit - count;
+  return count;
 }
 
 /** Load/E2E test environments can scale limits up (never down) via RATE_LIMIT_MULTIPLIER. */

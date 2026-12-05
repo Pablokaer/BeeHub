@@ -284,6 +284,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` | Only during a key rotation: the old key, still read (never written with) until `npm run security:reencrypt-2fa` has re-encrypted every TOTP secret under the new one. Empty otherwise |
 | `ACCOUNT_DELETION_GRACE_DAYS` | Days (1 to 30, default 14) a deleted account can be restored before it is erased; see [docs/privacy/retention.md](docs/privacy/retention.md) |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile bot challenge on sign-up, password-reset requests and after 3 failed sign-ins for one account from one address, verified server-side (fails closed). Off unless both are set; when on, the CSP also allows `https://challenges.cloudflare.com` |
+| `PWNED_PASSWORDS_CHECK` | Reject new passwords found in Have I Been Pwned (k-anonymity range lookup, 2.5 s timeout, fails open). Default `true`; the e2e suite sets `false` |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
@@ -472,6 +474,7 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
 | `npm run build:worker` | Bundle the worker into `dist/worker.cjs`, and the admin bootstrap into `dist/admin-bootstrap.cjs`, for the Docker `worker` image (`node --conditions=react-server dist/worker.cjs`) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
+| `npm run security:sign-out-everyone -- --reason "..." --operator "..." --yes` | Incident response: delete every session (staff included) and audit it; `--dry-run` only counts (see the [incident response runbook](docs/ops/incident-response.md#sign-out-everyone)) |
 | `npm run security:reencrypt-2fa [-- --dry-run]` | Re-encrypt every stored TOTP secret under `TWO_FACTOR_ENCRYPTION_KEY` during a key rotation (idempotent; see [docs/PRODUCTION.md](docs/PRODUCTION.md#rotating-two_factor_encryption_key)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `npm run perf:summary` | Markdown tables from the `--json` output of `perf:http` / `perf:services` |
@@ -541,6 +544,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - Production database: run migrations as a separate migration role (`MIGRATION_DATABASE_URL`) and the app and worker as a least-privilege app role, and size `DATABASE_POOL_MAX` for the number of processes; see [Database connections, roles and shutdown](#database-connections-roles-and-shutdown). Allow a 10 to 30 s stop grace period for the graceful shutdown.
 - For multiple instances: build the image with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (a build secret; see docs/PRODUCTION.md), configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
+- Incidents and personal data breaches (LGPD art. 48, ANPD communication): [docs/ops/incident-response.md](docs/ops/incident-response.md).
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests. Its `worker-image` job builds the worker and migrate images, migrates a throwaway Postgres with one and starts the other.
 - `.github/workflows/nightly.yml` runs the full accessibility sweep and the performance baseline every night and on demand (report only; not a pull request check).
 - `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker images (web, worker, migrate) with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
@@ -565,4 +569,5 @@ docs/                   architecture, phases, audit, security, operations and de
 | [docs/privacy/retention.md](docs/privacy/retention.md) | Retention period of each data category, deletion grace period, terms acceptance records |
 | [docs/privacy/ropa.md](docs/privacy/ropa.md) | Record of processing activities (GDPR Art. 30), draft |
 | [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md) | Backup and restore runbook, RPO/RTO targets, restore drills |
+| [docs/ops/incident-response.md](docs/ops/incident-response.md) | Incident response and breach notification (LGPD art. 48): severity, roles, first hour, evidence, secret rotation, ANPD and member notices, post-mortem |
 | [docs/design/colmeia/README.md](docs/design/colmeia/README.md) | Colmeia visual direction, catalog and implementation notes |

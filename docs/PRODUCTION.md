@@ -19,6 +19,7 @@ With `NODE_ENV=production` (the Docker image sets it), the app server and the wo
 | `MAIL_STORE_BODIES` | Must not be on: it stores live verification and reset links in the outbox (local development only). |
 | `STORAGE_DRIVER=s3` | Needs `S3_BUCKET` and `S3_REGION`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` both set or both empty (the AWS SDK default credential chain). |
 | `S3_SECRET_ACCESS_KEY` | When set: not a placeholder (`minioadmin`, `your-...`, an example key, ...). No length rule, because providers issue keys of different lengths. |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Both set (bot challenge on) or both empty (off). The secret must not be a placeholder or one of Cloudflare's published test keys (`1x0000…AA` always passes). |
 | `CSP_REPORT_ONLY` | `true`, `false` or empty. Anything else is refused, because only `true` switches to report-only and a typo would silently change the policy mode. `true` is allowed for the staged rollout. |
 | `DATABASE_URL` | Always required. |
 | `DATABASE_POOL_MAX`, `DATABASE_*_TIMEOUT_MS` | Checked in every environment: pool size 1 to 100, timeouts whole milliseconds (0 leaves the server default). |
