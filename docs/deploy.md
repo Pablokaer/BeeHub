@@ -197,5 +197,6 @@ The reason is required, and the reviewer approves it with the pull request: the 
 - [ ] Make the three GHCR packages readable by the host (read token or public).
 - [ ] Configure SMTP and run the worker image (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
+- [ ] Vulnerability disclosure: enable GitHub private vulnerability reporting (Settings → Code security), create the security mailbox and replace `security@<your-domain>` in [SECURITY.md](../SECURITY.md), add it as a `Contact: mailto:` line in `public/.well-known/security.txt`, and renew that file's `Expires` before it passes (a unit test fails once it has).
 - [ ] Create the first admin with `dist/admin-bootstrap.cjs` from the worker image (step 7) and enrol its two-factor authentication.
 - [ ] Staging: provision the small staging server and its domain from [deploy/vps.md, Staging](deploy/vps.md#staging), fill the `staging` environment's secrets, and confirm the first staging release passes its smoke and noindex checks.
