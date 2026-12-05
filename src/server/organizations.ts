@@ -15,8 +15,10 @@ import { closeOpenOpportunities } from "./opportunities";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { opportunityCardSelect, personSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
+import { rateLimit } from "./security/rate-limit";
 
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
+  await rateLimit("organizationCreate", actor.id);
   await assertHandleAvailable(input.slug, "slug");
   const tagUsage = new TagUsageChanges();
   try {

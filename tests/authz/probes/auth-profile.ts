@@ -184,7 +184,7 @@ const auth: ProbeTable = {
     run: async () => {
       const old = await passwordUser();
       await deleteAccountNow(old, PASSWORD);
-      return act(() => signup({ displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
+      return act(() => signup({ ageConfirmed: true, displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
     },
   },
 };
