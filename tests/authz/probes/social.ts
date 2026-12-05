@@ -553,17 +553,25 @@ const notifications: ProbeTable = {
   },
   "NTF-04": {
     custom: {
-      // Pinned (F-17 #56): "/\evil.example" passes the same-site check and is redirected to.
+      // F-17 (#56, resolved): the form's href is ignored; the stored href is used, and only if same-origin.
       Recipient: async () => {
         const u = await mkUser();
-        const n = await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href: "/network/requests", text: "Hello" } });
+        const redirectFor = async (href: string) => {
+          const n = await db.notification.create({ data: { userId: u.id, type: "CONNECTION_REQUEST", href, text: "Hello" } });
+          const fd = new FormData();
+          fd.set("id", n.id);
+          fd.set("href", "/\\evil.example");
+          const digest = await markNotificationReadAction(null, fd).then(() => "", (e: { digest?: string }) => e.digest ?? "");
+          expect(classifyError({ digest })).toBe("A");
+          return digest;
+        };
         await signIn(u);
-        const fd = new FormData();
-        fd.set("id", n.id);
-        fd.set("href", "/\\evil.example");
-        const digest = await markNotificationReadAction(null, fd).then(() => "", (e: { digest?: string }) => e.digest ?? "");
-        expect(digest).toContain("/\\evil.example");
-        expect(classifyError({ digest })).toBe("A");
+        const good = await redirectFor("/network/requests");
+        expect(good).toContain(";/network/requests;");
+        expect(good).not.toContain("evil.example");
+        const bad = await redirectFor("/\\evil.example");
+        expect(bad).toContain(";/notifications;");
+        expect(bad).not.toContain("evil.example");
       },
     },
   },
