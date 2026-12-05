@@ -104,8 +104,9 @@ export async function updateApplicationStatus(
       },
     },
   });
-  if (!app || app.opportunity.status === "REMOVED") throw new NotFoundError("Application not found.");
+  if (!app) throw new NotFoundError("Application not found.");
   if (!(await canManageOpportunity(actor, app.opportunity))) throw new ForbiddenError();
+  if (app.opportunity.status === "REMOVED") throw new ValidationError("This opportunity was removed, so its applications can't be updated.");
   // Decisions belong to live owners: an archived or removed project/organization can't accept or reject anyone.
   const owner = app.opportunity.project ?? app.opportunity.organization;
   if (owner && owner.status !== "ACTIVE") {
