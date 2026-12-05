@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "./db";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { isBlockedEitherWay } from "./authz";
-import { areConnected } from "./social/graph";
+import { areConnected, blockUser } from "./social/graph";
 import { haveApplicationRelation } from "./applications";
 import { notify } from "./notifications";
 import { rateLimit } from "./security/rate-limit";
@@ -18,7 +18,7 @@ export const messageNotificationText = (senderName: string | null | undefined) =
 export const conversationKey = (a: string, b: string) => [a, b].sort().join(":");
 
 const otherUserSelect = {
-  id: true, username: true, status: true,
+  id: true, username: true, status: true, role: true,
   profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } },
 } as const;
 
@@ -187,10 +187,11 @@ export async function getConversation(actor: Actor, conversationId: string, opts
   });
   if (opts.markRead !== false) await markConversationRead(actor, conversationId);
   if (!other) {
-    return { id: conversationId, other: null, otherLastReadAt: null, messages: messages.reverse(), canSend: false, blocked: false };
+    return { id: conversationId, other: null, otherLastReadAt: null, messages: messages.reverse(), canSend: false, blocked: false, blockedByViewer: false, canBlock: false };
   }
-  const [blocked, permission] = await Promise.all([
+  const [blocked, blockedByViewer, permission] = await Promise.all([
     isBlockedEitherWay(actor.id, other.userId),
+    db.block.count({ where: { blockerId: actor.id, blockedId: other.userId } }).then((n) => n > 0),
     canMessage(actor.id, other.userId),
   ]);
   return {
@@ -200,7 +201,22 @@ export async function getConversation(actor: Actor, conversationId: string, opts
     messages: messages.reverse(),
     canSend: other.user.status === "ACTIVE" && !blocked && permission.allowed,
     blocked,
+    // Only the viewer's own block is revealed: being blocked by the other side reads as a closed thread.
+    blockedByViewer,
+    // Staff accounts can't be blocked (blockUser); deleted accounts have nothing left to block.
+    canBlock: !blockedByViewer && other.user.status !== "DELETED" && other.user.role === "USER",
   };
+}
+
+/**
+ * Blocks the other participant from inside the thread. The conversation is resolved first, so a
+ * non-participant gets the same "not found" as a missing id and the client never names the user.
+ * The block then closes the thread for both sides (getConversation / sendMessage check it).
+ */
+export async function blockConversationMember(actor: Actor, conversationId: string) {
+  const { other } = await participantOrThrow(actor, conversationId);
+  if (!other || other.user.status === "DELETED") throw new ValidationError("This account has been deleted.");
+  await blockUser(actor, other.userId);
 }
 
 export async function markConversationRead(actor: Actor, conversationId: string) {

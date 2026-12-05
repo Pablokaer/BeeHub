@@ -98,6 +98,14 @@ describe("production configuration", () => {
     expect(() => parseEnv(make({ STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1" }))).not.toThrow();
   });
 
+  it("refuses Cloudflare's Turnstile test secret, but not a real one or an unset challenge", () => {
+    const site = "not-a-real-site-key";
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: site, TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA" }))).toThrow(/TURNSTILE_SECRET_KEY is a placeholder/);
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: site, TURNSTILE_SECRET_KEY: "not-a-real-turnstile-secret-for-tests" }))).not.toThrow();
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "" }))).not.toThrow();
+    expect(() => parseEnv(make({ TURNSTILE_SITE_KEY: site, TURNSTILE_SECRET_KEY: "" }))).toThrow(/set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY/);
+  });
+
   it("applies the secret rules to METRICS_TOKEN", () => {
     expect(() => parseEnv(make({ METRICS_TOKEN: "change-me" }))).toThrow(/METRICS_TOKEN is a placeholder/);
     expect(() => parseEnv(make({ METRICS_TOKEN: "Zk4q9Lm2Wp7" }))).toThrow(/METRICS_TOKEN must be at least 32/);

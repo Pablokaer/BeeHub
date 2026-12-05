@@ -576,6 +576,6 @@ describe("Scenario F: posts and interactions", () => {
     expect(reports.filter((r) => r.targetId === posts[0].id).map((r) => r.target.body)).toEqual(["post one", "post one"]);
     expect(target("COMMENT", comment.id)).toEqual({ title: "Comment by @ada", body: "a comment", href: `/posts/${posts[0].id}#c-${comment.id}`, status: "PUBLISHED", fromEvidence: false });
     expect(target("USER", author.id)).toEqual({ title: "Ada Author", body: null, href: "/u/ada", status: "ACTIVE", fromEvidence: false });
-    expect(target("MESSAGE", "gone")).toEqual({ title: "Message from @unknown", body: null, href: null, status: "DELETED", fromEvidence: false });
+    expect(target("MESSAGE", "gone")).toEqual({ title: "Deleted message", body: null, href: null, status: "DELETED", fromEvidence: false });
   });
 });

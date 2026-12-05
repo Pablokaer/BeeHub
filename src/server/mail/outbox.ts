@@ -20,6 +20,8 @@ import {
   passwordChangedTemplate,
   resetPasswordTemplate,
   signupAttemptTemplate,
+  suspensionAppealUpheldTemplate,
+  suspensionNoticeTemplate,
   verifyEmailTemplate,
 } from "./templates";
 
@@ -61,7 +63,11 @@ export type EmailKind =
   /** The deletion was scheduled, with the restore link (ACCOUNT_RESTORE). */
   | "account-deletion"
   /** A pending deletion was cancelled by signing in. */
-  | "deletion-cancelled";
+  | "deletion-cancelled"
+  /** The account was suspended: the moderator's reason and a one-time appeal link (APPEAL). */
+  | "suspension-notice"
+  /** A suspended member's appeal was reviewed and the suspension stands. */
+  | "appeal-upheld";
 
 /** With the backoff of src/server/jobs/runner.ts, 10 attempts span up to about 1.5 hours of provider outage. */
 export const SEND_EMAIL_MAX_ATTEMPTS = 10;
@@ -70,6 +76,8 @@ export const RESET_TTL_MS = 3600 * 1000;
 export const EMAIL_CHANGE_TTL_MS = 24 * 3600 * 1000;
 /** Long enough for the owner to notice a hijack after it was confirmed. */
 export const EMAIL_REVERT_TTL_MS = 7 * 24 * 3600 * 1000;
+/** A suspended member can appeal for this long after the notice was sent. */
+export const APPEAL_TTL_MS = 30 * 24 * 3600 * 1000;
 
 /** Tokens sent by email. TWO_FACTOR_LOGIN challenges live in a cookie (src/server/auth/two-factor.ts). */
 type EmailedTokenType = Exclude<AuthTokenType, "TWO_FACTOR_LOGIN">;
@@ -80,6 +88,7 @@ const TOKEN_TTL_MS: Record<Exclude<EmailedTokenType, "ACCOUNT_RESTORE">, number>
   PASSWORD_RESET: RESET_TTL_MS,
   EMAIL_CHANGE: EMAIL_CHANGE_TTL_MS,
   EMAIL_REVERT: EMAIL_REVERT_TTL_MS,
+  APPEAL: APPEAL_TTL_MS,
 };
 
 const PENDING_SUBJECT = "(rendered when sent)";
@@ -202,6 +211,19 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       return issueTokenAndRender(row, row.userId, "EMAIL_CHANGE");
     case "email-change-notice":
       return issueTokenAndRender(row, row.userId, "EMAIL_REVERT");
+    case "suspension-notice":
+      return issueTokenAndRender(row, row.userId, "APPEAL");
+    case "appeal-upheld": {
+      // Only while the suspension stands; the note is the reviewer's, from the latest upheld appeal.
+      const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
+      if (!user || user.status !== "SUSPENDED") return null;
+      const appeal = await db.appeal.findFirst({
+        where: { userId: row.userId, targetType: "USER", targetId: row.userId, status: "UPHELD" },
+        orderBy: { resolvedAt: "desc" },
+        select: { resolutionNote: true },
+      });
+      return suspensionAppealUpheldTemplate(nameOf(user), appeal?.resolutionNote ?? null);
+    }
     case "email-in-use": {
       // Only while that address is still the pending request; a newer request or a cancel supersedes it.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
@@ -252,6 +274,7 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
 const sameAddress = (a: string | null | undefined, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
 
 type User = { email: string; pendingEmail: string | null; status: string; emailVerifiedAt: Date | null; deletionScheduledFor: Date | null };
+const DEFAULT_SUSPENSION_REASON = "A violation of our community guidelines";
 
 /**
  * Whether the email still applies, and the address the token is bound to (AuthToken.email). For the
@@ -275,6 +298,9 @@ function tokenTarget(type: EmailedTokenType, user: User, to: string): { email: s
     case "ACCOUNT_RESTORE":
       // Only while the deletion is still pending; the link expires with the grace period.
       return user.email === to && user.status !== "DELETED" && !!user.deletionScheduledFor && user.deletionScheduledFor > new Date() ? { email: null } : null;
+    case "APPEAL":
+      // Only while the account is still suspended; lifting the suspension cancels the email.
+      return user.email === to && user.status === "SUSPENDED" ? { email: null } : null;
   }
 }
 
@@ -291,20 +317,21 @@ async function issueTokenAndRender(row: OutboxRow, userId: string, type: Emailed
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const current = await tx.emailOutbox.findUnique({ where: { id: row.id }, select: { status: true } });
     if (current?.status !== "QUEUED") return null;
-    const user = await tx.user.findUnique({ where: { id: userId }, select: { ...userSelect, deletionScheduledFor: true } });
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { ...userSelect, deletionScheduledFor: true, suspensionReason: true } });
     const target = user && tokenTarget(type, user, row.to);
     if (!user || !target) return null;
     const expiresAt = type === "ACCOUNT_RESTORE" ? user.deletionScheduledFor! : new Date(Date.now() + TOKEN_TTL_MS[type]);
     await tx.authToken.create({ data: { userId, type, tokenHash, email: target.email, expiresAt } });
-    return { name: nameOf(user), newEmail: target.newEmail, expiresAt };
+    return { name: nameOf(user), newEmail: target.newEmail, expiresAt, reason: user.suspensionReason };
   });
   if (issued === null) return null;
-  const { name, newEmail, expiresAt } = issued;
+  const { name, newEmail, expiresAt, reason } = issued;
   const tpl =
     type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token)
     : type === "PASSWORD_RESET" ? resetPasswordTemplate(name, token)
     : type === "EMAIL_CHANGE" ? emailChangeConfirmTemplate(name, token)
     : type === "ACCOUNT_RESTORE" ? accountDeletionTemplate(name, token, expiresAt)
+    : type === "APPEAL" ? suspensionNoticeTemplate(name, reason ?? DEFAULT_SUSPENSION_REASON, token)
     : emailChangeNoticeTemplate(name, newEmail ?? "", token);
   return { subject: tpl.subject, text: tpl.text, tokenHash };
 }

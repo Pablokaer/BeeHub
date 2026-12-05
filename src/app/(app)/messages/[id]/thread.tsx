@@ -4,11 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendMessageAction } from "@/app/actions/social";
 import { ActionForm, SubmitButton } from "@/components/ui/form";
 import { RichText } from "@/components/rich-text";
+import { ReportButton } from "@/components/report-dialog";
 import { cn } from "@/components/ui/cn";
 import { backoffDelay } from "@/lib/backoff";
 import { compareMessages, encodeMessageCursor } from "@/lib/message-cursor";
 
 type Msg = { id: string; body: string; senderId: string; createdAt: string };
+
+const formatTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /**
  * Conversation view: renders server messages and receives new ones over server-sent events
@@ -124,13 +127,23 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
             {messages.map((m) => {
               const mine = m.senderId === viewerId;
               return (
-                <li key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
+                <li key={m.id} className={cn("flex items-end gap-1", mine ? "justify-end" : "justify-start")}>
                   <div className={cn("max-w-[80%] rounded-2xl px-3.5 py-2 text-sm", mine ? "rounded-br-sm bg-accent text-accent-ink [&_a]:text-accent-ink [&_a]:underline" : "rounded-bl-sm bg-sunken text-ink")}>
                     <RichText text={m.body} />
                     <time dateTime={m.createdAt} className={cn("mt-0.5 block text-right text-[10.5px]", mine ? "text-accent-ink" : "text-muted")}>
-                      {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      {formatTime(m.createdAt)}
                     </time>
                   </div>
+                  {/* Received messages only: the sender can't report their own. Stays available after a block. */}
+                  {!mine && (
+                    <ReportButton
+                      targetType="MESSAGE"
+                      targetId={m.id}
+                      label=""
+                      ariaLabel={`Report message from ${otherName} sent at ${formatTime(m.createdAt)}`}
+                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-danger"
+                    />
+                  )}
                 </li>
               );
             })}

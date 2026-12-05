@@ -1,19 +1,30 @@
 # Deploy and rollback runbook
 
-The pipeline in `.github/workflows/deploy.yml` is provider-agnostic. It builds the release images, pushes them to GitHub Container Registry, runs database migrations, then deploys. The chosen target is a **VPS running Docker Compose** (provider still open): the full setup, from a fresh Ubuntu server to backups and rollback, is in [deploy/vps.md](deploy/vps.md). A PaaS deploy hook is still supported. Until the secrets exist the workflow only pushes the images and prints notices.
+The pipeline in `.github/workflows/deploy.yml` is provider-agnostic. It builds the release images, pushes them to GitHub Container Registry, then migrates and deploys them to **staging**, checks staging, and after a manual approval migrates and deploys the same images to **production**. The chosen target is a **VPS running Docker Compose** (provider still open): the full setup, from a fresh Ubuntu server to backups and rollback, is in [deploy/vps.md](deploy/vps.md). A PaaS deploy hook is still supported. Until the secrets exist the workflow only pushes the images and prints notices.
 
 ## Pipeline
 
-Triggers: a successful **CI** run on a push to `main` (`workflow_run`), or a manual run (`workflow_dispatch`). Runs are serialised (`concurrency: deploy-production`) and use the `production` GitHub environment.
+Triggers: a successful **CI** run on a push to `main` (`workflow_run`), or a manual run (`workflow_dispatch`).
+
+```
+CI -> image -> staging: migrate + deploy + smoke + noindex check -> approval -> production: migrate + deploy + smoke
+```
+
+Builds are serialised (`concurrency: deploy-image`), so releases reach staging in commit order. Each environment's release is one job of the reusable workflow `.github/workflows/deploy-environment.yml`, called twice by `deploy.yml`: with `environment: staging`, then with `environment: production`. The job reads that [GitHub environment](#environments-staging-and-production)'s own secrets and variables, and releases of one environment are serialised (`concurrency: deploy-<environment>`). A production release waiting for approval does not hold back the next staging deploy; a newer pending release replaces an older one that was never approved.
 
 1. **image**: builds three images from the `Dockerfile` and pushes them with the same tag `sha-<short>` (uses `GITHUB_TOKEN`, `packages: write`; each image is labelled with its source repository, which links the GHCR package to it), then scans each with Trivy (report-only). The short sha is passed to the web image as the `GIT_SHA` build arg and becomes `APP_VERSION`, which `/api/health/ready` returns as `version`. Manual runs only proceed from `main`.
-2. **migrate**: runs the migrate image it just pushed (`docker run ghcr.io/<owner>/beehub-migrate:sha-<short>`, which runs `prisma migrate deploy`) with `secrets.MIGRATION_DATABASE_URL`, falling back to `secrets.DATABASE_URL` (with a warning, because with the [role split](../README.md#database-connections-roles-and-shutdown) that is the app role, which cannot run DDL). It **fails** when `DEPLOY_HOOK_URL` is set but neither database secret is, so a deploy never goes out unmigrated. Set the repository variable `MIGRATIONS=host` to skip it on purpose (see below). With no secret set it only prints a notice.
-3. **deploy**: first records the `version` the site currently serves (the rollback target). With the `VPS_HOST` secret set, uploads this commit's `deploy/`, `scripts/` and `prisma/migrations` to the server and runs `scripts/deploy/deploy.sh sha-<short>` over SSH (pull, migrate on the server, `up --wait`, readiness and version check, automatic rollback to the previous tag on failure; [deploy/vps.md](deploy/vps.md#8-automatic-deploys-from-github)); the step fails, and nothing below runs, if that deploy fails. Then, only after migrate succeeded, moves `:latest` of all three images to the new `sha-` tag (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the VPS deploy or the hook ran and the `PUBLIC_URL` variable is set, the smoke check (end to end through DNS, TLS and Caddy, after `deploy.sh` already checked inside the server):
-   - polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until it answers HTTP 200 **and** `"version"` equals the short sha this run deployed (30 attempts, about 10 minutes at most). The old instance also answers 200, so the status code alone would pass even if the host never rolled out the new image, or rolled it back;
-   - then requests `/`, `/login` and `/terms` and expects HTTP 200 with a `Content-Security-Policy` (or `-Report-Only`) header;
-   - on failure prints a rollback hint: after a VPS deploy, `deploy.sh --rollback` on the server; otherwise the previously served `sha-` tag and the command that moves `latest` back to it (see [Rollback](#rollback)).
+2. **staging**, then **production** (`deploy-environment.yml`, one job each; production starts only when staging succeeded, and waits for the approval of a `production` reviewer). Each job runs the steps below with its own environment's settings:
+   - **migrate**: runs the migrate image the image job pushed (`docker run ghcr.io/<owner>/beehub-migrate:sha-<short>`, which runs `prisma migrate deploy`) with `secrets.MIGRATION_DATABASE_URL`, falling back to `secrets.DATABASE_URL` (with a warning, because with the [role split](../README.md#database-connections-roles-and-shutdown) that is the app role, which cannot run DDL). It **fails** when `DEPLOY_HOOK_URL` is set but neither database secret is, so a deploy never goes out unmigrated. Set the repository variable `MIGRATIONS=host` to skip it on purpose (see below). With no secret set it only prints a notice.
+   - **deploy**: first records the `version` the environment currently serves (the rollback target). With the `VPS_HOST` secret set, uploads this commit's `deploy/`, `scripts/` and `prisma/migrations` to the server and runs `scripts/deploy/deploy.sh sha-<short>` over SSH (pull, migrate on the server, `up --wait`, readiness and version check, automatic rollback to the previous tag on failure; [deploy/vps.md](deploy/vps.md#8-automatic-deploys-from-github)); the step fails, and nothing below runs, if that deploy fails. Then, only after migrate succeeded, moves the environment's channel tag of all three images to the new `sha-` tag (`docker buildx imagetools create`): `:staging` after staging, `:latest` after production. Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset.
+   - **smoke check** (both environments): when the VPS deploy or the hook ran and the environment's `PUBLIC_URL` variable is set, end to end through DNS, TLS and Caddy, after `deploy.sh` already checked inside the server:
+     - polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until it answers HTTP 200 **and** `"version"` equals the short sha this run deployed (30 attempts, about 10 minutes at most). The old instance also answers 200, so the status code alone would pass even if the host never rolled out the new image, or rolled it back;
+     - then requests `/`, `/login` and `/terms` and expects HTTP 200 with a `Content-Security-Policy` (or `-Report-Only`) header;
+     - on failure prints a rollback hint: after a VPS deploy, `deploy.sh --rollback` on the server; otherwise the previously served `sha-` tag and the command that moves the channel tag (`staging` or `latest`) back to it (see [Rollback](#rollback)). A failed staging smoke check stops the pipeline before production.
 
-   The smoke check is skipped when neither the VPS deploy nor the hook ran.
+     The smoke check is skipped when neither the VPS deploy nor the hook ran.
+   - **noindex check** (staging only): `${PUBLIC_URL}/robots.txt` must answer `Disallow: /` with `X-Robots-Tag: noindex` ([staging](#staging)). A failure stops the pipeline before production.
+
+An environment without any deploy secret only prints notices and succeeds, so production still deploys while staging is not set up yet (the noindex check runs only after a real staging deploy).
 
 ### Release images
 
@@ -57,9 +68,20 @@ The host must be configured to **pull** these images (point it at a `sha-` tag o
 - **Preferred elsewhere: on the host**, running the migrate image of the release (`docker run --rm -e MIGRATION_DATABASE_URL ghcr.io/<owner>/beehub-migrate:sha-<short>`, or a one-off Compose service as above) before the new web and worker containers start. The database can stay private. Set the repository variable `MIGRATIONS=host` so the workflow skips its own migration.
 - **Simple fallback: the workflow** runs the same migrate image on a GitHub runner using `secrets.MIGRATION_DATABASE_URL` (or `secrets.DATABASE_URL`). This needs Postgres reachable from the public internet, because allow-listing GitHub runner IP ranges is impractical. Use TLS (`sslmode=require`), a strong password and a dedicated migration role, and accept that exposure.
 
+## Environments: staging and production
+
+Two GitHub environments (Settings > Environments), each with its **own** values of the secrets and variables below: staging never holds a production secret, and the other way round.
+
+| Environment | Deploys | Protection (human setting) |
+| --- | --- | --- |
+| `staging` | automatically, every green commit on `main` | Deployment branches: `main` only. No reviewers. |
+| `production` | the same images, after staging succeeded and a reviewer approved | Deployment branches: `main` only. **Required reviewers** (the approval gate), and optionally "Prevent self-review". |
+
+A manual run (Actions > Deploy > Run workflow, from `main`) goes through both too. Rejecting the production approval leaves production on its current release; the next merge offers the newer release.
+
 ## Secrets and variables
 
-Set these under Settings > Environments > `production`.
+Set these under Settings > Environments > `staging` and again, with production values, under `production`.
 
 | Name | Kind | Required | Purpose |
 | --- | --- | --- | --- |
@@ -68,7 +90,7 @@ Set these under Settings > Environments > `production`.
 | `DEPLOY_HOOK_URL` | secret | for auto-deploy | URL the workflow POSTs to trigger the host. |
 | `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS` | secrets | for the VPS deploy | Server address, the `deploy` user, a private key made only for the workflow, and the server's verified host key line. `VPS_HOST` turns the SSH deploy on (and the runner migration off); the others are then required. See [deploy/vps.md](deploy/vps.md#8-automatic-deploys-from-github). |
 | `VPS_PORT`, `VPS_DEPLOY_DIR` | variables | optional | SSH port (default 22) and deploy directory on the server (default `/opt/beehub`). |
-| `PUBLIC_URL` | variable | for smoke check | Public base URL, e.g. `https://beehub.example.com`. |
+| `PUBLIC_URL` | variable | for smoke check | Public base URL of that environment, e.g. `https://beehub.example.com` or `https://staging.beehub.example.com`. Also shown as the environment's URL in GitHub. |
 | `MIGRATIONS` | variable | optional | Set to `host` to skip the runner migration on purpose because the host runs `prisma migrate deploy` itself. Without it, a set `DEPLOY_HOOK_URL` requires `MIGRATION_DATABASE_URL` or `DATABASE_URL`. |
 
 `GITHUB_TOKEN` is provided automatically. The GHCR packages (`beehub`, `beehub-worker`, `beehub-migrate`) are private by default: either give the host a read token (a PAT with `read:packages`, which covers all three) or make the packages public.
@@ -82,10 +104,12 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `DATABASE_URL` | Required. Same database that migrations target (the app role; migrations may use `MIGRATION_DATABASE_URL`). |
 | `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size per process (default 10, 1 to 100) and connect, statement and idle-in-transaction timeouts. Keep (instances + workers) x pool size below the database's `max_connections`. |
 | `APP_URL` | Required: public `https://` base URL used in emails and links. Plain `http://` is refused except on localhost. |
+| `SITE_INDEXABLE` | Optional (default `true`; only `true` or `false`). Set `false` on staging and preview environments so search engines never index them (`robots.txt` disallows everything, empty sitemap, `X-Robots-Tag: noindex`). |
 | `TRUSTED_PROXY_HOPS` | Required: number of proxies that append `X-Forwarded-For`, or `0`. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Required with more than one instance; a stable 16, 24 or 32-byte base64 key (`openssl rand -base64 32`), passed at **build** time as the `server_actions_key` build secret. A placeholder or malformed key is refused. |
 | `CRON_SECRET` | Bearer token for the cron endpoints (`POST /api/cron/run-jobs` for hosts without a worker). Empty disables them; when set, at least 32 characters and not a placeholder. |
-| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`. Empty disables it; when set, at least 32 characters and not a placeholder. |
+| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events` and basic-auth password for `/api/webhooks/email-events/postmark`. Empty disables them; when set, at least 32 characters and not a placeholder. |
+| `EMAIL_WEBHOOK_SIGNING_SECRET` | Provider signing secret (`whsec_...`) for `POST /api/webhooks/email-events/resend`. Empty disables it; a malformed value stops start-up. |
 | `SMTP_URL` | Required, for example `smtp://user:pass@host:587`, unless `MAIL_TRANSPORT=log` (test environments only). |
 | `MAIL_FROM` | Required: a real sender on your verified domain, for example `BeeHub <no-reply@your-domain>`; example and local domains are refused. |
 | `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: a real mailbox members can write to (`Reply-To` of every email, "contact support" in emails and pages). |
@@ -115,10 +139,20 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 6. Add the secrets and variable above, then run the **Deploy** workflow manually (Actions > Deploy > Run workflow) and confirm the smoke check passes.
 7. First admin: sign up on the site and verify the address, then run the admin bootstrap once from the deployed **worker** image, which ships it bundled as `dist/admin-bootstrap.cjs` (the image has no sources or `tsx`, so `npm run admin:bootstrap` works only in a development checkout), with the app's environment and `DATABASE_URL` (the app role), e.g. `docker run --rm --env-file <app env file> ghcr.io/<owner>/beehub-worker:sha-<short> node --conditions=react-server dist/admin-bootstrap.cjs you@example.com` (on the VPS stack: [vps.md, Create the first admin](deploy/vps.md#9-create-the-first-admin)). It refuses once any admin exists; further staff are appointed on `/moderation/staff` ([PRODUCTION.md](PRODUCTION.md) step 11). Never run `db:seed` here.
 
+## Staging
+
+Staging runs every release, migration included, before production: the **same images** (the `sha-` tag production will get), a **separate database**, a **separate domain** and a **mail sandbox**. On the chosen VPS host it is a second copy of the Compose stack on its own small server, set up like production with [`deploy/.env.staging.example`](../deploy/.env.staging.example) as its `.env.production`: see [deploy/vps.md, Staging](deploy/vps.md#staging). What sets it apart:
+
+- `SITE_INDEXABLE=false`: Caddy sends `X-Robots-Tag: noindex, nofollow` on every response and answers `/robots.txt` with `Disallow: /`, whatever the image does; the app reads the same switch for its own `robots.txt`, sitemap and header (#180). The staging release checks it after every deploy. Both layers on purpose: Caddy's rule holds even if a release ships a broken or older app, and the app's holds where there is no Caddy (a PaaS or preview deployment) and also empties `sitemap.xml`, which Caddy cannot know about. They read the same value the same way (unset or empty is `true`, only the literal `false` turns indexing off, any other value stops the app at startup), so they never disagree.
+- `COMPOSE_PROFILES=db,mailsandbox`: a bundled, disposable Postgres, and the Mailpit sandbox (`SMTP_URL=smtp://mailpit:1025`) that catches every e-mail, so staging never mails a real person. Its inbox is reachable only through an SSH tunnel.
+- Its own `APP_URL`/`DOMAIN`, its own secrets (`TWO_FACTOR_ENCRYPTION_KEY` and the rest; never copy production's) and its own GitHub `staging` environment secrets (`VPS_*`, `PUBLIC_URL`).
+- `ALLOWED_ORIGINS` (comma-separated `https` origins) for preview deployments that post to staging, if any.
+- Never load a production database dump into staging: it would put real people's data on a less protected server. Seed test accounts instead.
+
 ## Rollback
 
-1. Disable auto-deploy: disable the Deploy workflow (Actions > Deploy > Disable workflow) or remove `DEPLOY_HOOK_URL`. Otherwise a new merge, a re-run of the workflow or a restart that pulls `latest` undoes the rollback.
-2. Find the previous good tag: a failed smoke check prints it (`Rollback hint: the site served sha-<short> before this deploy`); otherwise use the package list (`sha-<short>`; `latest` moves on every deploy). Move `latest` of the three images back to it (`docker buildx imagetools create --tag ghcr.io/<owner>/beehub:latest ghcr.io/<owner>/beehub:sha-<short>`, and the same for `beehub-worker` and `beehub-migrate`), so a restart that pulls `latest` does not bring the bad build back. On the VPS, `scripts/deploy/deploy.sh --rollback` returns to the previously deployed tag ([deploy/vps.md](deploy/vps.md)).
+1. Disable auto-deploy: disable the Deploy workflow (Actions > Deploy > Disable workflow) or remove `DEPLOY_HOOK_URL`, and reject any pending production approval. Otherwise an approved release, a re-run of the workflow or a restart that pulls `latest` undoes the rollback.
+2. Find the previous good tag: a failed smoke check prints it (`Rollback hint: production served sha-<short> before this deploy`); otherwise use the package list (`sha-<short>`; `latest` moves on every deploy). Move `latest` of the three images back to it (`docker buildx imagetools create --tag ghcr.io/<owner>/beehub:latest ghcr.io/<owner>/beehub:sha-<short>`, and the same for `beehub-worker` and `beehub-migrate`), so a restart that pulls `latest` does not bring the bad build back. On the VPS, `scripts/deploy/deploy.sh --rollback` returns to the previously deployed tag ([deploy/vps.md](deploy/vps.md)).
 3. Pin the host to that tag for the web and worker images (`ghcr.io/<owner>/beehub:sha-<short>` and `ghcr.io/<owner>/beehub-worker:sha-<short>`) and restart. Do not run the older migrate image: migrations are forward-only (below).
 4. Confirm `/api/health/ready` returns 200 with `"version":"<short>"` of the tag you pinned. Re-enable auto-deploy only once a fix is merged.
 
@@ -159,12 +193,12 @@ The reason is required, and the reviewer approves it with the pull request: the 
 - [ ] Provision Postgres with backups and PITR, and run the first restore drill ([backup runbook](ops/backup-restore-runbook.md)).
 - [ ] Create the app service, volume, env vars and health check.
 - [ ] Register the domain, configure DNS and confirm HTTPS.
-- [ ] Create the `production` environment in GitHub (optionally with required reviewers for one-click promotion) and add `MIGRATION_DATABASE_URL` (or `DATABASE_URL`), `DEPLOY_HOOK_URL` and `PUBLIC_URL`.
-- [ ] Restrict the `production` environment's deployment branches to `main`.
+- [ ] Create the `staging` and `production` environments in GitHub, restrict both to the `main` branch, and add **required reviewers** to `production` (the approval gate). Add each environment's own secrets and variables ([table above](#secrets-and-variables)).
 - [ ] Decide where migrations run (the migrate image on the host with `MIGRATIONS=host`, or the runner fallback).
 - [ ] When branch protection is set up, make the **Migration guard** CI check required, so a destructive migration cannot merge without a reviewed `allow-destructive` marker.
 - [ ] Make the three GHCR packages readable by the host (read token or public).
 - [ ] Configure SMTP and run the worker image (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
+- [ ] Vulnerability disclosure: enable GitHub private vulnerability reporting (Settings → Code security), create the security mailbox and replace `security@<your-domain>` in [SECURITY.md](../SECURITY.md), add it as a `Contact: mailto:` line in `public/.well-known/security.txt`, and renew that file's `Expires` before it passes (a unit test fails once it has).
 - [ ] Create the first admin with `dist/admin-bootstrap.cjs` from the worker image (step 7) and enrol its two-factor authentication.
-- [ ] Staging: the issue also asks for a staging environment; repeat this setup with a second environment and domain. It is not automated yet.
+- [ ] Staging: provision the small staging server and its domain from [deploy/vps.md, Staging](deploy/vps.md#staging), fill the `staging` environment's secrets, and confirm the first staging release passes its smoke and noindex checks.

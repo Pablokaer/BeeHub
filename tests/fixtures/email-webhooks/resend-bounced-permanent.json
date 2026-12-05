@@ -1,0 +1,16 @@
+{
+  "type": "email.bounced",
+  "created_at": "2026-12-05T10:20:00.000Z",
+  "data": {
+    "created_at": "2026-12-05T10:19:58.000Z",
+    "email_id": "56761188-7520-42d8-8898-ff6fc54ce618",
+    "from": "BeeHub <no-reply@mail.beehub.test>",
+    "to": ["Gone.Member@bounce.test"],
+    "subject": "Verify your email",
+    "bounce": {
+      "message": "The recipient's email address does not exist.",
+      "subType": "General",
+      "type": "Permanent"
+    }
+  }
+}

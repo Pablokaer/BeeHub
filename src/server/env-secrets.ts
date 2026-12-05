@@ -48,6 +48,16 @@ export function s3SecretProblem(value: string | undefined): string | null {
   return isPlaceholderSecret(v) ? "S3_SECRET_ACCESS_KEY is a placeholder (a default or example key); use the key issued for the bucket" : null;
 }
 
+/**
+ * Why the Turnstile secret key is unusable in production, or null. Empty is fine (the bot challenge is off).
+ * Refuses placeholders, which include Cloudflare's published test secrets (`1x0000…AA` always passes).
+ */
+export function turnstileSecretProblem(value: string | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (!v) return null;
+  return isPlaceholderSecret(v) ? "TURNSTILE_SECRET_KEY is a placeholder or a Cloudflare test key; use the secret of your Turnstile widget" : null;
+}
+
 /** A 32-byte key given as 64 hex characters or base64(url), or null when it is anything else. */
 export function decodeEncryptionKey(raw: string): Buffer | null {
   const value = raw.trim();
@@ -72,6 +82,21 @@ export function twoFactorKeyProblem(value: string | undefined, name = "TWO_FACTO
     return `${name} is a placeholder; generate one with: openssl rand -base64 32`;
   }
   return null;
+}
+
+/** The HMAC key of a Standard Webhooks signing secret (`whsec_` + base64 of 16+ bytes), or null when malformed. */
+export function decodeSigningSecret(secret: string): Buffer | null {
+  const m = /^whsec_([A-Za-z0-9+/]+={0,2})$/.exec(secret.trim());
+  if (!m) return null;
+  const key = Buffer.from(m[1]!, "base64");
+  return key.length >= 16 ? key : null;
+}
+
+/** Why EMAIL_WEBHOOK_SIGNING_SECRET is unusable, or null. Empty disables the signed provider endpoints. */
+export function signingSecretProblem(value: string | undefined): string | null {
+  const v = (value ?? "").trim();
+  if (!v || decodeSigningSecret(v)) return null;
+  return "EMAIL_WEBHOOK_SIGNING_SECRET must be the provider's signing secret, `whsec_` followed by base64 (copy it from the provider's webhook settings)";
 }
 
 /**
@@ -129,6 +154,7 @@ export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: str
     secretProblem("UNSUBSCRIBE_SECRET", source.UNSUBSCRIBE_SECRET) ??
     serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) ??
     s3SecretProblem(source.S3_SECRET_ACCESS_KEY) ??
+    turnstileSecretProblem(source.TURNSTILE_SECRET_KEY) ??
     twoFactorKeyProblem(source.TWO_FACTOR_ENCRYPTION_KEY) ??
     ((source.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS ?? "").trim() ? twoFactorKeyProblem(source.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS, "TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS") : null) ??
     cspReportOnlyProblem(source.CSP_REPORT_ONLY)

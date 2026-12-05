@@ -9,12 +9,12 @@ import {
   unfollow,
 } from "@/server/social/graph";
 import { updatePrivacy } from "@/server/profiles";
-import { getConversation, sendMessage, startConversation } from "@/server/messaging";
+import { blockConversationMember, getConversation, sendMessage, startConversation } from "@/server/messaging";
 import { listNotifications, markAllNotificationsRead, markNotificationRead, notify } from "@/server/notifications";
 import { fileReport } from "@/server/moderation";
 import { applyToOpportunity } from "@/server/applications";
 import {
-  blockAction, cancelConnectionAction, commentAction, connectAction, createPostAction, deleteCommentAction, deletePostAction, followAction,
+  blockAction, blockInConversationAction, cancelConnectionAction, commentAction, connectAction, createPostAction, deleteCommentAction, deletePostAction, followAction,
   markAllNotificationsReadAction, markNotificationReadAction, removeConnectionAction, reportAction, respondConnectionAction, respondFollowAction,
   sendMessageAction, startConversationAction, toggleLikeAction, toggleSaveAction, unfollowAction,
 } from "@/app/actions/social";
@@ -520,6 +520,27 @@ const messages: ProbeTable = withSubjects(MSG_SUBJECTS, {
     run: (k) => asConversation(k, async (a, id) => {
       const m = await db.message.findFirstOrThrow({ where: { conversationId: id } });
       return act(() => fileReport(a, { targetType: "MESSAGE", targetId: m.id, reason: "SPAM" }));
+    }),
+  },
+  "MSG-09": {
+    gate: { action: reportAction },
+    run: (k) => asConversation(k, async (a, id, other) => {
+      // Participants report a message they wrote themselves; anyone else gets one of the conversation's.
+      const participant = k === "PART" || k === "BLK";
+      const m = await db.message.create({ data: { conversationId: id, senderId: participant ? a.id : other.id, body: "Mine" } });
+      return act(() => fileReport(a, { targetType: "MESSAGE", targetId: m.id, reason: "SPAM" }));
+    }),
+  },
+  "MSG-10": {
+    gate: { action: blockInConversationAction },
+    run: (k) => asConversation(k, async (a, id, other) => {
+      const outcome = await act(() => blockConversationMember(a, id));
+      // Allowed means the other participant is now blocked by the actor, and the thread is closed to them.
+      if (outcome === "A") {
+        expect(await db.block.count({ where: { blockerId: a.id, blockedId: other.id } })).toBe(1);
+        expect((await getConversation(a, id)).canSend).toBe(false);
+      }
+      return outcome;
     }),
   },
 });

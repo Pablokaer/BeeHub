@@ -23,6 +23,15 @@ export function resetPasswordTemplate(name: string, token: string) {
   };
 }
 
+export function suspensionNoticeTemplate(name: string, reason: string, token: string) {
+  const link = url(`/appeal?token=${encodeURIComponent(token)}`);
+  return {
+    subject: `Your ${siteConfig.name} account was suspended`,
+    text: `Hi ${name},\n\nOur moderators suspended your ${siteConfig.name} account.\n\nReason: ${reason}\n\nIf you think this is a mistake, you can appeal within 30 days:\n\n${link}\n\nAnother moderator will review your appeal.\n`,
+    link,
+  };
+}
+
 export function accountDeletionTemplate(name: string, token: string, eraseAt: Date) {
   const link = url(`/restore-account?token=${encodeURIComponent(token)}`);
   const when = eraseAt.toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
@@ -30,6 +39,13 @@ export function accountDeletionTemplate(name: string, token: string, eraseAt: Da
     subject: `Your ${siteConfig.name} account will be deleted`,
     text: `Hi ${name},\n\nWe received your request to delete your account. It is deactivated now, and on ${when} (UTC) your profile, posts, messages and other personal data will be erased for good.\n\nChanged your mind? Keep your account with this link, or simply sign in again before then:\n\n${link}\n\nIf you didn't ask for this, use the link and then change your password.\n`,
     link,
+  };
+}
+
+export function suspensionAppealUpheldTemplate(name: string, note: string | null) {
+  return {
+    subject: `Your ${siteConfig.name} appeal was reviewed`,
+    text: `Hi ${name},\n\nA moderator reviewed your appeal and the suspension of your account stays in place.${note ? `\n\nNote from the moderator: ${note}` : ""}\n`,
   };
 }
 
