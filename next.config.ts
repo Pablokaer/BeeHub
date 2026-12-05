@@ -1,24 +1,10 @@
 import type { NextConfig } from "next";
+import { buildCsp } from "./src/lib/csp";
 
 const isDev = process.env.NODE_ENV !== "production";
 
-/**
- * Content Security Policy. Scripts are limited to our own origin; Next.js needs inline
- * bootstrap scripts (React Server Components payload), and dev mode needs eval for HMR.
- * User content is never rendered as HTML, which is the primary XSS defence.
- */
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join("; ");
+// The bot challenge is configured at run time, so the proxy (src/proxy.ts) widens this policy when it is on.
+const csp = buildCsp({ dev: isDev });
 
 const securityHeaders = [
   { key: "Content-Security-Policy", value: csp },

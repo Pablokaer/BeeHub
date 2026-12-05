@@ -227,6 +227,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile bot challenge on sign-up, password-reset requests and after 3 failed sign-ins for one account from one address, verified server-side (fails closed). Off unless both are set; when on, the CSP also allows `https://challenges.cloudflare.com` |
+| `PWNED_PASSWORDS_CHECK` | Reject new passwords found in Have I Been Pwned (k-anonymity range lookup, 2.5 s timeout, fails open). Default `true`; the e2e suite sets `false` |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |

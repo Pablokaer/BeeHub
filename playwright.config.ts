@@ -41,6 +41,8 @@ export default defineConfig({
       JOBS_INLINE: "1",
       UPLOAD_DIR: "./storage/e2e-uploads",
       LOG_LEVEL: "warn",
+      // No calls to Have I Been Pwned from tests (the bot challenge stays off: no Turnstile keys).
+      PWNED_PASSWORDS_CHECK: "false",
     },
   },
 });

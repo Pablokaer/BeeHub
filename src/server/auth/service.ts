@@ -7,6 +7,8 @@ import { audit } from "../audit";
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError, isUniqueViolation } from "../errors";
 import { getDummyHash, hashPassword, randomToken, sha256, verifyPassword } from "../security/crypto";
 import { RATE_RULES, backoffLimit, rateLimit, resetRateLimit } from "../security/rate-limit";
+import { requireChallenge } from "../security/turnstile";
+import { assertPasswordNotBreached } from "../security/pwned-passwords";
 import { cancelQueuedEmails, queueEmail } from "../mail/outbox";
 import { flushInlineJobs } from "../jobs/queue";
 import { logger } from "../logger";
@@ -40,6 +42,8 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
   // Without a trusted client address, fall back to a much larger site-wide budget.
   if (ctx.ip) await rateLimit("signup", ctx.ip);
   else await rateLimit("signup", "*", RATE_RULES.signupGlobal);
+  await requireChallenge("signup", ctx);
+  await assertPasswordNotBreached(raw.password);
   const email = raw.email.trim().toLowerCase();
   const chosen = raw.username?.trim().toLowerCase();
   const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
@@ -80,11 +84,19 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
 
 /** Per-account login backoff: 30s after the free attempts, doubling up to 1 hour. */
 const LOGIN_BACKOFF = { baseSec: 30, maxSec: 60 * 60 };
+/**
+ * Failed sign-ins from one address for one account (within the `login` window) before the bot
+ * challenge is required. The `login` counter is cleared by a successful sign-in, so it counts failures.
+ */
+export const LOGIN_FAILURES_BEFORE_CHALLENGE = 3;
 
 export async function authenticate(email: string, password: string, ctx: RequestContext = {}) {
   const account = email.trim().toLowerCase();
   const subject = `${account}|${ctx.ip ?? "unknown"}`;
-  await rateLimit("login", subject);
+  const attempts = await rateLimit("login", subject);
+  // Checked before the account backoff, so unsolved attempts don't add to the owner's backoff. Depends
+  // only on the typed address and the client address, so it reveals nothing about the account.
+  if (attempts > LOGIN_FAILURES_BEFORE_CHALLENGE) await requireChallenge("login", ctx);
   // Keyed on the address (not the user) so unknown emails behave the same; no IP involved.
   const remaining = await backoffLimit("loginAccount", account, LOGIN_BACKOFF).catch((e: unknown) => {
     if (e instanceof RateLimitError) logger.warn("auth.login_throttled", { emailHash: sha256(account) });
@@ -246,6 +258,7 @@ export async function requestPasswordReset(rawEmail: string, ctx: RequestContext
   const email = rawEmail.trim().toLowerCase();
   if (ctx.ip) await rateLimit("passwordReset", `${email}|${ctx.ip}`);
   else await rateLimit("passwordReset", `${email}|*`, RATE_RULES.passwordResetAddress);
+  await requireChallenge("password-reset", ctx);
   const user = await db.user.findUnique({ where: { email }, select: { id: true, status: true } });
   if (!user || user.status === "DELETED" || user.status === "SUSPENDED") return;
   const queued = await db.$transaction(async (tx) => {
@@ -268,6 +281,7 @@ export async function resetPassword(token: string, password: string, ctx: Reques
   if (!record || record.type !== "PASSWORD_RESET" || record.usedAt || record.expiresAt < new Date()) {
     throw new ValidationError("This reset link is invalid or has expired. Request a new one.");
   }
+  await assertPasswordNotBreached(password);
   const passwordHash = await hashPassword(password);
   // Resetting via an emailed link also proves ownership of the address.
   const user = await db.$transaction(async (tx) => {
@@ -307,6 +321,7 @@ async function requirePassword(actor: Actor, password: string) {
 export async function changePassword(actor: Actor, currentPassword: string, password: string, currentToken: string | null) {
   await rateLimit("login", `change-password|${actor.id}`);
   await requirePassword(actor, currentPassword);
+  await assertPasswordNotBreached(password);
   const passwordHash = await hashPassword(password);
   const user = await db.$transaction(async (tx) => {
     await lockCredentials(tx, actor.id);

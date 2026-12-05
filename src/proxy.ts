@@ -1,4 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { challengeConfigured } from "@/lib/challenge";
+import { buildCsp } from "@/lib/csp";
 
 /**
  * Optimistic auth gate: signed-out visitors hitting member-only pages are redirected
@@ -34,7 +36,13 @@ export function proxy(req: NextRequest) {
     url.search = `?next=${encodeURIComponent(pathname + search)}`;
     return NextResponse.redirect(url);
   }
-  return NextResponse.next();
+  const res = NextResponse.next();
+  // next.config.ts sets the CSP at build time; the bot challenge is switched on at run time, so its
+  // provider is added here (a header set by the proxy replaces the one from next.config.ts).
+  if (challengeConfigured(process.env)) {
+    res.headers.set("Content-Security-Policy", buildCsp({ dev: process.env.NODE_ENV !== "production", challenge: true }));
+  }
+  return res;
 }
 
 export const config = {

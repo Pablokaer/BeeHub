@@ -13,6 +13,11 @@ type Action = (prev: ActionState, formData: FormData) => Promise<ActionState>;
 const FormStateContext = createContext<ActionState>(null);
 const FormPendingContext = createContext(false);
 
+/** The latest result of the enclosing ActionForm's action (null before the first submit). */
+export function useFormResult() {
+  return useContext(FormStateContext);
+}
+
 export function useFieldError(name?: string) {
   const state = useContext(FormStateContext);
   if (!name || !state || state.ok) return undefined;

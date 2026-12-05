@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import {
   authenticate,
@@ -15,6 +15,8 @@ import {
 } from "@/server/auth/service";
 import { getPublicProfile } from "@/server/profiles";
 import { sha256 } from "@/server/security/crypto";
+import { setChallengeProvider, type ChallengeProvider } from "@/server/security/turnstile";
+import { setBreachedPasswordCheck } from "@/server/security/pwned-passwords";
 import { createUser, drainJobs, resetDb } from "../helpers";
 
 /** Emails are sent by the `send-email` job: run the queue as the worker would, then read the outbox. */
@@ -265,5 +267,101 @@ describe("security regressions: recovery credentials", () => {
     const mail = await sentMail({ where: { to: u.email, kind: "password-reset" } });
     await db.user.update({ where: { id: u.id }, data: { status: "SUSPENDED" } });
     await expect(resetPassword(tokenFrom(mail.text), "replacement password")).rejects.toThrow(/invalid/);
+  });
+});
+
+describe("bot challenge (provider mocked)", () => {
+  // Accepts the token "solved" for the expected form, like Turnstile's siteverify would.
+  let verify: ReturnType<typeof vi.fn<ChallengeProvider["verify"]>>;
+  beforeEach(async () => {
+    await resetDb();
+    verify = vi.fn<ChallengeProvider["verify"]>(async (token) => token === "solved");
+    setChallengeProvider({ enabled: true, verify });
+  });
+  afterEach(() => setChallengeProvider(null));
+
+  const challengeError = { code: "VALIDATION", fieldErrors: { challenge: expect.any(String) } };
+
+  it("requires a solved challenge to sign up", async () => {
+    const input = { displayName: "Bot", email: "bot@example.test", password: "correct horse battery" };
+    await expect(signup(input, { ip: "4.4.4.4" })).rejects.toMatchObject(challengeError);
+    await expect(signup(input, { ip: "4.4.4.4", challengeToken: "forged" })).rejects.toMatchObject(challengeError);
+    expect(await db.user.count()).toBe(0);
+    await expect(signup(input, { ip: "4.4.4.4", challengeToken: "solved" })).resolves.toMatchObject({ email: "bot@example.test" });
+    expect(verify).toHaveBeenLastCalledWith("solved", { ip: "4.4.4.4", action: "signup" });
+  });
+
+  it("requires a solved challenge to request a password reset, the same way for unknown emails", async () => {
+    const u = await createUser();
+    for (const email of [u.email, "nobody@example.test"]) {
+      await expect(requestPasswordReset(email, { ip: "5.5.5.5" })).rejects.toMatchObject({ ...challengeError, message: "Please complete the security check and try again." });
+    }
+    await drainJobs();
+    expect(await db.emailOutbox.count({ where: { kind: "password-reset" } })).toBe(0);
+    await requestPasswordReset(u.email, { ip: "5.5.5.5", challengeToken: "solved" });
+    expect(await sentMail({ where: { to: u.email, kind: "password-reset" } })).toBeTruthy();
+    expect(verify).toHaveBeenLastCalledWith("solved", { ip: "5.5.5.5", action: "password-reset" });
+  });
+
+  it("asks for the challenge after 3 failed sign-ins for one account from one address", async () => {
+    const u = await createUser();
+    for (let i = 0; i < 3; i++) {
+      await expect(authenticate(u.email, "nope-nope-nope", { ip: "6.6.6.6" })).rejects.toThrow(/Incorrect/);
+    }
+    expect(verify).not.toHaveBeenCalled();
+    // Even the right password needs the challenge now, so it can't be guessed by a bot.
+    await expect(authenticate(u.email, "correct horse battery", { ip: "6.6.6.6" })).rejects.toMatchObject(challengeError);
+    // Another address has its own count.
+    await expect(authenticate(u.email, "correct horse battery", { ip: "6.6.6.7" })).resolves.toMatchObject({ id: u.id });
+    await expect(authenticate(u.email, "correct horse battery", { ip: "6.6.6.6", challengeToken: "solved" })).resolves.toMatchObject({ id: u.id });
+    expect(verify).toHaveBeenLastCalledWith("solved", { ip: "6.6.6.6", action: "login" });
+    // A successful sign-in clears the count.
+    await expect(authenticate(u.email, "nope-nope-nope", { ip: "6.6.6.6" })).rejects.toThrow(/Incorrect/);
+  });
+
+  it("asks unknown emails for the challenge just like real accounts", async () => {
+    for (let i = 0; i < 3; i++) await authenticate("ghost@example.test", "nope-nope-nope", { ip: "7.7.7.7" }).catch(() => undefined);
+    await expect(authenticate("ghost@example.test", "nope-nope-nope", { ip: "7.7.7.7" })).rejects.toMatchObject(challengeError);
+    await expect(authenticate("ghost@example.test", "nope-nope-nope", { ip: "7.7.7.7", challengeToken: "solved" })).rejects.toThrow(/Incorrect/);
+  });
+
+  it("is skipped entirely when the challenge is off", async () => {
+    setChallengeProvider(null); // the test environment sets no Turnstile keys
+    const u = await createUser();
+    for (let i = 0; i < 4; i++) await authenticate(u.email, "nope-nope-nope", { ip: "8.8.8.8" }).catch(() => undefined);
+    await expect(authenticate(u.email, "correct horse battery", { ip: "8.8.8.8" })).resolves.toMatchObject({ id: u.id });
+    await expect(requestPasswordReset(u.email, { ip: "8.8.8.8" })).resolves.toBeUndefined();
+  });
+});
+
+describe("breached passwords (lookup mocked)", () => {
+  const BREACHED = "password1234567";
+  beforeEach(async () => {
+    await resetDb();
+    setBreachedPasswordCheck(async (pw) => pw === BREACHED);
+  });
+  afterEach(() => setBreachedPasswordCheck(async () => false));
+
+  const breachError = { code: "VALIDATION", fieldErrors: { password: expect.stringMatching(/breach/) } };
+
+  it("rejects a breached password at sign-up, without revealing whether the email is taken", async () => {
+    const u = await createUser();
+    await expect(signup({ displayName: "Eve", email: "eve@example.test", password: BREACHED })).rejects.toMatchObject(breachError);
+    await expect(signup({ displayName: "Eve", email: u.email, password: BREACHED })).rejects.toMatchObject({ fieldErrors: { password: expect.any(String) } });
+    expect(await db.user.findUnique({ where: { email: "eve@example.test" } })).toBeNull();
+  });
+
+  it("rejects a breached password on reset and keeps the link usable", async () => {
+    const u = await createUser();
+    await requestPasswordReset(u.email, { ip: "9.9.9.1" });
+    const token = tokenFrom((await sentMail({ where: { to: u.email, kind: "password-reset" } })).text);
+    await expect(resetPassword(token, BREACHED)).rejects.toMatchObject(breachError);
+    await expect(resetPassword(token, "a brand new password")).resolves.toMatchObject({ id: u.id });
+  });
+
+  it("rejects a breached password on change", async () => {
+    const u = await createUser();
+    await expect(changePassword(u, "correct horse battery", BREACHED, null)).rejects.toMatchObject(breachError);
+    await expect(authenticate(u.email, "correct horse battery", { ip: "9.9.9.2" })).resolves.toMatchObject({ id: u.id });
   });
 });

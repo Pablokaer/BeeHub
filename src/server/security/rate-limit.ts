@@ -32,7 +32,8 @@ export type RateRuleName = keyof typeof RATE_RULES;
 
 /**
  * Fixed-window counter stored in Postgres, so limits hold across server instances.
- * Returns the remaining budget; throws RateLimitError once the limit is exceeded.
+ * Returns the number of attempts in the current window, this one included; throws RateLimitError
+ * once the limit is exceeded.
  */
 export async function rateLimit(name: RateRuleName, subject: string, baseRule: RateRule = RATE_RULES[name]) {
   const rule = scaled(baseRule);
@@ -48,7 +49,7 @@ export async function rateLimit(name: RateRuleName, subject: string, baseRule: R
     RETURNING "count"`;
   const count = Number(rows[0]?.count ?? 1);
   if (count > rule.limit) throw new RateLimitError();
-  return rule.limit - count;
+  return count;
 }
 
 /** Load/E2E test environments can scale limits up (never down) via RATE_LIMIT_MULTIPLIER. */
