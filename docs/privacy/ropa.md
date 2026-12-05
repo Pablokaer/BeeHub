@@ -19,7 +19,7 @@
 | Object storage (`STORAGE_DRIVER=s3`) | Processor | Uploaded images | `TODO`: provider, region, DPA |
 | Transactional email provider (`SMTP_URL`) | Processor | Recipient address, email content | `TODO`: provider, region, DPA |
 | Other members | Recipients | What the member publishes, within the visibility they choose | Not a transfer |
-| Staff (moderators, admins) | Internal | Reports, audit log, job and email status | Access limited by role (`docs/security/authz-matrix.md`) |
+| Staff (moderators, admins) | Internal | Reports, audit log, job and email status, activation funnel totals | Access limited by role (`docs/security/authz-matrix.md`) |
 
 No data is sold or used for advertising. No third-party analytics or tracking scripts are loaded.
 
@@ -98,6 +98,17 @@ Retention periods for every activity are in [retention.md](retention.md).
 | Data subjects | Members |
 | Data | Data export (JSON from Settings → Your data); deletion schedule (`deletionScheduledFor`), restore token, deletion email |
 | Notes | Deletion deactivates the account at once and erases it after `ACCOUNT_DELETION_GRACE_DAYS` (default 14); the member can cancel until then |
+
+### 8. Product measurement (activation funnel)
+
+| Field | Value |
+| --- | --- |
+| Purpose | Measure how many members go from signup to a completed profile, a project or opportunity, an application and an acceptance (PROD-01) |
+| Legal basis | Legitimate interest in improving the service (Art. 6(1)(f)) |
+| Data subjects | Members |
+| Data | `FunnelEvent`: the first time each member reached each step (step and date only; no IP, user agent or content). First-party; no third-party trackers |
+| Recipients | Staff, as weekly signup-cohort totals at `/admin/funnel` |
+| Notes | Included in the data export; erased with the account |
 
 ## Security measures (Art. 32)
 
