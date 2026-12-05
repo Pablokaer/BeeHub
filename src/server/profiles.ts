@@ -6,7 +6,7 @@ import { NotFoundError, ValidationError } from "./errors";
 import { isArtId } from "@/lib/art-catalog";
 import { ART_CONFLICT_MESSAGE } from "@/lib/validation";
 import { isBlockedEitherWay } from "./authz";
-import { setUserTags } from "./tags";
+import { setUserTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
 import type { Actor, Viewer } from "./auth/types";
@@ -158,6 +158,7 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
   await assertOwnedMedia(actor, [input.avatarKey, input.coverKey].filter((k) => k && k !== current?.avatarKey && k !== current?.coverKey));
   // Availability "Unavailable" is exclusive.
   const availability = input.availability.includes("UNAVAILABLE") ? ["UNAVAILABLE" as const] : input.availability;
+  const tagUsage = new TagUsageChanges();
   await db.$transaction(async (tx) => {
     await tx.profile.update({
       where: { userId: actor.id },
@@ -178,9 +179,10 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
         coverArt: input.coverArt ?? null,
       },
     });
-    await setUserTags(actor.id, "SKILL", input.skills, tx);
-    await setUserTags(actor.id, "INTEREST", input.interests, tx);
+    await setUserTags(actor.id, "SKILL", input.skills, tx, tagUsage);
+    await setUserTags(actor.id, "INTEREST", input.interests, tx, tagUsage);
   });
+  await tagUsage.apply();
 }
 
 export async function updatePrivacy(actor: Actor, input: z.infer<typeof privacySchema>) {

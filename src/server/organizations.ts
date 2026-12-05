@@ -7,7 +7,7 @@ import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
 import { assertOrgPermission, canManageMember, getOrgRole } from "./authz";
 import { assertHandleAvailable } from "./handles";
-import { setOrganizationTags } from "./tags";
+import { setOrganizationTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
@@ -17,6 +17,7 @@ import { opportunityCardSelect } from "./selects";
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
   await assertHandleAvailable(input.slug, "slug");
   await assertOwnedMedia(actor, [input.logoKey, input.coverKey]);
+  const tagUsage = new TagUsageChanges();
   try {
     const org = await db.$transaction(async (tx) => {
       const o = await tx.organization.create({
@@ -37,9 +38,10 @@ export async function createOrganization(actor: Actor, input: z.infer<typeof org
         },
       });
       await tx.handle.create({ data: { handle: input.slug, organizationId: o.id } });
-      await setOrganizationTags(o.id, input.tags, tx);
+      await setOrganizationTags(o.id, input.tags, tx, tagUsage);
       return o;
     });
+    await tagUsage.apply();
     await audit({ actorId: actor.id, action: "org.created", entityType: "Organization", entityId: org.id });
     return org;
   } catch (e) {
@@ -56,6 +58,7 @@ export async function updateOrganization(actor: Actor, organizationId: string, i
     await assertHandleAvailable(input.slug, "slug", db, { organizationId });
   }
   await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
+  const tagUsage = new TagUsageChanges();
   try {
     await db.$transaction(async (tx) => {
       await tx.organization.update({
@@ -78,12 +81,13 @@ export async function updateOrganization(actor: Actor, organizationId: string, i
         await tx.handle.deleteMany({ where: { organizationId } });
         await tx.handle.create({ data: { handle: input.slug, organizationId } });
       }
-      await setOrganizationTags(organizationId, input.tags, tx);
+      await setOrganizationTags(organizationId, input.tags, tx, tagUsage);
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ValidationError(undefined, { slug: "That name is already taken" });
     throw e;
   }
+  await tagUsage.apply();
   await audit({ actorId: actor.id, action: "org.updated", entityType: "Organization", entityId: organizationId });
 }
 

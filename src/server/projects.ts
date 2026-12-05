@@ -7,7 +7,7 @@ import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
 import { assertOrgPermission, assertProjectPermission, canManageMember, getProjectRole } from "./authz";
 import { assertHandleAvailable } from "./handles";
-import { setProjectTags } from "./tags";
+import { setProjectTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
@@ -38,6 +38,7 @@ export async function createProject(actor: Actor, input: z.infer<typeof projectS
   if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
   await assertHandleAvailable(input.slug, "slug");
   await assertOwnedMedia(actor, [input.logoKey, input.coverKey]);
+  const tagUsage = new TagUsageChanges();
   try {
     const project = await db.$transaction(async (tx) => {
       const p = await tx.project.create({
@@ -49,10 +50,11 @@ export async function createProject(actor: Actor, input: z.infer<typeof projectS
         },
       });
       await tx.handle.create({ data: { handle: input.slug, projectId: p.id } });
-      await setProjectTags(p.id, "TECH", input.tech, tx);
-      await setProjectTags(p.id, "TOPIC", input.topics, tx);
+      await setProjectTags(p.id, "TECH", input.tech, tx, tagUsage);
+      await setProjectTags(p.id, "TOPIC", input.topics, tx, tagUsage);
       return p;
     });
+    await tagUsage.apply();
     await audit({ actorId: actor.id, action: "project.created", entityType: "Project", entityId: project.id });
     return project;
   } catch (e) {
@@ -74,6 +76,7 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
     if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
   }
   await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
+  const tagUsage = new TagUsageChanges();
   try {
     await db.$transaction(async (tx) => {
       await tx.project.update({ where: { id: projectId }, data: { ...projectData(input), organizationId: input.organizationId ?? null } });
@@ -81,13 +84,14 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
         await tx.handle.deleteMany({ where: { projectId } });
         await tx.handle.create({ data: { handle: input.slug, projectId } });
       }
-      await setProjectTags(projectId, "TECH", input.tech, tx);
-      await setProjectTags(projectId, "TOPIC", input.topics, tx);
+      await setProjectTags(projectId, "TECH", input.tech, tx, tagUsage);
+      await setProjectTags(projectId, "TOPIC", input.topics, tx, tagUsage);
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ValidationError(undefined, { slug: "That name is already taken" });
     throw e;
   }
+  await tagUsage.apply();
   await audit({ actorId: actor.id, action: "project.updated", entityType: "Project", entityId: projectId });
 }
 
