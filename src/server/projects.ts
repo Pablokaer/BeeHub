@@ -45,7 +45,9 @@ export async function createProject(actor: Actor, input: z.infer<typeof projectS
           ...projectData(input),
           organizationId: input.organizationId ?? null,
           createdById: actor.id,
-          members: { create: { userId: actor.id, role: "OWNER", title: "Founder" } },
+          // An org project is owned by its organization (org OWNER/ADMIN act as owner), so its
+          // creator joins as ADMIN and loses control if they leave the org.
+          members: { create: { userId: actor.id, role: input.organizationId ? "ADMIN" : "OWNER", title: "Founder" } },
         },
       });
       await tx.handle.create({ data: { handle: input.slug, projectId: p.id } });
@@ -69,14 +71,29 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
     await assertProjectPermission(actor, projectId, "owner");
     await assertHandleAvailable(input.slug, "slug", db, { projectId });
   }
-  if ((input.organizationId ?? null) !== current.organizationId) {
+  const nextOrganizationId = input.organizationId ?? null;
+  const orgChanged = nextOrganizationId !== current.organizationId;
+  if (orgChanged) {
     await assertProjectPermission(actor, projectId, "owner");
+    // Taking a project out of its organization is the org owner's call, not any org admin's.
+    if (current.organizationId) await assertOrgPermission(actor, current.organizationId, "owner");
     if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
   }
   await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
   try {
     await db.$transaction(async (tx) => {
-      await tx.project.update({ where: { id: projectId }, data: { ...projectData(input), organizationId: input.organizationId ?? null } });
+      await tx.project.update({ where: { id: projectId }, data: { ...projectData(input), organizationId: nextOrganizationId } });
+      if (orgChanged && nextOrganizationId) {
+        // Joining an organization hands ownership to it: no direct OWNER on org projects.
+        await tx.projectMember.updateMany({ where: { projectId, role: "OWNER" }, data: { role: "ADMIN" } });
+      } else if (orgChanged) {
+        // Detached from its organization: whoever detached it becomes the direct owner.
+        await tx.projectMember.upsert({
+          where: { projectId_userId: { projectId, userId: actor.id } },
+          create: { projectId, userId: actor.id, role: "OWNER" },
+          update: { role: "OWNER" },
+        });
+      }
       if (slugChanged) {
         await tx.handle.deleteMany({ where: { projectId } });
         await tx.handle.create({ data: { handle: input.slug, projectId } });
@@ -89,6 +106,9 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
     throw e;
   }
   await audit({ actorId: actor.id, action: "project.updated", entityType: "Project", entityId: projectId });
+  if (orgChanged) {
+    await audit({ actorId: actor.id, action: "project.moved", entityType: "Project", entityId: projectId, metadata: { from: current.organizationId, to: nextOrganizationId } });
+  }
 }
 
 /** Public project page data. Private projects are only visible to their team (and staff). */
@@ -230,6 +250,8 @@ export async function removeProjectMember(actor: Actor, projectId: string, userI
 
 export async function transferProjectOwnership(actor: Actor, projectId: string, newOwnerId: string) {
   await assertProjectPermission(actor, projectId, "owner");
+  const { organizationId } = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { organizationId: true } });
+  if (organizationId) throw new ValidationError("This project is owned by its organization. Manage owners in the organization.");
   const target = await db.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: newOwnerId } } });
   if (!target || newOwnerId === actor.id) throw new ValidationError("Choose another member of the team.");
   await db.$transaction([

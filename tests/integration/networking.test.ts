@@ -103,19 +103,22 @@ describe("organizations, roles and invitations", () => {
     expect((await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: org.id, userId: ed.id } } }))?.role).toBe("ADMIN");
   });
 
-  it("delegates project admin rights to org admins and transfers ownership", async () => {
+  it("delegates project ownership to org admins; org projects can't be transferred to a member", async () => {
     const owner = await createUser();
     const orgAdmin = await createUser({ username: "orgadmin" });
     const org = await createOrganization(owner, { name: "Beta", slug: "beta-co", type: "STARTUP", tags: [] });
     const inv = await inviteToOrganization(owner, org.id, { username: "orgadmin", role: "ADMIN" });
     await respondToInvitation(orgAdmin, inv.id, true);
     const p = await createProject(owner, { name: "Gamma", slug: "gamma-p", summary: "Org-owned project summary", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, organizationId: org.id, tech: [], topics: [] });
-    // Org admin acts as project admin without being a direct member.
+    // Org admin acts as project owner without being a direct member.
     await createPost(orgAdmin, { actingAs: `project:${p.id}`, type: "PROJECT_UPDATE", body: "Delegated update", imageKeys: [] });
     const member = await createUser();
-    await db.projectMember.create({ data: { projectId: p.id, userId: member.id, role: "MEMBER" } });
-    await expect(transferProjectOwnership(orgAdmin, p.id, member.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await transferProjectOwnership(owner, p.id, member.id);
-    await expect(removeProjectMember(owner, p.id, member.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await db.projectMember.create({ data: { projectId: p.id, userId: member.id, role: "ADMIN" } });
+    // The organization owns the project, so ownership can't be handed to a member.
+    await expect(transferProjectOwnership(owner, p.id, member.id)).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(transferProjectOwnership(orgAdmin, p.id, member.id)).rejects.toMatchObject({ code: "VALIDATION" });
+    // Only an owner can remove a project admin: the org admin can, as delegated owner.
+    await removeProjectMember(orgAdmin, p.id, member.id);
+    expect(await db.projectMember.findUnique({ where: { projectId_userId: { projectId: p.id, userId: member.id } } })).toBeNull();
   });
 });

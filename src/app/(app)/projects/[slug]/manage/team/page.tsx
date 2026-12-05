@@ -63,7 +63,7 @@ export default async function ProjectTeamPage({ params }: PageProps<"/projects/[
                     Remove
                   </ActionButton>
                 )}
-                {role === "OWNER" && m.user.id !== viewer.id && (
+                {role === "OWNER" && !p.organizationId && m.user.id !== viewer.id && (
                   <ActionButton action={transferProjectAction} fields={{ projectId: p.id, userId: m.user.id }} variant="ghost" confirm="Make owner?">
                     Make owner
                   </ActionButton>
