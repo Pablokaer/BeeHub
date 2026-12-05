@@ -371,7 +371,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | ID | Action | ANON | MBR | MOD | ADM | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- |
 | MOD-01 | File a report (any target type; MESSAGE only by participants; not on self) | 401 | A (UNV: A) | A | A | `actions/social.ts:213`; `moderation.ts:21-34` |
-| MOD-02 | Probe existence of any id via report | 401 | A* | A | A | `moderation.ts:9-23` — F-23 |
+| MOD-02 | Report a private project the reporter can't see (existence probe) | 401 | N (same error as a missing id) | A | A | `moderation.ts` `targetExists` — F-23 (fixed) |
 | MOD-03 | Open `/moderation`, list reports with previews | 401 | N | A | A | `src/app/(app)/moderation/page.tsx:19-20`; `moderation.ts:75-76` |
 | MOD-04 | Resolve report: dismiss / remove content / restore | 401 | D | A | A | `actions/social.ts:221`; `moderation.ts:92-96` |
 | MOD-05 | Action label matches what happens | — | — | A* (`suspend_user` on a POST removes the post; `restore` on ARCHIVED project activates it) | A* | `moderation.ts:96,104-130` — F-16 |
@@ -465,7 +465,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | Matching candidates for its opportunities | Page-level only (managers) | `opportunities/[id]/page.tsx:118,162` |
 | Follow | Denied | `graph.ts:198` |
 | Media files under `/api/media` | 404 unless the viewer can see what the image is attached to (or uploaded it) | `src/server/media-access.ts` |
-| Reports | Target id existence confirmed | `moderation.ts:14` (F-23) |
+| Reports | 404, same as a missing id (members can't probe for it) | `moderation.ts` `targetExists` (F-23, fixed) |
 
 ### 20c. Members-only profiles (visibility MEMBERS) for ANON
 
@@ -623,6 +623,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 ### F-23 (P3) Report endpoint is an existence oracle
 - Location: `src/server/moderation.ts:9-23`: `NOT_FOUND` vs success reveals whether any id exists (private project, draft opportunity). IDs are cuids, so practical risk is low.
 - Fix: accept reports only for targets the reporter can view.
+- Status: fixed in #76 (SEC-19). `targetExists` applies the reporter's visibility (private/removed projects and orgs, hidden posts and comments, drafts, inactive users, messages outside the conversation) and answers exactly like a missing id. Staff can still report anything that exists, so removed content can be restored through a report. Covered by `tests/integration/moderation.test.ts`.
 
 ### F-24 (P3) Archived organizations still act as publishers in some paths
 - Location: `src/server/authz.ts:86-93` rejects only REMOVED, so `createProject` (`projects.ts:38`) and "apply on behalf of" (`applications.ts:41`) accept ARCHIVED orgs (posting/opportunities are protected by `resolveActingAs`'s ACTIVE check, `authz.ts:116`).
