@@ -48,7 +48,7 @@ const BLOCKED_KEYWORDS = new Set(["inline", "eval", "wasm-eval", "trusted-types-
  */
 export const STATIC_SEGMENTS = new Set([
   "admin", "analytics", "applications", "blocked", "confirm-email-change", "connections", "data", "dev", "discover",
-  "e2e-auth-error", "e2e-error", "edit", "funnel", "staff",
+  "appeal", "e2e-auth-error", "e2e-error", "edit", "funnel", "staff",
   "feed", "forgot-password", "gallery", "invitations", "login", "mailbox", "manage", "members", "messages",
   "moderation", "my-projects", "network", "new", "notifications", "o", "opportunities", "orgs", "p", "partners", "posts",
   "privacy", "profile", "projects", "received", "requests", "reset-password", "restore-account", "revert-email-change",
