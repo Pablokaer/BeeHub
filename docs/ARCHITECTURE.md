@@ -53,7 +53,7 @@ Prisma schema: `prisma/schema.prisma`. Constraints Prisma can't express live in 
 
 **Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived.
 
-**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed.
+**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed. Profiles have a weighted `searchVector` (`tsvector`, GIN) maintained by triggers in the `profile_search_vector` migration.
 
 ## 4. Authorization
 
@@ -74,6 +74,7 @@ Project roles are **delegated** from the owning organization: org owners/admins 
 `src/server/search.ts`: per-entity search functions with combinable filters and page-based pagination.
 
 - Free text is split into terms; every term must match a name/description field **or** a tag (AND of ORs). This makes “AI projects frontend” work without a separate search engine.
+- People are searched with Postgres full text (`Profile.searchVector @@ search_prefix_query(q)`, prefix words) in raw SQL on one `Profile ⋈ User` join, because Prisma cannot express it; the filters and privacy rules are written in SQL there too.
 - Filters are typed (enums validated against label maps) and composable: e.g. projects by category, stage, technology, “looking for” skills (skills of open opportunities), collaboration type offered, beginner-friendly, open source.
 - Privacy is enforced in the queries: non-searchable or members-only profiles, hidden locations, private/archived/removed projects and blocked users are filtered out.
 - Opportunities can be sorted by **best match** for the viewer.
