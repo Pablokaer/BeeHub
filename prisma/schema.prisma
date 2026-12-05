@@ -41,6 +41,7 @@ enum AuthTokenType {
   /// Sent to the previous address with an email-change notice; undoes the change and secures the account.
   EMAIL_REVERT
   TWO_FACTOR_LOGIN // password accepted, second factor pending: not a session (see src/server/auth/two-factor.ts)
+  APPEAL // lets a suspended member, who can't sign in, appeal from the emailed notice
 }
 
 enum ProfileVisibility {
@@ -317,6 +318,7 @@ enum NotificationType {
   PARTNERSHIP_REQUEST
   PARTNERSHIP_ACCEPTED
   ENTITY_UPDATE
+  MODERATION_NOTICE // always delivered; not a preference
 }
 
 enum ReportTarget {
@@ -344,6 +346,12 @@ enum ReportStatus {
   OPEN
   ACTIONED
   DISMISSED
+}
+
+enum AppealStatus {
+  OPEN
+  UPHELD // the decision stands
+  OVERTURNED // the content or account was restored
 }
 
 enum EmailStatus {
@@ -397,8 +405,15 @@ model User {
   /// Deletion requested and pending: the account is DEACTIVATED until then, and erased by the
   /// `erase-deleted-accounts` task once this time passes, unless the member cancels.
   deletionScheduledFor DateTime?
+  /// Who imposed the current suspension and their site role at the time: lifting it needs at least that rank.
+  suspendedById   String?
+  suspendedByRole SiteRole?
+  suspendedAt     DateTime?
+  /// The moderator's reason, shown in the emailed suspension notice.
+  suspensionReason String?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
+  suspendedBy     User?      @relation("Suspender", fields: [suspendedById], references: [id], onDelete: SetNull)
 
   profile               Profile?
   sessions              Session[]
@@ -438,6 +453,9 @@ model User {
   partnershipsResponded Partnership[]            @relation("PartnershipResponder")
   reportsFiled          Report[]                 @relation("Reporter")
   reportsResolved       Report[]                 @relation("Resolver")
+  suspensionsImposed    User[]                   @relation("Suspender")
+  appeals               Appeal[]                 @relation("Appellant")
+  appealsResolved       Appeal[]                 @relation("AppealResolver")
   auditLogs             AuditLog[]
   mediaAssets           MediaAsset[]
   mentions              Mention[]
@@ -1239,6 +1257,28 @@ model Report {
 
   @@index([status, createdAt])
   @@index([targetType, targetId])
+}
+
+/// A member's request to review a moderation decision about their content or account.
+model Appeal {
+  id             String       @id @default(cuid())
+  userId         String
+  targetType     ReportTarget
+  targetId       String
+  /// The report whose decision is appealed, when there was one.
+  reportId       String?
+  message        String
+  status         AppealStatus @default(OPEN)
+  resolvedById   String?
+  resolvedAt     DateTime?
+  resolutionNote String?
+  createdAt      DateTime     @default(now())
+  user           User         @relation("Appellant", fields: [userId], references: [id], onDelete: Cascade)
+  resolvedBy     User?        @relation("AppealResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@index([userId])
 }
 
 model AuditLog {
