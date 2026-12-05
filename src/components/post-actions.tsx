@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { startTransition, useActionState, useCallback, useEffect, useOptimistic, useRef, useState, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useOptimistic, useRef, useState, type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 import { createPortal } from "react-dom";
 import { PixelIcon } from "./colmeia/pixel-icon";
@@ -11,6 +11,7 @@ import { ActionForm, SubmitButton, Textarea } from "./ui/form";
 import { ReportDialog } from "./report-dialog";
 import { CommentForm } from "./comment-form";
 import { useToast } from "./ui/toast";
+import { useMenu } from "./ui/menu";
 import { cn } from "./ui/cn";
 
 const btn = "inline-flex min-h-10 min-w-11 items-center justify-center gap-1.5 px-2 text-[13px] font-semibold text-muted transition-colors hover:bg-sunken hover:text-ink disabled:opacity-50 aria-disabled:opacity-50";
@@ -56,6 +57,8 @@ export function PostActions({
   const [, saveAction] = useActionState(withToast(toggleSaveAction), null);
   const [, shareAction, sharing] = useActionState(withToast(createPostAction), null);
   const [quoting, setQuoting] = useState(false);
+  // The "Share options" button, where focus returns when the quote dialog closes.
+  const quoteFrom = useRef<HTMLElement | null>(null);
   const [commenting, setCommenting] = useState(false);
   const inlineFieldId = `c-inline-${postId}`;
   const openComments = () => {
@@ -126,7 +129,10 @@ export function PostActions({
           count={shareCount}
           busy={sharing}
           onShare={() => startTransition(() => shareAction(fd({ repostOfId: shareTargetId, actingAs: "user", type: "TEXT", body: "" })))}
-          onQuote={() => setQuoting(true)}
+          onQuote={(from) => {
+            quoteFrom.current = from;
+            setQuoting(true);
+          }}
         />
         <button type="button" className={cn(btn, "ml-auto", saved && "bg-sunken text-ink")} aria-pressed={saved} onClick={() => startTransition(() => saveAction(fd({ postId })))}>
           <PixelIcon name="bookmark" size={18} className={cn(!saved && glyphOff)} />
@@ -149,21 +155,20 @@ export function PostActions({
           )}
         </div>
       )}
-      {quoting && <QuoteDialog postId={postId} shareTargetId={shareTargetId} preview={quotePreview} onClose={() => setQuoting(false)} />}
+      {quoting && <QuoteDialog postId={postId} shareTargetId={shareTargetId} preview={quotePreview} returnFocus={quoteFrom} onClose={() => setQuoting(false)} />}
     </div>
   );
 }
 
 /**
  * "Share with your thoughts": a modal over a blurred page with the message first and the original
- * post right below it. Native <dialog> gives the focus trap and Escape; focus returns to the trigger.
+ * post right below it. Native <dialog> gives the focus trap and Escape; focus returns to `returnFocus`
+ * (the menu item that opened it has unmounted by then, so the element that had focus can't be used).
  */
-function QuoteDialog({ postId, shareTargetId, preview, onClose }: { postId: string; shareTargetId: string; preview?: ReactNode; onClose: () => void }) {
+function QuoteDialog({ postId, shareTargetId, preview, returnFocus, onClose }: { postId: string; shareTargetId: string; preview?: ReactNode; returnFocus: RefObject<HTMLElement | null>; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const returnFocus = useRef<Element | null>(null);
   useEffect(() => {
     const d = ref.current;
-    returnFocus.current = document.activeElement;
     if (d && !d.open) d.showModal();
     // showModal() focuses the first control (the close button); start in the message instead.
     d?.querySelector("textarea")?.focus();
@@ -177,7 +182,7 @@ function QuoteDialog({ postId, shareTargetId, preview, onClose }: { postId: stri
       className="cm-dialog cm-dialog-blur cm-quote-dialog"
       onClose={() => {
         onClose();
-        (returnFocus.current as HTMLElement | null)?.focus?.();
+        returnFocus.current?.focus();
       }}
       onClick={(e) => {
         // A click on the backdrop (outside the dialog box) closes it.
@@ -201,7 +206,7 @@ function QuoteDialog({ postId, shareTargetId, preview, onClose }: { postId: stri
         </label>
         <Textarea id={`quote-${postId}`} name="body" rows={4} maxLength={3000} placeholder="What do you think about this? Use @ to mention and # for topics." required />
         {preview && (
-          <div className="cm-quote-preview" aria-label="Original post">
+          <div className="cm-quote-preview" role="group" aria-label="Original post">
             {preview}
           </div>
         )}
@@ -221,11 +226,9 @@ function QuoteDialog({ postId, shareTargetId, preview, onClose }: { postId: stri
 /**
  * Posts are isolated panels (`isolation: isolate`), so a dropdown inside one can never rise above the
  * next post or the side columns. The menu is portalled to <body> and placed under its trigger, above
- * everything on the page (the sticky header included).
+ * everything on the page (the sticky header included). useMenu keeps it in the keyboard order.
  */
-function useFloatingMenu(open: boolean, close: () => void, width: number) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+function useMenuPosition(open: boolean, trigger: RefObject<HTMLButtonElement | null>, width: number) {
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -236,44 +239,37 @@ function useFloatingMenu(open: boolean, close: () => void, width: number) {
       setPos({ top: r.bottom + window.scrollY + 4, left: left + window.scrollX });
     };
     place();
-    const onPointer = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!menu.current?.contains(t) && !trigger.current?.contains(t)) close();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        close();
-        trigger.current?.focus();
-      }
-    };
     window.addEventListener("resize", place);
-    document.addEventListener("mousedown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("resize", place);
-      document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open, close, width]);
-  return { trigger, menu, pos };
+    return () => window.removeEventListener("resize", place);
+  }, [open, trigger, width]);
+  return pos;
 }
 
-function ShareMenu({ count, busy, onShare, onQuote }: { count: number; busy: boolean; onShare: () => void; onQuote: () => void }) {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const { trigger, menu, pos } = useFloatingMenu(open, close, 224);
+const menuItem = "block w-full px-3 py-1.5 text-left text-sm hover:bg-sunken focus-visible:bg-sunken";
+
+function ShareMenu({ count, busy, onShare, onQuote }: { count: number; busy: boolean; onShare: () => void; onQuote: (trigger: HTMLElement | null) => void }) {
+  const { open, close, trigger, triggerProps, menuProps } = useMenu();
+  const pos = useMenuPosition(open, trigger, 224);
   return (
     <>
-      <button ref={trigger} type="button" className={btn} aria-haspopup="menu" aria-expanded={open} disabled={busy} onClick={() => setOpen((o) => !o)}>
+      <button
+        {...triggerProps}
+        type="button"
+        className={btn}
+        // aria-disabled (not disabled) while sharing, so focus can return here after "Share now".
+        aria-disabled={busy || undefined}
+        onClick={() => !busy && triggerProps.onClick()}
+        onKeyDown={(e) => !busy && triggerProps.onKeyDown(e)}
+      >
         <PixelIcon name="share" size={18} /> {count}
         <span className="sr-only">Share options</span>
       </button>
       {open && pos && createPortal(
-        <div ref={menu} role="menu" style={{ top: pos.top, left: pos.left }} className="absolute z-[100] w-56 border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]">
-          <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-sm hover:bg-sunken" onClick={() => { setOpen(false); onShare(); }}>
+        <div {...menuProps} style={{ top: pos.top, left: pos.left }} className="absolute z-[100] w-56 border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]">
+          <button role="menuitem" tabIndex={-1} type="button" className={menuItem} onClick={() => { close({ focusTrigger: true }); onShare(); }}>
             Share now
           </button>
-          <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-sm hover:bg-sunken" onClick={() => { setOpen(false); onQuote(); }}>
+          <button role="menuitem" tabIndex={-1} type="button" className={menuItem} onClick={() => { close({ focusTrigger: true }); onQuote(trigger.current); }}>
             Share with your thoughts…
           </button>
         </div>,
@@ -285,7 +281,6 @@ function ShareMenu({ count, busy, onShare, onQuote }: { count: number; busy: boo
 
 /** Overflow menu: report or delete. */
 export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete }: { postId: string; canDelete: boolean; signedIn: boolean; redirectAfterDelete?: boolean }) {
-  const [open, setOpen] = useState(false);
   const [reporting, setReporting] = useState(false);
   const toast = useToast();
   const [, del, deleting] = useActionState(async (p: ActionState, f: FormData) => {
@@ -295,58 +290,45 @@ export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete }: {
     return r;
   }, null);
   const [confirming, setConfirming] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) {
-        setOpen(false);
-        setConfirming(false);
-      }
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [open]);
+  const { open, close, trigger, triggerProps, menuProps } = useMenu({ onClose: () => setConfirming(false) });
   if (!signedIn) return null;
   return (
-    <div ref={ref} className="relative">
-      <button type="button" className="inline-flex size-10 items-center justify-center text-muted hover:bg-sunken hover:text-ink" aria-label="Post options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+    <div className="relative">
+      <button {...triggerProps} type="button" className="inline-flex size-10 items-center justify-center text-muted hover:bg-sunken hover:text-ink" aria-label="Post options">
         <PixelIcon name="more" size={16} />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-20 mt-1 w-48 border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]">
+        <div {...menuProps} className="absolute right-0 top-full z-20 mt-1 w-48 border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]">
           {canDelete &&
             (confirming ? (
               <button
                 role="menuitem"
+                tabIndex={-1}
                 type="button"
                 disabled={deleting}
-                className="block w-full px-3 py-1.5 text-left text-sm font-medium text-danger hover:bg-danger-soft"
+                className="block w-full px-3 py-1.5 text-left text-sm font-medium text-danger hover:bg-danger-soft focus-visible:bg-danger-soft"
                 onClick={() => {
                   const f = new FormData();
                   f.append("postId", postId);
                   if (redirectAfterDelete) f.append("redirect", "1");
                   startTransition(() => del(f));
-                  setOpen(false);
+                  close({ focusTrigger: true });
                 }}
               >
                 Confirm delete
               </button>
             ) : (
-              <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-sm text-danger hover:bg-sunken" onClick={() => setConfirming(true)}>
+              // React reuses this <button> for "Confirm delete", so focus stays on it.
+              <button role="menuitem" tabIndex={-1} type="button" className={cn(menuItem, "text-danger")} onClick={() => setConfirming(true)}>
                 Delete post
               </button>
             ))}
-          <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-sm hover:bg-sunken" onClick={() => { setOpen(false); setReporting(true); }}>
+          <button role="menuitem" tabIndex={-1} type="button" className={menuItem} onClick={() => { close({ focusTrigger: true }); setReporting(true); }}>
             Report post
           </button>
         </div>
       )}
-      {reporting && <ReportDialog targetType="POST" targetId={postId} onClose={() => setReporting(false)} />}
+      {reporting && <ReportDialog targetType="POST" targetId={postId} returnFocus={trigger} onClose={() => setReporting(false)} />}
     </div>
   );
 }

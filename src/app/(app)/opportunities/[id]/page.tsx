@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { findPosition } from "@/lib/positions";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { CalendarClock, Pencil, Users } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { getOpportunity } from "@/server/opportunities";
@@ -23,17 +23,23 @@ import { ButtonLink } from "@/components/ui/button";
 import { RichText } from "@/components/rich-text";
 import { MatchBadge, MatchExplainer } from "@/components/match";
 import { ownerOf } from "@/components/opportunity-card";
+import { MaybeLink } from "@/components/person-link";
 import { ReportButton } from "@/components/report-dialog";
 import { ApplyForm } from "./apply-form";
 
-export async function generateMetadata(): Promise<Metadata> {
-  return { title: "Opportunity" };
+// Shared by generateMetadata and the page, so the opportunity loads once per request.
+const loadOpportunity = cache(getOpportunity);
+
+export async function generateMetadata({ params }: PageProps<"/opportunities/[id]">): Promise<Metadata> {
+  const { id } = await params;
+  const data = await loadOpportunity(await getViewer(), id);
+  return { title: data?.opportunity.title ?? "Opportunity" };
 }
 
 export default async function OpportunityPage({ params }: PageProps<"/opportunities/[id]">) {
   const { id } = await params;
   const viewer = await getViewer();
-  const data = await getOpportunity(viewer, id);
+  const data = await loadOpportunity(viewer, id);
   if (!data) notFound();
   const { opportunity: o, canManage, accepting, myApplication, match } = data;
   const owner = ownerOf(o);
@@ -46,10 +52,10 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
       <article className="flex min-w-0 flex-col gap-4">
         <section className="panel p-5">
-          <Link href={owner.href} className="inline-flex items-center gap-2.5 text-sm font-medium hover:underline">
+          <MaybeLink href={owner.href} className="inline-flex items-center gap-2.5 text-sm font-medium hover:underline">
             {owner.logo}
             {owner.name}
-          </Link>
+          </MaybeLink>
           <p className="eyebrow mt-4 !normal-case !tracking-normal text-signal">
             Looking for
             {findPosition(o.position) && (
@@ -125,7 +131,7 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
         )}
       </article>
 
-      <aside className="flex flex-col gap-4">
+      <aside aria-label={canManage ? "Manage this opportunity" : "Apply to this opportunity"} className="flex flex-col gap-4">
         {canManage ? (
           <>
             <Panel>

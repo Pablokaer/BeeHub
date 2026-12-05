@@ -19,7 +19,7 @@ async function Header({ params }: { params: Promise<{ slug: string }> }) {
   return (
     <>
       <p className="eyebrow mb-1">
-        <Link href={`/o/${slug}`} className="hover:underline">
+        <Link href={`/o/${slug}`} className="link-subtle">
           /o/{slug}
         </Link>
       </p>

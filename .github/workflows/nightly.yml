@@ -4,6 +4,8 @@ name: Nightly
 # Report only: neither harness defines thresholds yet, so findings and slow numbers never fail
 # the run. A job goes red only when a harness itself breaks (crash, server down, missing data).
 # Results are uploaded as artifacts and summarized on the run page.
+# Schedule and manual runs only: this workflow never runs on pull requests and must not be a
+# required status check. Servers run the standalone build, as in CI e2e and the Docker image.
 
 on:
   schedule:
@@ -46,8 +48,8 @@ jobs:
       A11Y_ALL_ROUTES_360: "1"
       CI: "true"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -58,8 +60,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Start the production server
         run: |
-          APP_URL=http://localhost:3200 RATE_LIMIT_MULTIPLIER=100 LOG_LEVEL=warn nohup npx next start -p 3200 > server.log 2>&1 &
-          for i in $(seq 1 60); do curl -fsS http://localhost:3200/api/health > /dev/null && exit 0; sleep 2; done
+          # Same production settings as the e2e server in playwright.config.ts.
+          PORT=3200 HOSTNAME=0.0.0.0 APP_URL=http://localhost:3200 RATE_LIMIT_MULTIPLIER=100 TRUSTED_PROXY_HOPS=0 \
+            MAIL_TRANSPORT=log JOBS_INLINE=1 TWO_FACTOR_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            UPLOAD_DIR="$PWD/storage/nightly-uploads" LOG_LEVEL=warn \
+            nohup npm run start:standalone > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:3200/api/health/ready > /dev/null && exit 0; sleep 2; done
           cat server.log; exit 1
       - name: Run the a11y harness (sweep, ARIA, keyboard)
         id: harness
@@ -77,7 +83,7 @@ jobs:
             echo
             head -c 900000 a11y-summary.md
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: a11y-results
@@ -91,6 +97,8 @@ jobs:
 
   perf:
     runs-on: ubuntu-latest
+    # The seed alone took about 7 min locally at scale 1 (docs/AUDIT.md); check this against the
+    # first nightly run on a hosted runner and adjust.
     timeout-minutes: 120
     services:
       postgres:
@@ -109,8 +117,8 @@ jobs:
       PERF_RUNS: ${{ inputs.perf_runs || '20' }}
       CI: "true"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -120,8 +128,12 @@ jobs:
       - run: npm run build
       - name: Start the production server
         run: |
-          APP_URL=http://localhost:3300 RATE_LIMIT_MULTIPLIER=100 LOG_LEVEL=warn nohup npx next start -p 3300 > server.log 2>&1 &
-          for i in $(seq 1 60); do curl -fsS http://localhost:3300/api/health > /dev/null && exit 0; sleep 2; done
+          # Same production settings as the e2e server in playwright.config.ts.
+          PORT=3300 HOSTNAME=0.0.0.0 APP_URL=http://localhost:3300 RATE_LIMIT_MULTIPLIER=100 TRUSTED_PROXY_HOPS=0 \
+            MAIL_TRANSPORT=log JOBS_INLINE=1 TWO_FACTOR_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+            UPLOAD_DIR="$PWD/storage/nightly-uploads" LOG_LEVEL=warn \
+            nohup npm run start:standalone > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:3300/api/health/ready > /dev/null && exit 0; sleep 2; done
           cat server.log; exit 1
       - run: mkdir -p perf-results
       - name: HTTP latency
@@ -147,7 +159,7 @@ jobs:
             echo
             npm run -s perf:summary -- --http=perf-results/http.json --services=perf-results/services.json || echo "summarize.mjs failed."
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: perf-results

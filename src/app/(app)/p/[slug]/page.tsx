@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { Code2, Globe, Lock, Plus, Settings } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
+import { PersonLink } from "@/components/person-link";
+import { personHref, personName } from "@/lib/people";
 import { getProjectPage } from "@/server/projects";
 import { listPostsFor } from "@/server/posts";
 import { listPublishIdentities, hasRank } from "@/server/authz";
@@ -24,15 +26,19 @@ import { PartnershipRequest } from "@/components/partnership-request";
 import { PartnerList } from "@/components/partner-list";
 import { ReportButton } from "@/components/report-dialog";
 
+// Shared by generateMetadata and the page, so the project loads once per request.
+const loadProject = cache(getProjectPage);
+
 export async function generateMetadata({ params }: PageProps<"/p/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  return { title: slug };
+  const data = await loadProject(await getViewer(), decodeURIComponent(slug));
+  return { title: data?.project.name ?? "Project" };
 }
 
 export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
   const { slug } = await params;
   const viewer = await getViewer();
-  const data = await getProjectPage(viewer, decodeURIComponent(slug));
+  const data = await loadProject(viewer, decodeURIComponent(slug));
   if (!data) notFound();
   const { project: p, viewerRole, opportunities, partners, followers, followStatus } = data;
   const canEdit = hasRank(viewerRole, "EDITOR");
@@ -177,19 +183,19 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
         </section>
       </div>
 
-      <aside className="flex flex-col gap-4">
+      <aside aria-label="Team, partners and technologies" className="flex flex-col gap-4">
         <Panel>
           <SectionTitle>Team</SectionTitle>
           <ul className="flex flex-col gap-2.5">
             {p.members.map((m) => {
-              const name = m.user.profile?.displayName ?? m.user.username;
+              const name = personName(m.user);
               return (
                 <li key={m.user.id} className="flex items-center gap-2.5">
                   <Avatar seed={m.user.username} imageKey={m.user.profile?.avatarKey} art={m.user.profile?.avatarArt} size="sm" />
                   <div className="min-w-0">
-                    <Link href={`/u/${m.user.username}`} className="block truncate text-sm font-medium hover:underline">
+                    <PersonLink person={m.user} className="block truncate text-sm font-medium hover:underline">
                       {name}
-                    </Link>
+                    </PersonLink>
                     <p className="truncate text-xs text-muted">{m.title ? `${m.title} · ${memberRoleLabels[m.role]}` : memberRoleLabels[m.role]}</p>
                   </div>
                 </li>
@@ -221,7 +227,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
           <KeyValue
             items={[
               { label: "Organization", value: p.organization && p.organization.status === "ACTIVE" ? <Link href={`/o/${p.organization.slug}`} className="link">{p.organization.name}</Link> : null },
-              { label: "Created by", value: p.createdBy && p.createdBy.status === "ACTIVE" ? <Link href={`/u/${p.createdBy.username}`} className="link">{p.createdBy.profile?.displayName}</Link> : null },
+              { label: "Created by", value: p.createdBy && p.createdBy.status === "ACTIVE" ? <PersonLink person={p.createdBy} className={personHref(p.createdBy) ? "link" : undefined}>{personName(p.createdBy)}</PersonLink> : null },
               { label: "Created", value: formatDate(p.createdAt) },
               { label: "Followers", value: followers },
             ]}

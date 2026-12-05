@@ -7,18 +7,20 @@ import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
 import { assertOrgPermission, canManageMember, getOrgRole } from "./authz";
 import { assertHandleAvailable } from "./handles";
-import { setOrganizationTags } from "./tags";
+import { setOrganizationTags, TagUsageChanges } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
-import { opportunityCardSelect } from "./selects";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
+import { opportunityCardSelect, personSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
 
 export async function createOrganization(actor: Actor, input: z.infer<typeof organizationSchema>) {
   await assertHandleAvailable(input.slug, "slug");
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey]);
+  const tagUsage = new TagUsageChanges();
   try {
     const org = await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey]);
       const o = await tx.organization.create({
         data: {
           slug: input.slug,
@@ -37,9 +39,10 @@ export async function createOrganization(actor: Actor, input: z.infer<typeof org
         },
       });
       await tx.handle.create({ data: { handle: input.slug, organizationId: o.id } });
-      await setOrganizationTags(o.id, input.tags, tx);
+      await setOrganizationTags(o.id, input.tags, tx, tagUsage);
       return o;
     });
+    await tagUsage.apply();
     await audit({ actorId: actor.id, action: "org.created", entityType: "Organization", entityId: org.id });
     return org;
   } catch (e) {
@@ -55,9 +58,10 @@ export async function updateOrganization(actor: Actor, organizationId: string, i
     await assertOrgPermission(actor, organizationId, "owner");
     await assertHandleAvailable(input.slug, "slug", db, { organizationId });
   }
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
+  const tagUsage = new TagUsageChanges();
   try {
     await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
       await tx.organization.update({
         where: { id: organizationId },
         data: {
@@ -78,13 +82,23 @@ export async function updateOrganization(actor: Actor, organizationId: string, i
         await tx.handle.deleteMany({ where: { organizationId } });
         await tx.handle.create({ data: { handle: input.slug, organizationId } });
       }
-      await setOrganizationTags(organizationId, input.tags, tx);
+      await setOrganizationTags(organizationId, input.tags, tx, tagUsage);
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ValidationError(undefined, { slug: "That name is already taken" });
     throw e;
   }
+  await tagUsage.apply();
   await audit({ actorId: actor.id, action: "org.updated", entityType: "Organization", entityId: organizationId });
+}
+
+/**
+ * Who may open an organization page: everyone, except archived ones (members and staff only)
+ * and removed ones (nobody). Shared by the page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export function canViewOrganization(viewer: Pick<Viewer, "role" | "twoFactorVerifiedAt"> | null, org: { status: string }, viewerRole: MemberRole | null) {
+  if (org.status === "REMOVED") return false;
+  return org.status !== "ARCHIVED" || !!viewerRole || hasStaffAccess(viewer);
 }
 
 export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
@@ -96,14 +110,14 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
         orderBy: [{ role: "asc" }, { createdAt: "asc" }],
         select: {
           role: true, title: true,
-          user: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, headline: true, avatarKey: true, avatarArt: true } } } },
+          user: { select: personSelect },
         },
       },
     },
   });
   if (!org || org.status === "REMOVED") return null;
   const viewerRole = await getOrgRole(viewer?.id, org.id);
-  if (org.status === "ARCHIVED" && !viewerRole && !isStaff(viewer)) return null;
+  if (!canViewOrganization(viewer, org, viewerRole)) return null;
 
   const [projects, opportunities, followers, followStatus, partners] = await Promise.all([
     db.project.findMany({
@@ -125,7 +139,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
     partnershipsFor({ organizationId: org.id }, "ACTIVE"),
   ]);
 
-  return {
+  return redactPeople(viewer, {
     org: { ...org, members: org.members.filter((m) => m.user.status === "ACTIVE") },
     viewerRole,
     projects,
@@ -133,7 +147,7 @@ export async function getOrganizationPage(viewer: Viewer | null, slug: string) {
     followers,
     followStatus,
     partners,
-  };
+  });
 }
 
 

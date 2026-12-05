@@ -34,7 +34,7 @@ export default async function TagPage({ params }: PageProps<"/tags/[slug]">) {
         <div className="flex min-w-0 flex-col gap-4">
           {projects.items.length > 0 && (
             <section>
-              <SectionTitle action={<Link href={`/discover?type=projects&tech=${tag.slug}`} className="link text-[13px]">All {projects.total}</Link>}>Projects</SectionTitle>
+              <SectionTitle action={<Link href={`/discover?type=projects&tech=${tag.slug}`} className="link text-[13px]">See all</Link>}>Projects</SectionTitle>
               <div className="grid gap-3 md:grid-cols-2">
                 {projects.items.slice(0, 4).map((p) => (
                   <ProjectCard key={p.id} project={p} />
@@ -47,10 +47,10 @@ export default async function TagPage({ params }: PageProps<"/tags/[slug]">) {
             {posts.items.length === 0 ? <EmptyState title={`No posts with #${tag.slug} yet`} /> : <PostList posts={posts.items} signedIn={!!viewer} />}
           </section>
         </div>
-        <aside className="flex flex-col gap-4">
+        <aside aria-label="Opportunities and people with this tag" className="flex flex-col gap-4">
           <Panel className="p-0">
             <div className="px-4 pt-4">
-              <SectionTitle action={<Link href={`/opportunities?skills=${tag.slug}`} className="link text-[13px]">All {opps.total}</Link>}>Opportunities</SectionTitle>
+              <SectionTitle action={<Link href={`/opportunities?skills=${tag.slug}`} className="link text-[13px]">See all</Link>}>Opportunities</SectionTitle>
             </div>
             {opps.items.length === 0 ? (
               <p className="px-4 pb-4 text-sm text-muted">None open right now.</p>
@@ -65,7 +65,7 @@ export default async function TagPage({ params }: PageProps<"/tags/[slug]">) {
             )}
           </Panel>
           <Panel>
-            <SectionTitle action={<Link href={`/discover?type=people&skills=${tag.slug}`} className="link text-[13px]">All {people.total}</Link>}>People</SectionTitle>
+            <SectionTitle action={<Link href={`/discover?type=people&skills=${tag.slug}`} className="link text-[13px]">See all</Link>}>People</SectionTitle>
             {people.items.length === 0 ? (
               <p className="text-sm text-muted">No one lists this skill yet.</p>
             ) : (
