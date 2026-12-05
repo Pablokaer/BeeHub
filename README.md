@@ -485,10 +485,10 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
 | `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
-| `npm run build:worker` | Bundle the worker into `dist/worker.cjs`, and the admin bootstrap into `dist/admin-bootstrap.cjs`, for the Docker `worker` image (`node --conditions=react-server dist/worker.cjs`) |
+| `npm run build:worker` | Bundle the worker into `dist/worker.cjs`, and the operator commands into `dist/admin-bootstrap.cjs`, `dist/sign-out-everyone.cjs` and `dist/reencrypt-two-factor.cjs`, for the Docker `worker` image (`node --conditions=react-server dist/worker.cjs`) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
-| `npm run security:sign-out-everyone -- --reason "..." --operator "..." --yes` | Incident response: delete every session (staff included) and audit it; `--dry-run` only counts (see the [incident response runbook](docs/ops/incident-response.md#sign-out-everyone)) |
-| `npm run security:reencrypt-2fa [-- --dry-run]` | Re-encrypt every stored TOTP secret under `TWO_FACTOR_ENCRYPTION_KEY` during a key rotation (idempotent; see [docs/PRODUCTION.md](docs/PRODUCTION.md#rotating-two_factor_encryption_key)) |
+| `npm run security:sign-out-everyone -- --reason "..." --operator "..." --yes` | Incident response: delete every session (staff included) and audit it; `--dry-run` only counts (see the [incident response runbook](docs/ops/incident-response.md#sign-out-everyone)). In production: `dist/sign-out-everyone.cjs` in the worker image |
+| `npm run security:reencrypt-2fa [-- --dry-run]` | Re-encrypt every stored TOTP secret under `TWO_FACTOR_ENCRYPTION_KEY` during a key rotation (idempotent; see [docs/PRODUCTION.md](docs/PRODUCTION.md#rotating-two_factor_encryption_key)). In production: `dist/reencrypt-two-factor.cjs` in the worker image |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `npm run perf:summary` | Markdown tables from the `--json` output of `perf:http` / `perf:services` |
 | `npm run a11y:audit` / `a11y:summary` | Full accessibility sweep (`docs/audit/a11y`, against a running server with the demo seed) / its summary |

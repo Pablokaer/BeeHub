@@ -134,7 +134,7 @@ Rotate everything the attacker could have read: a leaked `deploy/.env.*` file me
 | `EMAIL_WEBHOOK_SECRET` | `deploy/.env.production` and the email provider's webhook settings | New value in both, recreate web | Bounce/complaint events with the old value are refused until the provider is updated | — |
 | `METRICS_TOKEN` | `deploy/.env.production` and the Prometheus scrape config | New value in both, recreate web | Scrapes fail until Prometheus is updated (`up` drops, which can fire `BeehubDown`; silence it) | — |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Build secret (embedded in the image) and, if set, `deploy/.env.production` | Rebuild the image with a new key ([PRODUCTION.md](../PRODUCTION.md#where-secrets-live)) and redeploy; update or remove the runtime value | Open pages fail their next Server Action ("Failed to find Server Action") until reloaded | Treat old images as containing the old key; delete them from the registry if they leaked |
-| `TWO_FACTOR_ENCRYPTION_KEY` | `deploy/.env.production` | Follow [Rotating `TWO_FACTOR_ENCRYPTION_KEY`](../PRODUCTION.md#rotating-two_factor_encryption_key): deploy the new key with the old one as `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS`, run `security:reencrypt-2fa`, then remove the previous key | None for members while both keys are deployed; never put the old key back once rows use the new one | The key alone is useless without the `User` table, and the table alone is useless without the key. If **both** leaked, rotation does not change the TOTP seeds: treat them as known and tell affected members to re-enrol two-factor; destroy the retired key's copies once the rotation is done |
+| `TWO_FACTOR_ENCRYPTION_KEY` | `deploy/.env.production` | Follow [Rotating `TWO_FACTOR_ENCRYPTION_KEY`](../PRODUCTION.md#rotating-two_factor_encryption_key): deploy the new key with the old one as `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS`, run `security:reencrypt-2fa` (`dist/reencrypt-two-factor.cjs` in the worker image), then remove the previous key | None for members while both keys are deployed; never put the old key back once rows use the new one | The key alone is useless without the `User` table, and the table alone is useless without the key. If **both** leaked, rotation does not change the TOTP seeds: treat them as known and tell affected members to re-enrol two-factor; destroy the retired key's copies once the rotation is done |
 | Sessions (`ch_session` cookies) | `Session` table (only SHA-256 hashes) | [Sign out everyone](#sign-out-everyone) | Every member must sign in again | Hashes are not usable as cookies, so a database leak alone does not hand over sessions; sign everyone out when the host, the app or a staff account was compromised, or when in doubt |
 | GitHub tokens (`DEPLOY_HOOK_URL`, the GHCR `read:packages` PAT in `~/.docker/config.json` on the server, other PATs) | GitHub environment secrets, VPS | Regenerate in GitHub / the host, update where used (`docker login ghcr.io` again on the server) | Deploys fail until updated | Check the repository's audit log and recent workflow runs; the workflow logs the server in with a short-lived token per deploy, which expires on its own |
 | Deploy SSH key (`VPS_SSH_KEY`) | GitHub `production` environment, the deploy user's `~/.ssh/authorized_keys` | New key pair; public key into `authorized_keys`, private key into the secret; remove the old public key | Deploys fail until both sides match | Anyone with this key can run `deploy.sh` with any tag: check `state/deploy-history.log` for deploys nobody ran |
@@ -146,24 +146,21 @@ Passwords: member passwords are stored as scrypt hashes. A database leak does no
 
 Deletes every session, staff included, and writes one `auth.sessions_revoked_all` audit entry with the count, the reason and the operator (`revokeAllSessions` in `src/server/auth/service.ts`). It is a CLI command on purpose: it must work when the app's own admin pages are not trusted.
 
-The `web` and `worker` images are bundles without the sources or `tsx`, and unlike the first-admin bootstrap ([deploy/vps.md, Create the first admin](../deploy/vps.md#9-create-the-first-admin)) this command is not bundled into the worker image, so run it from a checkout of the **deployed commit**, in a throwaway Node container on the stack's `beehub` network, with the app's environment.
+The `web` and `worker` images have no sources or `tsx`, but the worker image ships this command bundled as `dist/sign-out-everyone.cjs` (`scripts/build-worker.mjs`, like the first-admin bootstrap). Run it on the server as a one-off container of the **deployed** worker image, with the app's environment ([deploy/vps.md, Operator commands](../deploy/vps.md#operator-commands-in-the-worker-image)):
 
 ```bash
-cd ~ && git clone https://github.com/<owner>/BeeHub.git beehub-src && cd beehub-src
-git checkout "$(sed 's/^sha-//' /opt/beehub/state/current-tag)"
-run() { docker run --rm -it --network beehub --env-file /opt/beehub/deploy/.env.production \
-  -v "$PWD:/src" -w /src node:22-bookworm-slim sh -c "npm ci --include=dev >/dev/null && $1"; }
+cd /opt/beehub
+signout() { IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+  run --rm --no-deps worker node --conditions=react-server dist/sign-out-everyone.cjs "$@"; }
 
 # Count first
-run 'npm run security:sign-out-everyone -- --dry-run'
+signout --dry-run
 
 # Then sign everyone out
-run 'npm run security:sign-out-everyone -- --reason "INC-YYYY-NNN: <short reason>" --operator "<your name>" --yes'
-
-cd ~ && rm -rf beehub-src
+signout --reason "INC-YYYY-NNN: <short reason>" --operator "<your name>" --yes
 ```
 
-(A private repository needs a read-only token for the clone; `npm ci` takes a minute or two, so clone and install during the first hour, before you need it.) From a laptop checkout that can reach the database, the same is `npm run security:sign-out-everyone -- ...` with the production `DATABASE_URL`, but that puts the production credentials on another machine: prefer the server.
+It needs no clone, no `npm ci` and no network access beyond the database. On another host, the same is `docker run --rm --env-file <app env file> ghcr.io/<owner>/beehub-worker:sha-<short> node --conditions=react-server dist/sign-out-everyone.cjs ...`. From a laptop checkout that can reach the database, the same is `npm run security:sign-out-everyone -- ...` with the production `DATABASE_URL`, but that puts the production credentials on another machine: prefer the server.
 
 Members can sign in again straight away, so rotate the leaked credential **first**; otherwise the attacker signs in again too. It does not reset passwords or two-factor enrolments.
 
@@ -309,7 +306,7 @@ What in this document was wrong, missing or slow.
 - No public status page.
 - No "force password reset for everyone" tool, and no built-in way to email all affected members a one-off notice.
 - No staff-assisted account recovery for members locked out after an incident ([#176, LAUNCH-10](https://github.com/Pablokaer/BeeHub/issues/176)).
-- The published images cannot run maintenance scripts (they are bundles without the sources or `tsx`): incident CLIs run from a checkout in a throwaway container, which needs `npm ci` and network access to GitHub and npm ([sign out everyone](#sign-out-everyone)).
+- The published images run only the maintenance scripts bundled into the worker image (`dist/admin-bootstrap.cjs`, `dist/sign-out-everyone.cjs`, `dist/reencrypt-two-factor.cjs`; [deploy/vps.md](../deploy/vps.md#operator-commands-in-the-worker-image)). Any other script needs a checkout of the deployed commit and `npm ci`.
 
 ## Human steps before launch
 
