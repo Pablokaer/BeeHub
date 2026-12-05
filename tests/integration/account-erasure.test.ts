@@ -148,9 +148,11 @@ describe("account deletion erases personal data (PRIV-02)", () => {
     for (const needle of [dora.email, "Dora Erasmus", IP, "Dora's private complaint", "Dora was here", "My own thoughts"]) {
       expect({ needle, hits: await tablesContaining(needle) }).toEqual({ needle, hits: {} });
     }
-    // Her old username survives only in the text Bruno wrote (his post, and the finished job that quoted it
-    // in his mention notification, purged with DONE jobs); the mention row that resolved it is gone.
-    expect(await tablesContaining("erasedora")).toEqual({ Post: 1, Job: 1 });
+    // Her old username survives only in the text Bruno wrote (his post, the copy of it kept as moderation
+    // evidence on the report she filed (MOD-02), and the finished job that quoted it in his mention
+    // notification, purged with DONE jobs); the mention row that resolved it is gone.
+    expect(await tablesContaining("erasedora")).toEqual({ Post: 1, Report: 1, Job: 1 });
+    expect((await db.report.findFirstOrThrow({ where: { targetId: brunoPost.id }, select: { evidence: true } })).evidence).toMatchObject({ authorId: bruno.id });
     expect(await db.job.count({ where: { type: "notify-mentions", status: "DONE", payload: { path: ["actorId"], equals: bruno.id } } })).toBe(1);
     expect(await db.mention.count({ where: { userId: dora.id } })).toBe(0);
   });
