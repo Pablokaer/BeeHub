@@ -209,10 +209,11 @@ To review the product with a fuller community around an existing account, run `n
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build` / `npm start` | Production build / server |
+| `npm run start:standalone` | Copies `public` and `.next/static` into `.next/standalone` and runs its `server.js`, the server the Docker image ships (set `PORT`; run `npm run build` first) |
 | `npm run typecheck` | Route types + `tsc` |
 | `npm run lint` | ESLint |
 | `npm test` | Unit and integration tests (uses the database in `.env.test`) |
-| `npm run test:e2e` | Playwright end-to-end tests against the production build on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
+| `npm run test:e2e` | Playwright end-to-end tests against the standalone production server (`.next/standalone/server.js`, as in Docker) on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations |
 | `npm run db:seed` / `db:reset` | Demo data / reset the database |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
@@ -228,7 +229,7 @@ To review the product with a fuller community around an existing account, run `n
 - **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access and profile images.
 - **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility (axe).
 
-Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against a production build, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups.
+Create the `collab_hub_test` and `collab_hub_e2e` databases once (owned by the app user); the test runners apply migrations automatically. End-to-end tests run against the standalone build that ships in the Docker image, where the real rate limits apply; the e2e helpers reset only the signup counter in the e2e database between signups.
 
 ---
 

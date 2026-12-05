@@ -3,7 +3,7 @@
  * dataset. Measures time to first byte and time to the end of the streamed body
  * (Suspense boundaries resolved), signed in with a perf session (seed-large.ts).
  *
- *   npx next start -p 3300   (with DATABASE_URL pointing at collab_hub_perf)
+ *   PORT=3300 npm run start:standalone   (after npm run build, with DATABASE_URL pointing at collab_hub_perf)
  *   npx tsx scripts/perf/measure-http.ts [--base=http://localhost:3300] [--runs=20] [--concurrency=1] [--json=out.json]
  *
  * This is a lightweight stand-in until the k6 suite (M2); numbers are from one laptop
