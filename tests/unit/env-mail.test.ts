@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { mailFromAddress, parseEnv } from "@/server/env";
 
 const base = { DATABASE_URL: "postgresql://x", NODE_ENV: "production", TRUSTED_PROXY_HOPS: "0", TWO_FACTOR_ENCRYPTION_KEY: "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0" } as unknown as NodeJS.ProcessEnv;
-const real = { SMTP_URL: "smtps://u:p@smtp.provider.net:465", MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>" };
+/** A generated-looking HMAC key (built, not written out, so it is obviously a test value). */
+const UNSUB = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 29 + 3) % 256)).toString("base64");
+const real = { SMTP_URL: "smtps://u:p@smtp.provider.net:465", MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>", UNSUBSCRIBE_SECRET: UNSUB, SUPPORT_EMAIL: "support@beehub.app" };
 const make = (extra: Record<string, string>) => ({ ...base, ...extra }) as NodeJS.ProcessEnv;
 
 describe("production mail configuration", () => {
@@ -31,6 +33,19 @@ describe("production mail configuration", () => {
     const dev = { DATABASE_URL: "postgresql://x", NODE_ENV: "development" } as unknown as NodeJS.ProcessEnv;
     expect(parseEnv(dev).MAIL_STORE_BODIES).toBe(false);
     expect(parseEnv({ ...dev, MAIL_STORE_BODIES: "true" }).MAIL_STORE_BODIES).toBe(true);
+  });
+  it("requires UNSUBSCRIBE_SECRET for one-click unsubscribe links, and refuses a weak one", () => {
+    expect(() => parseEnv(make({ ...real, UNSUBSCRIBE_SECRET: "" }))).toThrow(/UNSUBSCRIBE_SECRET must be set/);
+    expect(() => parseEnv(make({ ...real, UNSUBSCRIBE_SECRET: "change-me" }))).toThrow(/UNSUBSCRIBE_SECRET is a placeholder/);
+    expect(() => parseEnv(make({ ...real, UNSUBSCRIBE_SECRET: "Zk4q9Lm2Wp7" }))).toThrow(/UNSUBSCRIBE_SECRET must be at least 32/);
+    expect(parseEnv(make({ MAIL_TRANSPORT: "log" })).UNSUBSCRIBE_SECRET).toBe("");
+  });
+  it("requires a real SUPPORT_EMAIL", () => {
+    expect(parseEnv(make(real)).SUPPORT_EMAIL).toBe("support@beehub.app");
+    expect(() => parseEnv(make({ ...real, SUPPORT_EMAIL: "" }))).toThrow(/SUPPORT_EMAIL must be set in production/);
+    expect(() => parseEnv(make({ ...real, SUPPORT_EMAIL: "support@collabhub.local" }))).toThrow(/SUPPORT_EMAIL must be set in production/);
+    expect(() => parseEnv(make({ ...real, SUPPORT_EMAIL: "not an address" }))).toThrow(/SUPPORT_EMAIL must be an email address/);
+    expect(parseEnv(make({ MAIL_TRANSPORT: "log" })).SUPPORT_EMAIL).toBe("support@collabhub.local");
   });
   it("is exempt during next build", () => {
     expect(() => parseEnv(make({ NEXT_PHASE: "phase-production-build" }))).not.toThrow();

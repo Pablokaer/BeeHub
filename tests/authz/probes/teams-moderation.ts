@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import sharp from "sharp";
 import { NextRequest } from "next/server";
 import { db } from "@/server/db";
-import { env } from "@/server/env";
+import { env, originOf } from "@/server/env";
 import { cancelPartnershipRequest, endPartnership, requestPartnership, respondToPartnership, type EntityRef } from "@/server/partnerships";
 import { cancelInvitation, inviteToOrganization, listMyInvitations, respondToInvitation } from "@/server/invitations";
 import { getOrganizationForManage, getOrganizationPage } from "@/server/organizations";
@@ -29,8 +29,14 @@ import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as healthLiveRoute } from "@/app/api/health/live/route";
 import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import { POST as clientErrorsRoute } from "@/app/api/client-errors/route";
+import { POST as cspReportRoute } from "@/app/api/csp-report/route";
+import sitemap from "@/app/sitemap";
+import { getPublicOpportunityCard, getPublicProjectCard } from "@/server/seo";
 import { POST as emailEventsRoute } from "@/app/api/webhooks/email-events/route";
 import { POST as emailProviderRoute } from "@/app/api/webhooks/email-events/[provider]/route";
+import { POST as unsubscribeRoute } from "@/app/api/email/unsubscribe/route";
+import { createUnsubscribeToken } from "@/server/mail/unsubscribe-token";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, mkOpportunity, mkOrg, mkPost, mkProject, mkUser, uniq, who, type OrgLadder, type U } from "../world";
 import { same, type ProbeTable } from "./types";
@@ -363,6 +369,20 @@ async function checkCron(k: string) {
   else expect((await routeAs(k, () => cronCall("Bearer "))).status, "secret unset").toBe(403);
 }
 
+const clientErrorCall = (origin: string) =>
+  clientErrorsRoute(
+    new NextRequest("http://localhost/api/client-errors", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "error", name: "Error", message: "authz probe" }),
+    }),
+  );
+
+async function checkClientErrors(k: string) {
+  expect((await routeAs(k, () => clientErrorCall(originOf(env().APP_URL)!))).status, "same-origin report").toBe(204);
+  expect((await routeAs(k, () => clientErrorCall("https://evil.example"))).status, "cross-origin report").toBe(403);
+}
+
 /** Bounce/complaint webhooks: a session is no credential, and missing or forged credentials suppress nothing. */
 async function checkEmailWebhooks(k: string) {
   const target = `${uniq("victim")}@x.test`;
@@ -391,6 +411,26 @@ async function checkEmailWebhooks(k: string) {
   expect(await db.emailSuppression.count({ where: { address: target } })).toBe(0);
 }
 
+const unsubscribeCall = (token?: string) =>
+  unsubscribeRoute(new NextRequest(`http://localhost/api/email/unsubscribe${token ? `?token=${encodeURIComponent(token)}` : ""}`, { method: "POST", body: "List-Unsubscribe=One-Click" }));
+
+/** EP-10: the signed token is the only authorization, for its own user and scope; the caller's session changes nothing. */
+async function checkUnsubscribe(k: string) {
+  const owner = await mkUser();
+  const other = await mkUser();
+  for (const u of [owner, other]) {
+    await db.notificationPreference.create({ data: { userId: u.id, type: "NEW_MESSAGE", email: true } });
+  }
+  const emailOn = async (userId: string) => (await db.notificationPreference.findUniqueOrThrow({ where: { userId_type: { userId, type: "NEW_MESSAGE" } } })).email;
+  const token = createUnsubscribeToken(owner.id, "ALL");
+  expect((await routeAs(k, () => unsubscribeCall())).status, "no token").toBe(400);
+  expect((await routeAs(k, () => unsubscribeCall(token.replace(owner.id, other.id)))).status, "token re-pointed at another user").toBe(400);
+  expect(await emailOn(other.id), "the other user is untouched").toBe(true);
+  expect((await routeAs(k, () => unsubscribeCall(token))).status, "valid token").toBe(200);
+  expect(await emailOn(owner.id), "the token's user is unsubscribed").toBe(false);
+  expect(await emailOn(other.id), "only the token's user").toBe(true);
+}
+
 const endpoints: ProbeTable = {
   "EP-01": { run: async (k) => ((await routeAs(k, () => tagsRoute(new NextRequest("http://localhost/api/tags?q=re")))).status === 200 ? "A" : "D") },
   "EP-02": {
@@ -403,7 +443,52 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+  "EP-05": { custom: { ANON: () => checkClientErrors("ANON"), MBR: () => checkClientErrors("MBR") } },
+  // Public by design, and the same for everyone: "A" when the public project is listed and the private one
+  // is not, even for the private project's own owner.
+  "EP-06": {
+    run: async (k) => {
+      const pub = await mkProject();
+      const priv = await mkProject({ visibility: "PRIVATE" });
+      await signIn(k === "ANON" ? null : priv.OWN);
+      try {
+        const urls = (await sitemap()).map((e) => e.url);
+        const has = (slug: string) => urls.some((u) => u.endsWith(`/p/${slug}`));
+        return has(pub.project.slug) && !has(priv.project.slug) ? "A" : "D";
+      } finally {
+        jar.clear();
+      }
+    },
+  },
+  "EP-07": {
+    run: async (k) => {
+      const pub = await mkProject();
+      const priv = await mkProject({ visibility: "PRIVATE" });
+      const open = await mkOpportunity({ createdById: pub.OWN.id, projectId: pub.project.id });
+      const hidden = await mkOpportunity({ createdById: priv.OWN.id, projectId: priv.project.id });
+      await signIn(k === "ANON" ? null : priv.OWN);
+      try {
+        const shown = !!(await getPublicProjectCard(pub.project.slug)) && !!(await getPublicOpportunityCard(open.id));
+        const leaked = !!(await getPublicProjectCard(priv.project.slug)) || !!(await getPublicOpportunityCard(hidden.id));
+        return shown && !leaked ? "A" : "D";
+      } finally {
+        jar.clear();
+      }
+    },
+  },
+  "EP-08": {
+    run: async (k) => {
+      await db.rateLimit.deleteMany({ where: { key: { startsWith: "cspReport" } } });
+      const req = new NextRequest("http://localhost/api/csp-report", {
+        method: "POST",
+        headers: { "content-type": "application/csp-report" },
+        body: JSON.stringify({ "csp-report": { "document-uri": "http://localhost/feed", "blocked-uri": "inline", "violated-directive": "script-src" } }),
+      });
+      return (await routeAs(k, () => cspReportRoute(req))).status === 204 ? "A" : "D";
+    },
+  },
   "EP-09": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },
+  "EP-10": { custom: { ANON: () => checkUnsubscribe("ANON"), MBR: () => checkUnsubscribe("MBR") } },
 };
 
 export const teamsModerationProbes: ProbeTable = { ...partnerships, ...invitations, ...moderation, ...media, ...endpoints };

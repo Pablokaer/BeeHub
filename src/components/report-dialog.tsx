@@ -59,12 +59,13 @@ export function ReportDialog({ targetType, targetId, returnFocus, onClose }: { t
   );
 }
 
-export function ReportButton({ targetType, targetId, label = "Report" }: { targetType: ReportTarget; targetId: string; label?: string }) {
+/** `ariaLabel` names the target when the visible label alone wouldn't (e.g. one button per message). */
+export function ReportButton({ targetType, targetId, label = "Report", ariaLabel, className }: { targetType: ReportTarget; targetId: string; label?: string; ariaLabel?: string; className?: string }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button ref={trigger} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-[13px] text-muted hover:text-danger">
+      <button ref={trigger} type="button" aria-haspopup="dialog" aria-label={ariaLabel} onClick={() => setOpen(true)} className={className ?? "inline-flex items-center gap-1 text-[13px] text-muted hover:text-danger"}>
         <Flag className="size-3.5" aria-hidden /> {label}
       </button>
       {open && <ReportDialog targetType={targetType} targetId={targetId} returnFocus={trigger} onClose={() => setOpen(false)} />}

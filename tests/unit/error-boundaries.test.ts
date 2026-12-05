@@ -24,6 +24,17 @@ describe("error boundaries", () => {
     expect(source).not.toMatch(/\breset\b/);
   });
 
+  it.each(boundaries)("%s reports to the client error endpoint, tagged with its boundary", (file) => {
+    const source = readFileSync(file, "utf8");
+    const group = path.basename(path.dirname(file)).match(/^\((.+)\)$/)?.[1];
+    if (group) expect(source).toMatch(new RegExp(`<ErrorFallback[^>]*boundary="${group}"`));
+    else expect(source).toMatch(/reportClientError\(error, \{ kind: "boundary", boundary: "global" \}\)/);
+  });
+
+  it("the shared fallback reports the error it shows", () => {
+    expect(readFileSync(path.resolve(app, "../components/error-fallback.tsx"), "utf8")).toMatch(/reportClientError\(error, \{ kind: "boundary", boundary \}\)/);
+  });
+
   it("global-error shows the digest as the reference", () => {
     expect(readFileSync(path.join(app, "global-error.tsx"), "utf8")).toMatch(/errorDigest\(error\)/);
   });

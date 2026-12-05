@@ -6,7 +6,7 @@ import { Globe, MapPin, Plus, Settings } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { PersonLink } from "@/components/person-link";
 import { personName } from "@/lib/people";
-import { getOrganizationPage } from "@/server/organizations";
+import { canViewOrganization, getOrganizationPage } from "@/server/organizations";
 import { listPostsFor } from "@/server/posts";
 import { hasRank, listPublishIdentities } from "@/server/authz";
 import type { Viewer } from "@/server/auth/types";
@@ -24,6 +24,7 @@ import { FollowButton } from "@/components/follow-button";
 import { PartnershipRequest } from "@/components/partnership-request";
 import { PartnerList } from "@/components/partner-list";
 import { ReportButton } from "@/components/report-dialog";
+import { entityMetadata, excerpt, NOINDEX } from "@/lib/seo";
 
 // Shared by generateMetadata and the page, so the organization loads once per request.
 const loadOrganization = cache(getOrganizationPage);
@@ -31,7 +32,15 @@ const loadOrganization = cache(getOrganizationPage);
 export async function generateMetadata({ params }: PageProps<"/o/[slug]">): Promise<Metadata> {
   const { slug } = await params;
   const data = await loadOrganization(await getViewer(), decodeURIComponent(slug));
-  return { title: data?.org.name ?? "Organization" };
+  if (!data) return { title: "Organization", robots: NOINDEX };
+  const { org } = data;
+  return entityMetadata({
+    title: org.name,
+    description: excerpt(org.tagline) ?? excerpt(org.description) ?? `${org.name} · ${orgTypeLabels[org.type]}`,
+    path: `/o/${encodeURIComponent(org.slug)}`,
+    // Archived and removed organizations are open to their members and staff only.
+    indexable: canViewOrganization(null, org, null),
+  });
 }
 
 export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {

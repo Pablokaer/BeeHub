@@ -1,6 +1,6 @@
 # Observability
 
-How to follow a request through the logs, see latency and error rates, and get alerted when something breaks. Everything here is vendor-neutral: JSON logs on stdout, opt-in OpenTelemetry tracing over OTLP, a Prometheus text endpoint and a pluggable error reporter. Choosing and wiring an error tracker and a metrics/alerting stack is a deployment decision (see [Left to the operator](#left-to-the-operator)).
+How to follow a request through the logs, see latency and error rates, and get alerted when something breaks. Everything here is vendor-neutral: JSON logs on stdout, opt-in OpenTelemetry tracing over OTLP, a Prometheus text endpoint and a pluggable error reporter (built-in log/OpenTelemetry adapter, browser errors included). Choosing and wiring an error tracker and a metrics/alerting stack is a deployment decision (see [Left to the operator](#left-to-the-operator)).
 
 ## Request ids and log context
 
@@ -24,14 +24,23 @@ In production `err` keeps only the error name (driver and SMTP messages can embe
 
 ## Error reporting
 
-`src/server/observability/reporter.ts` defines the extension point:
+Vendor-neutral: no tracker SDK is installed. `src/server/observability/reporter.ts` defines the interface and the no-op default:
 
 ```ts
 type ErrorReporter = { report(report: ErrorReport): void | Promise<void> };
-setErrorReporter(reporter);
+setErrorReporter(reporter); // null restores the no-op
 ```
 
-The default reporter does nothing, so errors are only logged and counted (`beehub_errors_total`). These failures are reported:
+`installErrorReporter()` (`src/server/observability/reporters.ts`) installs the adapter named by `ERROR_REPORTER`. It runs in `register()` (`src/instrumentation.ts`, after the production environment check and graceful shutdown, before OpenTelemetry) and at the start of `scripts/worker.ts`.
+
+| `ERROR_REPORTER` | Adapter |
+| --- | --- |
+| `otel` (default) | Built in, works out of the box. For each report it writes one `error.reported` log line (through the logger, so the OPS-04 redaction applies again: `source`, `reportedEvent`, `err`, `digest`, `requestId`/`jobId`, `release`, `tags`), records the exception on the active OpenTelemetry span and sets the span status to error (when tracing is on), and counts `beehub_error_reports_total{source,event}` |
+| `none` | The no-op: errors are still logged by their callers and counted in `beehub_errors_total` |
+
+An unknown name logs `error_reporter.unknown` and falls back to `otel`; a factory that throws logs `error_reporter.install_failed` and keeps `otel`, so a broken tracker setup never stops the process from starting. Every report is counted in `beehub_errors_total{source}` whichever adapter is installed.
+
+These failures are reported:
 
 | Source | Event | Where |
 | --- | --- | --- |
@@ -40,34 +49,54 @@ The default reporter does nothing, so errors are only logged and counted (`beehu
 | `render`, `api`, `action` | `request.unhandled` | `onRequestError`: errors Next.js caught itself (rendering, handlers without `handleApi`) |
 | `job` | `job.failed`, `job.dead`, `job.dead_hook_failed`, `jobs.inline_failed` | job runner (each failed attempt and the final one, including a lock that expired) |
 | `scheduler` | `job.failed`, `job.dead` (tag `task`), `scheduled_task.lock_lost` | `scheduled-task` jobs and the advisory lock heartbeat |
-| `worker` | `worker.loop_failed`, `worker.crashed` | `scripts/worker.ts` |
+| `worker` | `worker.loop_failed`, `worker.crashed`, `worker.uncaught_exception`, `worker.unhandled_rejection` | `scripts/worker.ts` (the last two exit with code 1 after reporting, as Node.js does by default) |
+| `client` | `client.error` (tags `kind`: `error`, `unhandledrejection` or `boundary`; `boundary`; `section`) | the browser, through `POST /api/client-errors` |
 
 Domain errors (`AppError`: validation, not found, forbidden, rate limited) are expected outcomes and are not reported.
 
-**Scrubbing (OPS-04).** A report holds the error's name, its message and stack with URLs, email addresses and `token=`/`password=`/`secret=` parameters replaced (`redactSecrets`, the same filter as `Job.lastError`), the Next.js `digest`, the `requestId` or `jobId`, and short primitive tags (method, route pattern such as `/(site)/u/[username]` but never the concrete path, job type, attempt, task name). It never includes headers, cookies, request bodies, job payloads or user records. Keep it that way in an adapter: do not attach the request or the current user.
+**Scrubbing (OPS-04).** A report holds the error's name, its message and stack passed through the log scrubber (`scrubText`, `src/server/security/log-redact.ts`: URLs, plain and percent-encoded email addresses, `token`/`password`/`secret`/`code`/`key`/`sig` parameters, bearer tokens, JWTs and public IP addresses replaced), the Next.js `digest`, the `requestId` or `jobId`, the `release` and short primitive tags (method, route pattern such as `/(site)/u/[username]` but never the concrete path, job type, attempt, task name). It never includes headers, cookies, request bodies, job payloads or user records. Keep it that way in an adapter: do not attach the request or the current user.
+
+**Release.** Set `APP_RELEASE` (for example the git SHA of the build) and every report carries it as `release`. Values other than letters, digits and `. _ + -` (up to 64) are ignored.
+
+### Browser errors
+
+`src/instrumentation-client.ts` runs before hydration and listens for `error` and `unhandledrejection`; the error boundaries (`src/app/(app)/error.tsx`, `src/app/global-error.tsx`) report what they catch. Both go through `reportClientError` (`src/lib/client-errors.ts`), which:
+
+- sends only the error's name, message (500 characters) and stack (4,000), the `digest` of a server error, the first segment of the path (`/u`, never `/u/janedoe`) and the boundary name. No cookies, user id, query string, page title, form values or DOM content;
+- removes this site's origin from stacks (file names stay as `/_next/static/...`), strips query strings and fragments after paths, and replaces other URLs, email addresses and token-like parameters before anything leaves the browser;
+- ignores errors from scripts of other origins (browser extensions, opaque "Script error.");
+- sends each distinct error once, at most 10 per page load, with `fetch(..., { keepalive: true, credentials: "same-origin" })`.
+
+`POST /api/client-errors` (`src/app/api/client-errors/route.ts`, authz matrix EP-05) accepts reports from anyone, signed in or not, but only from the site itself: the `Origin` must be `APP_URL` or one of `ALLOWED_ORIGINS` (`assertSameOrigin`), a `Sec-Fetch-Site` other than `same-origin` is refused, and the body must be `application/json` of at most 8 KB (413 beyond). The schema (`src/server/observability/client-errors.ts`) drops unknown fields; the report is logged as `client.error`, scrubbed again on the server and handed to the reporter. It is rate-limited per client address (`clientError`, 30 per 10 minutes, keyed by a hash of the address) when `TRUSTED_PROXY_HOPS` identifies it, otherwise against one site-wide budget (`clientErrorGlobal`, 300 per 10 minutes). The answer is 204. It needs no CSP change: the request is same-origin (`connect-src 'self'`) and the instrumentation is a bundled script, not an inline one. A client outside a browser can forge `Origin`, so treat browser reports as untrusted signals, not evidence.
+
+A server error caught by an error boundary is reported twice: once on the server (`request.unhandled`, with the real message) and once from the browser (`client.error`, with Next.js's generic message). The `digest` links the two, and is the reference the user sees.
 
 ### Plugging in an error tracker
 
-Pick a tracker, install its Node SDK, and install an adapter in both processes. For example with Sentry (`npm install @sentry/node`, not installed by default):
+Add an adapter to `ERROR_REPORTERS` in `src/server/observability/reporters.ts` and select it with `ERROR_REPORTER`. No other file changes: both processes install it, and browser errors reach it through `/api/client-errors`. For example with Sentry (`npm install @sentry/node`; not installed by default):
 
 ```ts
-// src/instrumentation.ts
-export async function register() {
-  if (process.env.NEXT_RUNTIME !== "nodejs" || !process.env.SENTRY_DSN) return;
-  const Sentry = await import("@sentry/node");
-  const { setErrorReporter } = await import("./server/observability/reporter");
-  // sendDefaultPii stays false; the report is already scrubbed.
-  Sentry.init({ dsn: process.env.SENTRY_DSN, sendDefaultPii: false });
-  setErrorReporter({
-    report: (r) => {
-      const err = Object.assign(new Error(r.error.message), { name: r.error.name, stack: r.error.stack });
-      Sentry.captureException(err, { tags: { source: r.source, event: r.event, ...r.tags }, extra: { requestId: r.requestId, jobId: r.jobId, digest: r.error.digest } });
-    },
-  });
-}
+// src/server/observability/reporters.ts
+export const ERROR_REPORTERS: Record<string, () => ErrorReporter | Promise<ErrorReporter>> = {
+  otel: () => otelLogReporter,
+  none: () => noopReporter,
+  sentry: async () => {
+    if (!process.env.SENTRY_DSN) throw new Error("ERROR_REPORTER=sentry needs SENTRY_DSN");
+    const Sentry = await import("@sentry/node");
+    // sendDefaultPii stays false; the report is already scrubbed.
+    Sentry.init({ dsn: process.env.SENTRY_DSN, release: process.env.APP_RELEASE, sendDefaultPii: false });
+    return {
+      report: (r) => {
+        otelLogReporter.report(r); // keep the log line, span event and counter
+        const err = Object.assign(new Error(r.error.message), { name: r.error.name, stack: r.error.stack });
+        Sentry.captureException(err, { tags: { source: r.source, event: r.event, ...r.tags }, extra: { requestId: r.requestId, jobId: r.jobId, digest: r.error.digest } });
+      },
+    };
+  },
+};
 ```
 
-Do the same at the top of `scripts/worker.ts` (without the `NEXT_RUNTIME` check). A reporter should queue and return quickly: request handlers await it. `reportError` never throws, even if the reporter does.
+Then set `ERROR_REPORTER=sentry` and `SENTRY_DSN` in both the app and the worker, and add `SENTRY_DSN` to `src/server/env.ts` and `.env.example` (and the tracker to `PROCESSORS.logging` in `src/lib/legal.ts`). Browser errors need no browser SDK and no CSP change, since they still go to `/api/client-errors`. If a factory throws (here: no DSN), the built-in adapter stays installed. A reporter should queue and return quickly: request handlers await it. `reportError` never throws, even if the reporter does.
 
 ## Metrics
 
@@ -78,6 +107,7 @@ Do the same at the top of `scripts/worker.ts` (without the `NEXT_RUNTIME` check)
 | `beehub_requests_total` | counter | `kind` (`api`, `action`), `outcome` (`ok`, `client_error`, `server_error`) | Route handler (`handleApi`) and server action (`runAction`) calls |
 | `beehub_request_duration_seconds` | histogram | `kind` | Their duration |
 | `beehub_errors_total` | counter | `source` | Errors handed to the reporter (see the table above) |
+| `beehub_error_reports_total` | counter | `source`, `event` | Reports delivered by the built-in `otel` adapter |
 | `beehub_jobs_total` | counter | `type`, `outcome` (`done`, `failed`, `dead`) | Jobs run by this process |
 | `beehub_job_duration_seconds` | histogram | `type` | Their duration |
 | `beehub_db_query_duration_seconds` | histogram | | Every Prisma query (Prisma query events; only while `METRICS_TOKEN` is set) |
@@ -86,6 +116,7 @@ Do the same at the top of `scripts/worker.ts` (without the `NEXT_RUNTIME` check)
 | `beehub_scheduled_task_last_success_timestamp_seconds` | gauge | `task` | Last successful run of each scheduled task (0 when none in the 7-day `DONE` retention) |
 | `beehub_scheduled_task_interval_seconds` | gauge | `task` | Each task's interval |
 | `beehub_db_up` | gauge | | 1 when the endpoint could read the database |
+| `beehub_csp_violations_total` | counter | `directive` (known CSP directives, else `other`), `disposition` (`enforce`, `report`) | Content Security Policy violations reported by browsers to `POST /api/csp-report`; each one is also logged as `csp.violation` with the blocked host and route pattern. Rate-limited reports are not counted |
 
 Notes:
 
@@ -135,39 +166,43 @@ groups:
         expr: sum(rate(beehub_requests_total{outcome="server_error"}[5m])) / sum(rate(beehub_requests_total[5m])) > 0.02
         for: 10m
         labels: { severity: page }
-        annotations: { summary: "More than 2% of route handler and action calls fail with a server error" }
+        annotations: { summary: "More than 2% of route handler and action calls fail with a server error", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#first-hour-checklist" }
       - alert: BeehubUnhandledErrors
         expr: sum(increase(beehub_errors_total[10m])) > 10
         labels: { severity: ticket }
-        annotations: { summary: "Unhandled errors are being reported; check the error tracker and logs (filter on requestId/jobId)" }
+        annotations: { summary: "Unhandled errors are being reported; check the error tracker and logs (filter on requestId/jobId)", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubSlowRequests
         expr: histogram_quantile(0.95, sum by (le) (rate(beehub_request_duration_seconds_bucket[5m]))) > 1
         for: 10m
         labels: { severity: ticket }
-        annotations: { summary: "p95 latency of route handlers and actions is above 1 s" }
+        annotations: { summary: "p95 latency of route handlers and actions is above 1 s", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubSlowDatabase
         expr: histogram_quantile(0.95, sum by (le) (rate(beehub_db_query_duration_seconds_bucket[5m]))) > 0.25
         for: 10m
         labels: { severity: ticket }
+        annotations: { summary: "p95 database query time is above 250 ms", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubDeadJobs
         expr: delta(max(beehub_jobs{status="DEAD"})[15m:1m]) > 0
         labels: { severity: ticket }
-        annotations: { summary: "Jobs ran out of attempts; see /moderation?tab=jobs" }
+        annotations: { summary: "Jobs ran out of attempts; see /moderation?tab=jobs", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubQueueStalled
         expr: max(beehub_jobs_oldest_due_seconds) > 300
         for: 5m
         labels: { severity: page }
-        annotations: { summary: "Due jobs have waited more than 5 minutes: is the worker (or the run-jobs cron) running?" }
+        annotations: { summary: "Due jobs have waited more than 5 minutes: is the worker (or the run-jobs cron) running?", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#first-hour-checklist" }
       - alert: BeehubScheduledTaskStale
         expr: (time() - max by (task) (beehub_scheduled_task_last_success_timestamp_seconds)) > 2 * max by (task) (beehub_scheduled_task_interval_seconds) + 600
         for: 15m
         labels: { severity: ticket }
-        annotations: { summary: "Scheduled task {{ $labels.task }} has not succeeded for two intervals" }
+        annotations: { summary: "Scheduled task {{ $labels.task }} has not succeeded for two intervals", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#severity-levels" }
       - alert: BeehubDown
         expr: up{job="beehub"} == 0 or min(beehub_db_up) == 0
         for: 2m
         labels: { severity: page }
+        annotations: { summary: "The app is not scraped or cannot reach the database", runbook_url: "https://github.com/Pablokaer/BeeHub/blob/main/docs/ops/incident-response.md#first-hour-checklist" }
 ```
+
+Every rule carries a `runbook_url` pointing at the [incident response runbook](ops/incident-response.md), which maps `page` alerts to SEV-2 and `ticket` alerts to SEV-3 and holds the first-hour checklist, escalation and communication plan; if you fork or self-host the docs, point the URLs at your copy.
 
 `BeehubScheduledTaskStale` fires right after a first deployment for a daily task that has not run yet; silence it for the first day. Uptime monitoring of `/api/health` from outside the network complements `BeehubDown`.
 
@@ -189,7 +224,7 @@ Any OTLP backend works (an OpenTelemetry Collector in front of Tempo or Jaeger, 
 ## Left to the operator
 
 - To trace, run an OTLP collector (with the query-string scrubbing above) or pick a hosted backend and set `OTEL_EXPORTER_OTLP_ENDPOINT` (and headers, sampler).
-- Choose an error tracker (Sentry, Bugsnag, a self-hosted one), install its SDK and the adapter above, and set its DSN.
+- Alert on `error.reported` log lines or `beehub_errors_total` (built-in adapter), or choose an error tracker (Sentry, Bugsnag, a self-hosted one): add its adapter as shown above, set `ERROR_REPORTER` and its DSN. Set `APP_RELEASE` to the build's git SHA.
 - Run Prometheus (or a compatible agent: Grafana Agent, VictoriaMetrics, Datadog's OpenMetrics check), set `METRICS_TOKEN`, and keep `/api/metrics` off the public internet if possible (allow only the scraper at the reverse proxy).
-- Import the dashboard and alert rules, and route alerts (`page` to on-call, `ticket` to the team's queue).
+- Import the dashboard and alert rules, and route alerts (`page` to on-call, `ticket` to the team's queue). Escalation beyond the first responder follows the [incident response runbook](ops/incident-response.md#roles).
 - Ship stdout logs to a log store that can filter on JSON fields (`requestId`, `jobId`, `event`).

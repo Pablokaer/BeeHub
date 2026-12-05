@@ -322,7 +322,9 @@ Since #51 (SEC-06, F-01) an organization owns its projects. `P-ADM` / `P-OWN` ar
 | MSG-05 | Send message | 401 | A (UNV: V) | N | D | N | `actions/social.ts:179`; `messaging.ts:77-80` |
 | MSG-06 | Existing conversation after recipient switches to `CONNECTIONS` | — | A | — | D | — | `messaging.ts:34-35` (by design) |
 | MSG-07 | Open a conversation whose other participant deleted their account | — | A (read-only) | N | — | — | `messaging.ts:162-173` (`other: null`, `canSend: false`); `sendMessage :111` — F-13 resolved |
-| MSG-08 | Report a message | 401 | A | N | A | N | `src/server/moderation.ts:25-29` (participants only, staff included) |
+| MSG-08 | Report a received message (thread: flag button on each received message) | 401 | A | N | A | N | `src/server/moderation.ts:54-58` (participants only, staff included; a missing id and someone else's message answer alike); UI `src/app/(app)/messages/[id]/thread.tsx` |
+| MSG-09 | Report a message one sent | 401 | D | N | D | N | `moderation.ts:63-71` (`isOwnMessage`, checked after existence so it reveals nothing) |
+| MSG-10 | Block the other participant from the thread (header menu) | 401 | A | N | A | N | `actions/social.ts:110 (blockInConversationAction)`; `messaging.ts:205 (blockConversationMember)`: participant check first, then `blockUser` (staff targets D, see BLK-01); the thread then re-renders closed |
 
 ## 13. Notification (`NTF`)
 
@@ -371,7 +373,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 
 | ID | Action | ANON | MBR | MOD | ADM | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- |
-| MOD-01 | File a report (any target type; MESSAGE only by participants; not on self) | 401 | A (UNV: A) | A | A | `actions/social.ts:213`; `moderation.ts:21-34` |
+| MOD-01 | File a report (any target type; MESSAGE only by participants, and only messages they received; not on self) | 401 | A (UNV: A) | A | A | `actions/social.ts:213`; `moderation.ts:21-34` |
 | MOD-02 | Report a private project the reporter can't see (existence probe) | 401 | N (same error as a missing id) | A | A | `moderation.ts` `targetExists` — F-23 (fixed) |
 | MOD-03 | Open `/moderation`, list reports with previews | 401 | N | A | A | `src/app/(app)/moderation/page.tsx:19-20`; `moderation.ts:75-76` |
 | MOD-04 | Resolve report: dismiss / remove content / restore (not reports that involve the moderator) | 401 | D | A | A | `actions/social.ts:221`; `moderation.ts (resolveReport, assertNotInvolved)` |
@@ -391,7 +393,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 
 | ID | Action | ANON | MBR | Uploader | Enforced at |
 | --- | --- | --- | --- | --- | --- |
-| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: A) | — | `src/app/api/uploads/route.ts:13-14`; `src/server/http.ts:26-35`; `uploads.ts:34-71` |
+| MED-01 | Upload (`POST /api/uploads`, same-origin) | 401 | A (UNV: V) | — | `src/app/api/uploads/route.ts:14-16 (requireVerifiedViewer, readFormDataWithLimit)`; `src/server/http.ts`; `uploads.ts` |
 | MED-02 | Reference a key in profile/org/project/post/gallery | — | D (not own) | A | `uploads.ts:74-83`; callers `profiles.ts:125`, `organizations.ts:19,58`, `projects.ts:40,76,187`, `posts.ts:151` |
 | MED-03 | Fetch `/api/media/<key>` of an image in a PRIVATE project's gallery | N | N | A | `src/app/api/media/[...key]/route.ts:6-8` → `src/server/media-access.ts (canReadMedia)`: owner, or an image attached to something the viewer can see |
 
@@ -410,7 +412,12 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status, plus the build version on a ready answer) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
+| EP-05 | `POST /api/client-errors` (browser error reports: kind, name, message, stack, digest, site section) | A only if same-origin (D otherwise) | same | `src/app/api/client-errors/route.ts:17-20` (`assertSameOrigin`, `Sec-Fetch-Site`, JSON only); 8 KB cap, schema and scrubbing in `src/server/observability/client-errors.ts`; rate limit `clientError` per hashed address (site-wide `clientErrorGlobal` without a trusted proxy) |
+| EP-06 | `GET /sitemap.xml` (the same public list for every viewer: PUBLIC searchable ACTIVE members, PUBLIC ACTIVE projects, ACTIVE orgs, publicly listed opportunities; a team member's private project stays out) | A | A | `src/server/seo.ts (listSitemapEntries)`; route `src/app/sitemap.ts` (public by design) |
+| EP-07 | `GET /p/<slug>/opengraph-image`, `/opportunities/<id>/opengraph-image` (share card of a public project or listed opportunity; the generic site card for anything else, whoever asks) | A | A | `src/server/seo.ts (getPublicProjectCard, getPublicOpportunityCard)`; routes `src/app/(app)/p/[slug]/opengraph-image.tsx`, `src/app/(app)/opportunities/[id]/opengraph-image.tsx` |
+| EP-08 | `POST /api/csp-report` (browser CSP violation reports; logs a scrubbed summary, increments a counter) | A | A | `src/app/api/csp-report/route.ts` → `src/server/csp-reports.ts` (public by design: no cookie read, rate-limited per client address, 16 KB body cap) |
 | EP-09 | `POST /api/webhooks/email-events` and `/api/webhooks/email-events/<provider>` (bounce and complaint suppression) | D unless the endpoint's credential: `Bearer EMAIL_WEBHOOK_SECRET`, basic-auth password `EMAIL_WEBHOOK_SECRET` (postmark) or a fresh `EMAIL_WEBHOOK_SIGNING_SECRET` signature (resend); D when unset | same | `src/app/api/webhooks/email-events/route.ts`; `src/app/api/webhooks/email-events/[provider]/route.ts` → `src/server/mail/webhook-adapters.ts` (verifiers) |
+| EP-10 | `POST /api/email/unsubscribe?token=` (RFC 8058 one-click unsubscribe; also the `/unsubscribe` page's button) | A only with a valid signed token, and only for the token's user and scope (D otherwise); no session or origin check by design | same (a session never widens it) | `src/app/api/email/unsubscribe/route.ts`; `src/server/mail/unsubscribe.ts (unsubscribeWithToken)`; token: `src/server/mail/unsubscribe-token.ts` |
 
 ---
 
@@ -725,6 +732,7 @@ Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `te
 | MSG-01, MSG-02 | `networking.test.ts:21-27`; `collaboration.test.ts:162-168` |
 | MSG-04 | `networking.test.ts:34-40` |
 | MSG-05 (BLK) | `networking.test.ts:42-44` |
+| MSG-08, MSG-09, MSG-10 | `moderation.test.ts` (message reports); `networking.test.ts` (block from the thread); `tests/e2e/messages-safety.spec.ts` |
 | NTF-01, NTF-03 | `networking.test.ts:61,70` |
 | AUTH-05, AUTH-21 | `networking.test.ts:55-75` |
 | MOD-01, MOD-04 | `social.test.ts:143-153` |
@@ -743,7 +751,7 @@ POST-01 (ANON/BLK cells), POST-02, POST-03, POST-04, POST-05, POST-07 (org/proje
 CMT-03, CMT-05;
 FOL-05;
 BLK-02, BLK-03, BLK-04;
-MSG-03, MSG-06, MSG-07, MSG-08;
+MSG-03, MSG-06, MSG-07;
 NTF-02, NTF-04, NTF-05, NTF-06;
 PSH-02, PSH-03, PSH-04, PSH-06, PSH-07, PSH-08, PSH-09;
 INV-01 (blocked/inactive invitee), INV-03, INV-04, INV-06, INV-07;

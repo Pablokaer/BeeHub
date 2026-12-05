@@ -11,6 +11,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { ListSkeleton } from "@/components/ui/misc";
 import { ConversationList } from "../conversation-list";
 import { Thread } from "./thread";
+import { ConversationMenu } from "./conversation-menu";
 
 // Shared by generateMetadata and the page, so the conversation loads (and is marked read) once per request.
 const loadConversation = cache((viewer: Viewer, id: string) =>
@@ -35,6 +36,11 @@ export default async function ConversationPage({ params }: PageProps<"/messages/
   const other = conv.other;
   const name = otherMemberName(other);
   const deleted = !other || other.status === "DELETED";
+  const closedNotice = deleted
+    ? "This account has been deleted. You can't reply to this conversation."
+    : conv.blockedByViewer
+      ? `You blocked ${name}. Unblock them in Settings to message again.`
+      : undefined;
   return (
     <div className="mx-auto max-w-5xl">
       <h1 className="sr-only">Conversation with {name}</h1>
@@ -60,13 +66,16 @@ export default async function ConversationPage({ params }: PageProps<"/messages/
               )}
               {other?.profile?.headline && <p className="truncate text-xs text-muted">{other.profile.headline}</p>}
             </div>
+            {other && !deleted && (
+              <ConversationMenu conversationId={conv.id} otherId={other.id} name={name} canReport={other.status === "ACTIVE"} canBlock={conv.canBlock} />
+            )}
           </header>
           <Thread
             conversationId={conv.id}
             viewerId={viewer.id}
             otherName={name}
             canSend={conv.canSend && viewer.emailVerified}
-            closedNotice={deleted ? "This account has been deleted. You can't reply to this conversation." : undefined}
+            closedNotice={closedNotice}
             otherLastReadAt={conv.otherLastReadAt?.toISOString() ?? null}
             initial={conv.messages.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() }))}
           />
