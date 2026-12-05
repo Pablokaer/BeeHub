@@ -31,7 +31,7 @@ const PASSWORD = "collab-demo-2026";
 type P = Parameters<typeof updateProfile>[1];
 
 async function person(username: string, displayName: string, profile: Partial<P>, role: "USER" | "MODERATOR" | "ADMIN" = "USER"): Promise<Actor> {
-  const u = await signup({ displayName, username, email: `${username}@demo.collabhub.local`, password: PASSWORD }, { ip: `seed-${username}` });
+  const u = await signup({ ageConfirmed: true, displayName, username, email: `${username}@demo.collabhub.local`, password: PASSWORD }, { ip: `seed-${username}` });
   if (!u) throw new Error(`${username} already exists: reset the database before seeding`);
   await db.user.update({ where: { id: u.id }, data: { emailVerifiedAt: new Date(), role } });
   const actor: Actor = { id: u.id, username, role, status: "ACTIVE", emailVerified: true };
