@@ -92,6 +92,18 @@ export async function assertOrgPermission(actor: Actor, organizationId: string, 
   return role!;
 }
 
+/**
+ * Like assertOrgPermission, but also rejects ARCHIVED organizations. Use it where the
+ * organization would gain something new (a project, an application sent on its behalf);
+ * managing an archived organization (editing, restoring it) still uses assertOrgPermission.
+ */
+export async function assertActiveOrgPermission(actor: Actor, organizationId: string, perm: OrgPermission, tx: Tx = db) {
+  const role = await assertOrgPermission(actor, organizationId, perm, tx);
+  const org = await tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { status: true } });
+  if (org.status !== "ACTIVE") throw new ValidationError("That organization is archived.");
+  return role;
+}
+
 /** Whether `actor` may change a member with `targetRole` to `newRole`. */
 export function canManageMember(actorRole: MemberRole, targetRole: MemberRole, newRole?: MemberRole) {
   if (actorRole === "OWNER") return true;
