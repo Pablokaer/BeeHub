@@ -203,7 +203,7 @@ Fill in every value; the comments in each file say what it needs. The essentials
 
 - `IMAGE_REPO=ghcr.io/<owner>/beehub` (lower case), `DOMAIN`, `ACME_EMAIL`, and `APP_URL=https://<DOMAIN>`.
 - `DATABASE_URL` uses the **app** role; `.env.migrate` holds `MIGRATION_DATABASE_URL` for the **migration** role. Bundled: host `db`, port `5432`, database `collab_hub`, with the passwords from `.env.postgres`.
-- `TRUSTED_PROXY_HOPS=1` (Caddy). `TWO_FACTOR_ENCRYPTION_KEY`: keep a copy in your password manager; losing it voids every 2FA enrolment.
+- `TRUSTED_PROXY_HOPS=1` (Caddy). `TWO_FACTOR_ENCRYPTION_KEY`: keep a copy in your password manager; losing it voids every 2FA enrolment. Leave `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` empty; it is only for [rotating the key](../PRODUCTION.md#rotating-two_factor_encryption_key).
 - `SMTP_URL` and `MAIL_FROM` from your e-mail provider ([Production email](../../README.md#production-email)).
 - `CSP_REPORT_ONLY=true` for the first deploy only ([README](../../README.md#environment-variables), "Rolling out the Content Security Policy").
 - Never quote values and never put a `$` in one (URL-encode it as `%24`): Compose and `docker run --env-file` read the same file differently otherwise.
@@ -260,18 +260,15 @@ Without `VPS_HOST` the step prints a notice and does nothing. The SSH step uses 
 
 ## 9. Create the first admin
 
-Sign up on the site with the operator's address and verify it. Then promote it once with `admin:bootstrap` (PR #169); it refuses once any admin exists, writes the change to the audit log and signs the account out. The worker image is a bundle without the sources or `tsx`, so run the script from a checkout of the **deployed commit** in a throwaway Node container on the stack's network, with the app's environment:
+Sign up on the site with the operator's address and verify it. Then promote it once with the admin bootstrap (`scripts/admin/bootstrap.ts`, `npm run admin:bootstrap` in development); it refuses once any admin exists, writes the change to the audit log and signs the account out. The worker image has no sources or `tsx`, but ships the script bundled as `dist/admin-bootstrap.cjs` (`scripts/build-worker.mjs`), so run it as a one-off container of the **deployed** worker image, with the app's environment (`.env.production`, the app role, never the migration role):
 
 ```bash
-cd ~ && git clone https://github.com/<owner>/BeeHub.git beehub-src && cd beehub-src
-git checkout "$(cat /opt/beehub/state/current-tag | sed 's/^sha-//')"
-docker run --rm -it --network beehub --env-file /opt/beehub/deploy/.env.production \
-  -v "$PWD:/src" -w /src node:22-bookworm-slim \
-  sh -c 'npm ci --include=dev && npm run admin:bootstrap -- you@your-domain'
-cd ~ && rm -rf beehub-src
+cd /opt/beehub
+IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+  run --rm --no-deps worker node --conditions=react-server dist/admin-bootstrap.cjs you@your-domain
 ```
 
-(A private repository needs a read-only token for the clone.) Sign in again, enrol two-factor authentication and appoint further staff on `/moderation/staff`. Never run `npm run db:seed` against production.
+It prints `@<username> is now an ADMIN` and exits 0, or `Refused: ...` and exits 1. Sign in again, enrol two-factor authentication and appoint further staff on `/moderation/staff`. Never run `npm run db:seed` against production.
 
 ## 10. Backups and the restore drill
 

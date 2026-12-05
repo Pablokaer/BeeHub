@@ -87,18 +87,19 @@ describe("otpauth URI", () => {
 describe("secret encryption at rest", () => {
   it("round-trips and binds the ciphertext to its context", () => {
     const sealed = encryptSecret("JBSWY3DPEHPK3PXP", "two-factor:u1");
-    expect(sealed).toMatch(/^v1\./);
+    expect(sealed).toMatch(/^v2\.[A-Za-z0-9_-]{8}\./);
     expect(sealed).not.toContain("JBSWY3DPEHPK3PXP");
     expect(encryptSecret("JBSWY3DPEHPK3PXP", "two-factor:u1")).not.toBe(sealed); // random IV
     expect(decryptSecret(sealed, "two-factor:u1")).toBe("JBSWY3DPEHPK3PXP");
     expect(() => decryptSecret(sealed, "two-factor:u2")).toThrow();
   });
   it("detects tampering", () => {
-    const [v, iv, tag, ct] = encryptSecret("JBSWY3DPEHPK3PXP", "c").split(".");
+    const [v, kid, iv, tag, ct] = encryptSecret("JBSWY3DPEHPK3PXP", "c").split(".");
     const flipped = Buffer.from(ct!, "base64url");
     flipped[0] ^= 1;
-    expect(() => decryptSecret([v, iv, tag, flipped.toString("base64url")].join("."), "c")).toThrow();
-    expect(() => decryptSecret(["v1", iv, tag.slice(0, 8), ct].join("."), "c")).toThrow();
+    expect(() => decryptSecret([v, kid, iv, tag, flipped.toString("base64url")].join("."), "c")).toThrow();
+    expect(() => decryptSecret([v, kid, iv, tag!.slice(0, 8), ct].join("."), "c")).toThrow();
+    expect(() => decryptSecret(["v1", iv, tag!.slice(0, 8), ct].join("."), "c")).toThrow();
     expect(() => decryptSecret("plain-secret", "c")).toThrow(/format/);
   });
 });
