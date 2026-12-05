@@ -83,7 +83,7 @@ export function ImageUpload({
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <label className="inline-flex h-8 cursor-pointer items-center rounded-md border border-line-strong bg-surface px-2.5 text-[13px] font-medium hover:bg-sunken focus-within:ring-2 focus-within:ring-accent/40">
+          <label className="inline-flex h-8 cursor-pointer items-center rounded-md border border-line-strong bg-surface px-2.5 text-[13px] font-medium hover:bg-sunken has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
             {key ? "Replace" : "Upload"}
             <input
               ref={input}

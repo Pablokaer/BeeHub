@@ -59,7 +59,7 @@ export function FilterText({ name, label, defaultValue, placeholder }: { name: s
       <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-ink-2">
         {label}
       </label>
-      <input id={id} name={name} defaultValue={defaultValue} placeholder={placeholder} className="h-10 w-full rounded-lg border border-line-strong bg-surface px-2.5 text-[13px] focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20" />
+      <input id={id} name={name} defaultValue={defaultValue} placeholder={placeholder} className="h-10 w-full rounded-lg border border-line-strong bg-surface px-2.5 text-[13px] focus:border-accent" />
     </div>
   );
 }

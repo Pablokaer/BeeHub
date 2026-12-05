@@ -6,7 +6,7 @@ import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
 import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema, twoFactorCodeSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { authenticate, cancelAccountDeletion, confirmEmailChange, requestPasswordReset, resendVerification, resetPassword, revertEmailChange, signup, verifyEmail } from "@/server/auth/service";
+import { authenticate, cancelAccountDeletion, confirmEmailChange, isNewAccount, requestPasswordReset, resendVerification, resetPassword, revertEmailChange, signup, verifyEmail } from "@/server/auth/service";
 import { completeLoginChallenge, issueLoginChallenge } from "@/server/auth/two-factor";
 import { ValidationError } from "@/server/errors";
 import {
@@ -16,10 +16,10 @@ import {
 export async function signupAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const input = parseForm(signupSchema, formData);
-    const user = await signup(input, await getRequestContext());
-    await startSession(user.id);
-    await setFlash("Welcome! We sent you an email to confirm your address.");
-    redirect("/profile/edit?welcome=1");
+    // The same answer whether or not the address was already registered (no account enumeration): a
+    // new account gets a confirmation link, an existing holder an email saying someone tried to sign up.
+    await signup(input, await getRequestContext());
+    return { ok: true, message: `Check your inbox: we sent an email to ${input.email.trim().toLowerCase()} with the next step.` };
   });
 }
 
@@ -83,7 +83,12 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
 export async function verifyEmailAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const token = String(formData.get("token") ?? "");
-    await verifyEmail(token);
+    const userId = await verifyEmail(token);
+    if (!(await getViewer()) && (await isNewAccount(userId))) {
+      // Just signed up (signup starts no session): sign in, then set up the profile.
+      await setFlash("Email confirmed. Sign in to set up your profile.");
+      redirect(`/login?next=${encodeURIComponent("/profile/edit?welcome=1")}`);
+    }
     await setFlash("Email confirmed. You can now publish, apply and message.");
     redirect((await getViewer()) ? "/feed" : "/login");
   });

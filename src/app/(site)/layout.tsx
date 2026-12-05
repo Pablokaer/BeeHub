@@ -6,7 +6,7 @@ import Link from "next/link";
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="sticky top-0 z-30 border-b border-line-strong bg-canvas">
+      <header className="site-header sticky top-0 z-30 border-b border-line-strong bg-canvas">
         <div className="site-container flex h-20 items-center gap-4">
           <Logo />
           <nav aria-label="Main" className="ml-auto flex items-center gap-1 text-sm">
@@ -25,7 +25,7 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
           </nav>
         </div>
       </header>
-      <main id="main" className="flex-1">
+      <main id="main" tabIndex={-1} className="flex-1">
         {children}
       </main>
       <Footer />

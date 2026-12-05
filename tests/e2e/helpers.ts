@@ -35,8 +35,11 @@ export function account(prefix: string, name: string): TestAccount {
   return { name, username: "", email: `${prefix}-${uid()}@e2e.test`, password: "e2e password long enough" };
 }
 
-/** Signs up through the UI (name, email, password) and confirms the email using the link from the outbox. */
-export async function signUpAndVerify(page: Page, a: TestAccount) {
+/**
+ * Fills in and sends the signup form. The answer is the same whether or not the email is registered
+ * ("check your inbox"), and signing up starts no session.
+ */
+export async function submitSignup(page: Page, a: Pick<TestAccount, "name" | "email" | "password">) {
   // The suite signs up many people from one IP against a production build, where the real
   // limit (5 signups per hour per IP) applies. Reset only that counter, in the e2e database,
   // so the app's limit itself stays untouched.
@@ -46,8 +49,15 @@ export async function signUpAndVerify(page: Page, a: TestAccount) {
   await L(page, "Email").fill(a.email);
   await L(page, "Password").fill(a.password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await page.waitForURL(/\/profile\/edit/);
-  await expect(page.getByRole("heading", { name: "Set up your profile" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
+}
+
+/**
+ * Signs up through the UI (name, email, password), confirms the email using the link from the outbox,
+ * signs in and lands on the profile setup page, then opens the feed.
+ */
+export async function signUpAndVerify(page: Page, a: TestAccount) {
+  await submitSignup(page, a);
   const [user] = await query<{ username: string }>(`SELECT username FROM "User" WHERE email = $1`, [a.email]);
   expect(user?.username, "generated username").toBeTruthy();
   a.username = user!.username;
@@ -64,6 +74,14 @@ export async function signUpAndVerify(page: Page, a: TestAccount) {
   );
   await page.goto(`/verify-email?token=${token}`);
   await page.getByRole("button", { name: "Confirm my email" }).click();
+  // A new account is not signed in yet: sign in, then set up the profile.
+  await page.waitForURL(/\/login\?next=/);
+  await L(page, "Email").fill(a.email);
+  await L(page, "Password").fill(a.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/profile\/edit\?welcome=1/);
+  await expect(page.getByRole("heading", { name: "Set up your profile" })).toBeVisible();
+  await page.goto("/feed");
   await page.waitForURL(/\/feed/);
 }
 

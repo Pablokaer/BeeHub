@@ -47,7 +47,7 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
         }
       />
       <div className="grid items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <aside>
+        <aside aria-label="Filters">
           <FilterPanel action="/opportunities" hidden={{ q: f.q, sort: f.sort !== "recent" ? f.sort : undefined }}>
             <div>
               <p className="mb-1.5 text-[13px] font-medium text-ink-2" id="filter-position-label">
@@ -100,7 +100,7 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
               <label htmlFor="opp-q" className="sr-only">
                 Search opportunities
               </label>
-              <input id="opp-q" name="q" type="search" defaultValue={f.q} placeholder="e.g. frontend developer for AI project" className="h-10 w-full rounded-lg border border-line-strong bg-surface pl-8 pr-3 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20" />
+              <input id="opp-q" name="q" type="search" defaultValue={f.q} placeholder="e.g. frontend developer for AI project" className="h-10 w-full rounded-lg border border-line-strong bg-surface pl-8 pr-3 text-sm focus:border-accent" />
             </div>
             <label htmlFor="opp-sort" className="sr-only">
               Sort

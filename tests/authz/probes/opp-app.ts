@@ -7,7 +7,7 @@ import {
 import { applyToOpportunity, listReceivedApplications, listSentApplications, updateApplicationStatus, withdrawApplication } from "@/server/applications";
 import { searchOpportunities } from "@/server/search";
 import { canMessage } from "@/server/messaging";
-import { setUserTags } from "@/server/tags";
+import { setUserTags, TagUsageChanges } from "@/server/tags";
 import {
   applyAction, createOpportunityAction, setOpportunityStatusAction, updateApplicationStatusAction, updateOpportunityAction, withdrawApplicationAction,
 } from "@/app/actions/opportunities";
@@ -57,10 +57,17 @@ async function inSearch(viewer: U | null, title: string) {
   return (await searchOpportunities(viewer as never, { q: title })).items.some((o) => o.title === title);
 }
 
+/** Sets a user's skills and applies the tag usage deltas, as the services do. */
+async function tagUser(userId: string, skills: string[]) {
+  const u = new TagUsageChanges();
+  await setUserTags(userId, "SKILL", skills, db, u);
+  await u.apply();
+}
+
 /** A candidate whose skills and preferences match an opportunity well enough to be notified. */
 async function matchingCandidate(skills: string[], o: { role?: "USER" | "MODERATOR" } = {}) {
   const u = await mkUser({ role: o.role, profile: { availability: ["OPEN_TO_VOLUNTEER"], preferredCollabs: ["VOLUNTEER"], preferredWorkModes: ["REMOTE"] } });
-  await setUserTags(u.id, "SKILL", skills);
+  await tagUser(u.id, skills);
   return u;
 }
 
@@ -221,7 +228,7 @@ const opp: ProbeTable = withSubjects(OPP_SUBJECTS, {
       const unmatched = await matchingCandidate([uniq("Other")]);
       // Team members (any role) are excluded even when their skills match.
       const teammate = col === "TEAM" ? L.MEM : col === "MGR" ? L.ADM : null;
-      if (teammate) await setUserTags(teammate.id, "SKILL", skills);
+      if (teammate) await tagUser(teammate.id, skills);
       await db.profile.updateMany({ where: { userId: teammate?.id ?? "" }, data: { availability: ["OPEN_TO_VOLUNTEER"], preferredCollabs: ["VOLUNTEER"], preferredWorkModes: ["REMOTE"] } });
       const o = await createOpportunity(L.EDT, oppInput(`project:${L.project.id}`, { skills }), { announce: false });
       await drainJobs(); // matching notifications are sent by the notify-matching-members job
