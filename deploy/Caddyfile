@@ -64,6 +64,24 @@
 		-X-Powered-By
 	}
 
+	# Staging (SITE_INDEXABLE=false in .env.production, passed to this container by the compose file): every
+	# response says noindex and robots.txt disallows everything, whatever the app image does. The app reads the
+	# same variable for its own robots.txt, sitemap and header. Production leaves it unset (true).
+	@noindex vars {env.SITE_INDEXABLE} false
+	header @noindex {
+		X-Robots-Tag "noindex, nofollow"
+		defer
+	}
+	@norobots {
+		vars {env.SITE_INDEXABLE} false
+		path /robots.txt
+	}
+	header @norobots Content-Type "text/plain; charset=utf-8"
+	respond @norobots <<ROBOTS
+		User-agent: *
+		Disallow: /
+		ROBOTS 200
+
 	reverse_proxy web:3000 {
 		# Fail over quickly to an error page while the container restarts, instead of hanging.
 		lb_try_duration 10s
