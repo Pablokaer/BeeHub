@@ -71,6 +71,7 @@ export const USER_FIELDS: Record<string, ExportDecision> = {
   filledOpportunities: { export: "user.filledOpportunities" },
   funnelEvents: { export: "user.funnelEvents[].type" },
   handle: { export: "user.handle.handle" },
+  opportunityMatches: { exclude: "Derived cache: Best match scores recomputed from the exported skills, interests and preferences." },
   twoFactor: { export: "twoFactor.enabledAt" },
   recoveryCodes: { exclude: "Secret: recovery code hashes. Only how many are left is exported (twoFactor.recoveryCodesLeft)." },
 };
@@ -124,5 +125,6 @@ export const MODELS: Record<string, ExportDecision> = {
   EmailOutbox: { export: "emails" },
   EmailSuppression: { export: "emailSuppressions" },
   RateLimit: { exclude: "Not kept about the user: short-lived abuse counters that expire within minutes." },
+  OpportunityMatchScore: { exclude: "Derived cache: Best match scores recomputed from the exported skills, interests and preferences." },
   Job: { exclude: "Not kept about the user: internal work queue; what the jobs produce (emails, notifications) is exported." },
 };

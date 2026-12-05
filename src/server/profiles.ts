@@ -8,6 +8,7 @@ import { ART_CONFLICT_MESSAGE } from "@/lib/validation";
 import { isBlockedEitherWay } from "./authz";
 import { setUserTags, TagUsageChanges } from "./tags";
 import { isProfileComplete, recordFunnelEvent } from "./funnel";
+import { invalidateUserMatchScores } from "./match-scores";
 import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
 import type { Actor, Viewer } from "./auth/types";
@@ -199,6 +200,7 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
     });
     await setUserTags(actor.id, "SKILL", input.skills, tx, tagUsage);
     await setUserTags(actor.id, "INTEREST", input.interests, tx, tagUsage);
+    await invalidateUserMatchScores(actor.id, tx);
   });
   await tagUsage.apply();
   if (isProfileComplete({ ...input, availability })) await recordFunnelEvent(actor.id, "PROFILE_COMPLETED");

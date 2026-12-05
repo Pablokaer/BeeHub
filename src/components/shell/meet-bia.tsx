@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef } from "react";
 import { X } from "lucide-react";
 import { PixelIcon } from "../colmeia/pixel-icon";
+import { returnDialogFocus } from "../ui/dialog-focus";
 
 /**
  * "Meet Bia" opens a small modal about the mascot. Native <dialog>: Escape and the close
@@ -20,7 +21,7 @@ export function MeetBia() {
       <button ref={trigger} type="button" className="cm-queen" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
         <PixelIcon name="crown" size={18} /> Meet Bia, our queen bee
       </button>
-      <dialog ref={dialog} className="cm-dialog" aria-labelledby="meet-bia-title" onClose={() => trigger.current?.focus()}>
+      <dialog ref={dialog} className="cm-dialog" aria-labelledby="meet-bia-title" onClose={(e) => returnDialogFocus(e.currentTarget, trigger.current)}>
         <div className="cm-dialog-head">
           <h2 id="meet-bia-title">Bia</h2>
           <button type="button" onClick={close} aria-label="Close" className="grid size-11 place-items-center hover:bg-sunken">
