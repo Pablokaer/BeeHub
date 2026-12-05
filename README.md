@@ -225,14 +225,14 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string |
 | `APP_URL` | Public base URL (links in emails, metadata) |
-| `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
+| `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect, message and upload images |
 | `SESSION_TTL_DAYS` | Session lifetime |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
-| `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
-| `UPLOAD_QUOTA_MB` | Image storage per member (default 200; `0` disables it); see [Media storage](#media-storage) |
+| `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit (larger request bodies are rejected with 413 before they are parsed) |
+| `UPLOAD_QUOTA_MB` / `UPLOAD_QUOTA_FILES` | Image storage and number of images per member (defaults 200 MB and 1000; `0` disables either); see [Media storage](#media-storage) |
 | `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage) |
 | `LOG_LEVEL` | Structured log level |
 | `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
@@ -287,7 +287,7 @@ S3 settings (production refuses to start with `STORAGE_DRIVER=s3` and no bucket 
 - **Cloudflare R2**: `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `S3_REGION=auto`, and an R2 API token's access key pair.
 - **MinIO**: `S3_ENDPOINT=http://minio:9000`, `S3_REGION=us-east-1`, `S3_FORCE_PATH_STYLE=true`.
 
-**Unused uploads and quota.** An image is uploaded before the form that uses it is saved, so some uploads never get attached, and replaced images stop being shown. The hourly `purge-orphan-media` task deletes every `MediaAsset` row older than 24 hours that no profile, organization, project, gallery image, post image or pixel portrait (`sourceKey`) references, then its file and its private original. Attaching an image restarts its 24 hours (and locks its row while the form is saved), so an image is never swept while it is being attached. If a file cannot be deleted, its row is put back and the next run retries it. This is also how a deleted account's uploads are removed: once its profile and posts are gone, nothing references their images and the sweep deletes them within about a day (images still shown by an organization or project stay). Every column that stores an upload key must be listed in `src/server/storage/orphans.ts`, or its images are swept. Each member's uploads (attached or not) count against `UPLOAD_QUOTA_MB`; an upload that would exceed it is rejected with a message, and unused images stop counting once they are swept.
+**Unused uploads and quota.** An image is uploaded before the form that uses it is saved, so some uploads never get attached, and replaced images stop being shown. The hourly `purge-orphan-media` task deletes every `MediaAsset` row older than 24 hours that no profile, organization, project, gallery image, post image or pixel portrait (`sourceKey`) references, then its file and its private original. Attaching an image restarts its 24 hours (and locks its row while the form is saved), so an image is never swept while it is being attached. If a file cannot be deleted, its row is put back and the next run retries it. This is also how a deleted account's uploads are removed: once its profile and posts are gone, nothing references their images and the sweep deletes them within about a day (images still shown by an organization or project stay). Every column that stores an upload key must be listed in `src/server/storage/orphans.ts`, or its images are swept. Each member's uploads (attached or not) count against `UPLOAD_QUOTA_MB` and `UPLOAD_QUOTA_FILES`; an upload that would exceed either is rejected with a message, and unused images stop counting once they are swept.
 
 **Moving existing files to S3.** Set the `S3_*` variables (keep `STORAGE_DRIVER=local` for now) and run `npm run storage:migrate -- --dry-run`, then `npm run storage:migrate`. It copies every file referenced by a `MediaAsset` row from `UPLOAD_DIR` to the bucket, skips objects already there with the same size (so it is safe to re-run), and prints a summary (`copied`, `skipped`, `missing`, `failed`; exit code 1 on failures; `--verbose` lists every key). Then switch to `STORAGE_DRIVER=s3`, restart, and run it once more to pick up uploads made in between. Keep the local files until you have checked the site.
 

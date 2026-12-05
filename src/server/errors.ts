@@ -10,6 +10,7 @@ export type ErrorCode =
   | "CONFLICT"
   | "RATE_LIMITED"
   | "EMAIL_NOT_VERIFIED"
+  | "PAYLOAD_TOO_LARGE"
   | "INTERNAL";
 
 export class AppError extends Error {
@@ -59,6 +60,12 @@ export class RateLimitError extends AppError {
 export class EmailNotVerifiedError extends AppError {
   constructor(message = "Please verify your email address before doing that.") {
     super("EMAIL_NOT_VERIFIED", message, 403);
+  }
+}
+
+export class PayloadTooLargeError extends AppError {
+  constructor(message = "That request is too large.") {
+    super("PAYLOAD_TOO_LARGE", message, 413);
   }
 }
 
