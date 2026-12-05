@@ -5,12 +5,13 @@ import type { projectSchema } from "@/lib/validation";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { assertOrgPermission, assertProjectPermission, canManageMember, getProjectRole } from "./authz";
+import { assertActiveOrgPermission, assertProjectPermission, canManageMember, getProjectRole } from "./authz";
 import { assertHandleAvailable } from "./handles";
 import { setProjectTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
+import { closeOpenOpportunities } from "./opportunities";
 import { opportunityCardSelect, projectCardSelect } from "./selects";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
 
@@ -35,7 +36,7 @@ function projectData(input: z.infer<typeof projectSchema>) {
 }
 
 export async function createProject(actor: Actor, input: z.infer<typeof projectSchema>) {
-  if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
+  if (input.organizationId) await assertActiveOrgPermission(actor, input.organizationId, "publish");
   await assertHandleAvailable(input.slug, "slug");
   await assertOwnedMedia(actor, [input.logoKey, input.coverKey]);
   try {
@@ -63,7 +64,7 @@ export async function createProject(actor: Actor, input: z.infer<typeof projectS
 
 export async function updateProject(actor: Actor, projectId: string, input: z.infer<typeof projectSchema>) {
   await assertProjectPermission(actor, projectId, "edit");
-  const current = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { slug: true, logoKey: true, coverKey: true, organizationId: true } });
+  const current = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { slug: true, logoKey: true, coverKey: true, organizationId: true, visibility: true } });
   const slugChanged = input.slug !== current.slug.toLowerCase();
   if (slugChanged) {
     await assertProjectPermission(actor, projectId, "owner");
@@ -71,7 +72,7 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
   }
   if ((input.organizationId ?? null) !== current.organizationId) {
     await assertProjectPermission(actor, projectId, "owner");
-    if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
+    if (input.organizationId) await assertActiveOrgPermission(actor, input.organizationId, "publish");
   }
   await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
   try {
@@ -88,6 +89,8 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
     if (isUniqueViolation(e)) throw new ValidationError(undefined, { slug: "That name is already taken" });
     throw e;
   }
+  // A private project can't recruit publicly: its open opportunities close with it.
+  if (current.visibility === "PUBLIC" && input.visibility === "PRIVATE") await closeOpenOpportunities({ projectId }, actor.id);
   await audit({ actorId: actor.id, action: "project.updated", entityType: "Project", entityId: projectId });
 }
 
@@ -242,7 +245,7 @@ export async function transferProjectOwnership(actor: Actor, projectId: string, 
 export async function setProjectArchived(actor: Actor, projectId: string, archived: boolean) {
   await assertProjectPermission(actor, projectId, "owner");
   await db.project.update({ where: { id: projectId }, data: { status: archived ? "ARCHIVED" : "ACTIVE" } });
-  if (archived) await db.opportunity.updateMany({ where: { projectId, status: "OPEN" }, data: { status: "CLOSED", closedAt: new Date() } });
+  if (archived) await closeOpenOpportunities({ projectId }, actor.id);
   await audit({ actorId: actor.id, action: archived ? "project.archived" : "project.restored", entityType: "Project", entityId: projectId });
 }
 

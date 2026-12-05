@@ -4,7 +4,8 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { env } from "../env";
-import { EmailNotVerifiedError, UnauthenticatedError } from "../errors";
+import { UnauthenticatedError } from "../errors";
+import { assertVerified } from "./verified";
 import { createSession, deleteSessionByToken, viewerFromSessionToken } from "./service";
 import type { RequestContext, Viewer } from "./types";
 
@@ -40,9 +41,7 @@ export async function requireVerifiedViewer(): Promise<Viewer> {
   return viewer;
 }
 
-export function assertVerified(viewer: Pick<Viewer, "emailVerified">) {
-  if (env().REQUIRE_EMAIL_VERIFICATION && !viewer.emailVerified) throw new EmailNotVerifiedError();
-}
+export { assertVerified };
 
 export async function getRequestContext(): Promise<RequestContext> {
   const h = await headers();

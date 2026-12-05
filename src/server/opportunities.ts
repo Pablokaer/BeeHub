@@ -13,6 +13,8 @@ import { explainMatch, notifyMatchingMembers } from "./matching";
 import { logger } from "./logger";
 import { opportunityCardSelect } from "./selects";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
+import { notify } from "./notifications";
+import { assertVerified } from "./auth/verified";
 import { isStaff, type Actor, type Viewer } from "./auth/types";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
@@ -75,13 +77,66 @@ export async function opportunityManagers(o: OpportunityOwnerRef, tx: Tx = db): 
   return o.createdById ? [o.createdById] : [];
 }
 
+/**
+ * An opportunity can only be published or reopened while its owners are live: a project must be
+ * public and active, an organization active. Personal opportunities have no owner entity to check.
+ */
+async function assertOwnersCanPublish(o: { projectId: string | null; organizationId: string | null }, hint = "") {
+  if (o.projectId) {
+    const p = await db.project.findUniqueOrThrow({ where: { id: o.projectId }, select: { visibility: true, status: true } });
+    if (p.status !== "ACTIVE") throw new ValidationError("The project must be active to publish or reopen its opportunities.");
+    if (p.visibility === "PRIVATE") throw new ValidationError(`Make the project public before publishing opportunities for it${hint}.`);
+  }
+  if (o.organizationId) {
+    const org = await db.organization.findUniqueOrThrow({ where: { id: o.organizationId }, select: { status: true } });
+    if (org.status !== "ACTIVE") throw new ValidationError("The organization must be active to publish or reopen its opportunities.");
+  }
+}
+
+/** Applications that still wait on a decision, so their applicants should hear when the opportunity closes. */
+const PENDING_APPLICATION = ["RECEIVED", "IN_REVIEW", "CONTACTED"] as const;
+
+/**
+ * Closes every OPEN opportunity of a project or organization that is going private or being
+ * archived (`{ project: { organizationId } }` targets the projects an organization owns), and
+ * tells applicants still waiting on a decision.
+ */
+export async function closeOpenOpportunities(
+  owner: { projectId: string } | { organizationId: string } | { project: { organizationId: string } },
+  actorId: string,
+) {
+  const closed = await db.opportunity.updateManyAndReturn({
+    where: { ...owner, status: "OPEN" },
+    data: { status: "CLOSED", closedAt: new Date() },
+    select: { id: true, title: true },
+  });
+  if (closed.length === 0) return;
+  const titles = new Map(closed.map((o) => [o.id, o.title]));
+  const pending = await db.application.findMany({
+    where: { opportunityId: { in: [...titles.keys()] }, status: { in: [...PENDING_APPLICATION] } },
+    select: { applicantId: true, opportunityId: true },
+  });
+  for (const a of pending) {
+    await notify({
+      userId: a.applicantId,
+      type: "APPLICATION_STATUS",
+      actorId,
+      href: "/applications",
+      text: `“${titles.get(a.opportunityId)}” has closed and no longer accepts applications.`,
+    });
+  }
+}
+
 export async function createOpportunity(actor: Actor, input: OpportunityInput, opts: { announce?: boolean } = {}) {
   assertPosition(input);
   const owner = await resolveActingAs(actor, input.owner);
   const status: OpportunityStatus = input.publish ? "OPEN" : "DRAFT";
-  if (owner.kind === "project" && status === "OPEN") {
-    const p = await db.project.findUniqueOrThrow({ where: { id: owner.projectId }, select: { visibility: true } });
-    if (p.visibility === "PRIVATE") throw new ValidationError("Make the project public before publishing opportunities for it, or save this as a draft.");
+  if (status === "OPEN") {
+    assertVerified(actor);
+    await assertOwnersCanPublish(
+      { projectId: owner.kind === "project" ? owner.projectId : null, organizationId: owner.kind === "org" ? owner.organizationId : null },
+      ", or save this as a draft",
+    );
   }
   if (input.deadline && input.deadline < new Date(Date.now() - 86400000)) throw new ValidationError(undefined, { deadline: "The deadline must be in the future" });
 
@@ -132,9 +187,9 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
   const o = await assertCanManageOpportunity(actor, opportunityId);
   const wasPublished = o.status !== "DRAFT";
   const publishNow = !wasPublished && input.publish;
-  if (publishNow && o.projectId) {
-    const p = await db.project.findUniqueOrThrow({ where: { id: o.projectId }, select: { visibility: true } });
-    if (p.visibility === "PRIVATE") throw new ValidationError("Make the project public before publishing opportunities for it.");
+  if (publishNow) {
+    assertVerified(actor);
+    await assertOwnersCanPublish(o);
   }
   await db.$transaction(async (tx) => {
     await tx.opportunity.update({
@@ -161,9 +216,9 @@ const ALLOWED_STATUS: Record<OpportunityStatus, OpportunityStatus[]> = {
 export async function setOpportunityStatus(actor: Actor, opportunityId: string, status: OpportunityStatus) {
   const o = await assertCanManageOpportunity(actor, opportunityId);
   if (!ALLOWED_STATUS[o.status].includes(status)) throw new ValidationError(`This opportunity can't be moved from ${o.status.toLowerCase()} to ${status.toLowerCase()}.`);
-  if (status === "OPEN" && o.projectId) {
-    const p = await db.project.findUniqueOrThrow({ where: { id: o.projectId }, select: { visibility: true, status: true } });
-    if (p.visibility === "PRIVATE" || p.status !== "ACTIVE") throw new ValidationError("The project must be public and active to reopen this opportunity.");
+  if (status === "OPEN") {
+    assertVerified(actor);
+    await assertOwnersCanPublish(o);
   }
   const firstPublish = o.status === "DRAFT" && status === "OPEN";
   await db.opportunity.update({
