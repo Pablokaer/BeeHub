@@ -125,4 +125,5 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 - [ ] Make the three GHCR packages readable by the host (read token or public).
 - [ ] Configure SMTP and run the worker image (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
+- [ ] Vulnerability disclosure: enable GitHub private vulnerability reporting (Settings → Code security), create the security mailbox and replace `security@<your-domain>` in [SECURITY.md](../SECURITY.md), add it as a `Contact: mailto:` line in `public/.well-known/security.txt`, and renew that file's `Expires` before it passes (a unit test fails once it has).
 - [ ] Staging: the issue also asks for a staging environment; repeat this setup with a second environment and domain. It is not automated yet.

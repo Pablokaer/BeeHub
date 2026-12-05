@@ -25,7 +25,7 @@ How long BeeHub keeps each category of data, and what deletes it. Every period b
 | Rate-limit counters | `RateLimit` (keys may contain an IP or email) | Until their window ends | `purge-rate-limits` (hourly) |
 | Background jobs | `Job` rows (payloads reference rows by id only) | `DONE`: 7 days; dead scheduled tasks: 30 days | `purge-jobs` (hourly) |
 | Suppressed addresses | `EmailSuppression` (bounced or complaining addresses) | Indefinitely, so we never mail them again; deleted by hand on request | Manual |
-| Uploaded media | `MediaAsset` rows and files | Until the content or account they belong to is deleted | Partly manual: see open items |
+| Uploaded media | `MediaAsset` rows and files | Until the content or account they belong to is deleted; uploads nothing shows are deleted after 24 hours. Images an organization or project still shows stay with it after their uploader's account is erased | `purge-orphan-media` (hourly), `eraseMedia` in `src/server/auth/erasure.ts` |
 
 ## Deletion grace period
 
@@ -48,6 +48,6 @@ How long BeeHub keeps each category of data, and what deletes it. Every period b
 
 ## Open items
 
-- Orphan uploads and per-user storage quotas (DATA-04), counter reconciliation (DATA-02).
-- Erasure gaps listed under PRIV-02 (media files, `EmailOutbox` addresses before the 30-day purge, audit IPs before the 183-day clearing, report text). Moderation evidence (`Report.evidence`) is cleared on erasure; whether to keep it after erasure on legitimate-interest grounds, and its 180-day period, await legal review.
+- Moderation evidence (`Report.evidence`) is cleared on erasure; whether to keep it after erasure on legitimate-interest grounds, and its 180-day period, await legal review.
+- Every period in the table awaits confirmation by the controller and counsel (see the status note above); the Privacy Policy shows them as `[TO CONFIRM: …]` placeholders in `RETENTION` (`src/lib/legal.ts`) until then.
 - Backups: database and bucket backups keep deleted data until the backup itself expires. Set the backup retention (suggested: 30 days) and record it here.

@@ -62,8 +62,11 @@ export const PROCESSORS = {
 } as const;
 
 /**
- * Retention periods. Only the session and token lifetimes are enforced in code today; the
- * rest must be decided by the owner (PRIV-03 / DATA-01) and then implemented.
+ * Retention periods. The first four are stated as facts. The rest are pre-filled with the periods
+ * the retention jobs enforce today (docs/privacy/retention.md, constants in src/server/retention.ts
+ * and src/server/jobs/schedule.ts) but stay bracketed "[TO CONFIRM: …]" placeholders until the owner
+ * and counsel confirm them: drop the brackets and the "TO CONFIRM" prefix to publish a value. Changing
+ * a period means changing the constant, retention.md and this text together.
  */
 export const RETENTION = {
   /**
@@ -79,15 +82,26 @@ export const RETENTION = {
    * task). If a deployment sets another value, update this text too.
    */
   deletionGracePeriod: "14 days",
-  securityLogs: "[RETENTION: security and access logs — at least 6 months (Marco Civil da Internet, art. 15)]",
-  expiredSessions: "[RETENTION: expired session records]",
-  rateLimits: "[RETENTION: rate-limit counters]",
-  emailRecords: "[RETENTION: email delivery records]",
-  notifications: "[RETENTION: notifications]",
-  moderation: "[RETENTION: reports and moderation decisions]",
-  deactivated: "[RETENTION: deactivated accounts]",
-  mediaAfterDeletion: "[RETENTION: uploaded images after account deletion]",
-  backups: "[RETENTION: backups]",
+  /** AUDIT_LOG_IP_RETENTION_DAYS (183, the Marco Civil art. 15 floor) and the AUDIT_LOG_RETENTION_DAYS default (365). */
+  securityLogs:
+    "[TO CONFIRM: IP addresses for 183 days (the legal minimum is 6 months, Marco Civil da Internet, art. 15); log entries for 365 days, longer while a suspension they concern is in force]",
+  /** purge-expired-auth (src/server/auth/purge.ts). */
+  expiredSessions: "[TO CONFIRM: 24 hours]",
+  /** purge-rate-limits. */
+  rateLimits: "[TO CONFIRM: until the counter's time window ends]",
+  /** EMAIL_OUTBOX_RETENTION_DAYS. */
+  emailRecords: "[TO CONFIRM: 30 days after the email is queued]",
+  /** READ_NOTIFICATION_RETENTION_DAYS; unread notifications are kept. */
+  notifications: "[TO CONFIRM: 180 days after the notification is read; unread notifications until they are read]",
+  /** RESOLVED_REPORT_RETENTION_DAYS and REPORT_EVIDENCE_RETENTION_DAYS. */
+  moderation: "[TO CONFIRM: 365 days after the report is resolved; the copy of the reported content for 180 days after resolution]",
+  /** The ACCOUNT_DELETION_GRACE_DAYS default, then erase-deleted-accounts. */
+  deactivated: "[TO CONFIRM: the 14-day deletion grace period, then erased]",
+  /** eraseMedia in src/server/auth/erasure.ts (PRIV-02). */
+  mediaAfterDeletion:
+    "[TO CONFIRM: deleted when the account is erased; images an organization or project still shows stay with it]",
+  /** Not set yet: docs/privacy/retention.md, open items. */
+  backups: "[TO CONFIRM: backup retention not set yet (suggested 30 days)]",
 } as const;
 
 const PLACEHOLDER_RE = /^\[[^\]]+\]$/;

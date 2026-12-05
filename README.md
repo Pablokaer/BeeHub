@@ -56,7 +56,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 - Name, headline, bio (with @mentions and #hashtags), location (can be hidden), languages, links.
 - Skills and interests with suggestion chips and autocomplete; availability (open to collaborate, looking for projects, hiring, paid work, volunteering, co-founding, networking); experience level; preferred work modes and collaboration types.
 - Work experience and education history.
-- **Profile picture**: build a pixel avatar in the **avatar studio** (16 skin tones, 6 face shapes, 22 hairstyles in 18 colours, 8 eye styles in 11 colours, eyebrows, noses, mouths, beards, face details, 12 outfits in 20 colours, glasses, accessories, jewelry, 13 hats and 22 backgrounds), pick an illustration from the Colmeia catalog, or upload a photo (kept as a photo).
+- **Profile picture**: pick an approved portrait from the Colmeia catalog or upload a photo (kept as a photo). Pixel avatars saved with the former avatar studio still render.
 - **Profile cover**: 16 pixel-art covers in the catalog (apiaries by day and night, seasons, mountains, coast, city rooftops, honeycomb…), or an uploaded image.
 - Profile page with cover, honeycomb portrait, network counters that open the real lists, and **Posts / Projects / About** tabs.
 - Privacy: public or members-only profile, location visibility, who can see connections, who can message, follow approval, search visibility.
@@ -143,7 +143,7 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 
 ### Media
 1. Uploads go to `POST /api/uploads` (same-origin check, rate limited). Images are decoded and re-encoded to WebP with **sharp**, and all metadata (EXIF, GPS) is removed.
-2. **Avatars from the studio** are not uploads: the chosen parts are stored as a short code in `avatarArt` (`custom:v1-…`), and `GET /api/avatars/<code>` draws the 48 × 48 pixel portrait as SVG (`src/lib/avatar/`), cached for a year since the code fully determines the image. Profile photos uploaded while an automatic pixel filter existed keep their `.px.webp` keys and are still shown with crisp pixels.
+2. **Pixel avatars saved with the former avatar studio** (removed; new ones can no longer be built) are not uploads: the chosen parts are stored as a short code in `avatarArt` (`custom:v1-…`), and `GET /api/avatars/<code>` still draws the 48 × 48 pixel portrait as SVG (`src/lib/avatar/`), cached for a year since the code fully determines the image. Profile photos uploaded while an automatic pixel filter existed keep their `.px.webp` keys and are still shown with crisp pixels.
 3. Files are served by `GET /api/media/…`, which re-checks on every request that the viewer may see the image (profile visibility, project privacy, deleted posts, blocks).
 4. Catalog illustrations are static files and are stored on profiles only as validated ids.
 
@@ -203,7 +203,6 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 - **Locking.** The job's dedupe key `schedule:<task>:<slot start>` is unique, so a slot gets exactly one job however many workers or cron calls tick at once. The job runs the task while holding a session-level advisory lock on its name (`pg_try_advisory_lock`, on a dedicated connection), held for the task's whole run and released when it ends, successfully or not. The lock is only as durable as that connection (opened with TCP keep-alive): if it drops mid-run, Postgres frees the lock, the next heartbeat logs `scheduled_task.lock_lost` at error level, and another run could overlap. A run that finds the lock taken (a slow run spilling into the next slot, or a retry) is skipped (logged as `scheduled_task.skipped`, not a failure). While the task runs, a heartbeat refreshes its job's lock every minute, so the 5-minute stuck-job reclaim never hands a live long run to another worker. If the worker crashes, its connection closes and Postgres frees the lock; the job is reclaimed after the lock timeout and retried. Missed slots (no worker running) are not backfilled; the next tick runs the task once.
 - **Failures.** A failing task logs `scheduled_task.failed` with the task name and is retried by the queue with backoff; when it is out of attempts its `DEAD` hook logs `scheduled_task.dead` at error level, and the next slot runs it again. `/moderation?tab=jobs` shows each task's interval, last success and, when newer than that success, last failure (derived from its `Job` rows). Failures and dead jobs are also handed to the error reporter and exposed as metrics, with alert rules in [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 - **Adding a task:** one entry in `SCHEDULE` (name, interval, description and the function it runs). Tasks must be idempotent (a crash mid-run is retried from the start) and should work in bounded chunks rather than one long statement.
-- **Not scheduled yet** (separate issues): other retention purges (DATA-03, DATA-04) and orphan-upload reconciliation (#44).
 
 ### Data retention
 
@@ -459,7 +458,7 @@ To review the product with a fuller community around an existing account, run `n
 
 ## Testing
 
-- **Unit** (`tests/unit`): validation, tags, slugs, matching, the avatar builder, position and vocabulary catalogs and other pure logic.
+- **Unit** (`tests/unit`): validation, tags, slugs, matching, the avatar renderer, position and vocabulary catalogs and other pure logic.
 - **Integration** (`tests/integration`): services against a real Postgres: auth, social graph, collaboration flows, media access, profile images, the job queue and the scheduler.
 - **End-to-end** (`tests/e2e`): signup and email confirmation, profile editing, catalog art and photo upload, posting with images, connections, applications, partnerships, mobile layout, security and accessibility (axe).
 
@@ -492,7 +491,7 @@ src/server/             domain services: auth, authz, profiles, organizations, p
                         messaging, notifications, partnerships, invitations, moderation,
                         uploads and media
 src/lib/                isomorphic code: validation, labels, tags, text, matching engine,
-                        art catalog, avatar builder (avatar/), positions, vocabularies
+                        art catalog, avatar renderer (avatar/), positions, vocabularies
 src/config/             tunable feed, matching and promotion settings
 src/components/         shared UI: ui/ primitives, shell (header, rail, theme), colmeia/
                         (pixel glyphs, apiary, blocks), cards, composer, post actions
@@ -531,6 +530,7 @@ docs/                   architecture, phases, audit, security, operations and de
 | [docs/PRODUCTION.md](docs/PRODUCTION.md) | Production configuration: start-up checks, secrets, deployment checklist |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | Request ids, tracing, error reporting, metrics, dashboards and alerts |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability; also served as `/.well-known/security.txt` |
 | [docs/security/](docs/security/) | Threat model, authorization matrix, security review, supply-chain scanning |
 | [docs/privacy/retention.md](docs/privacy/retention.md) | Retention period of each data category, deletion grace period, terms acceptance records |
 | [docs/privacy/ropa.md](docs/privacy/ropa.md) | Record of processing activities (GDPR Art. 30), draft |
