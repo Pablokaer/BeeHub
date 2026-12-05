@@ -9,7 +9,7 @@ import { createProject } from "@/server/projects";
 import { createOpportunity, setOpportunityStatus } from "@/server/opportunities";
 import { blockUser, follow } from "@/server/social/graph";
 import { backgroundJobsOverview } from "@/server/moderation";
-import { createUser, drainJobs, resetDb, setSkills } from "../helpers";
+import { createUser, drainJobs, resetDb, setSkills, withRecentTwoFactor } from "../helpers";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -239,9 +239,11 @@ describe("background job queue", () => {
     await db.job.create({ data: { type: "t", payload: {}, status: "DONE", updatedAt: new Date(Date.now() - 8 * 86_400_000) } });
     await db.job.create({ data: { type: "t", payload: {}, status: "DONE" } });
     expect(await purgeDoneJobs()).toEqual({ purged: 1 });
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const member = await createUser();
     expect((await backgroundJobsOverview(mod)).counts).toMatchObject({ DONE: 1, DEAD: 0 });
     await expect(backgroundJobsOverview(member)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Staff without a recent second factor are sent to step up (SEC-09).
+    await expect(backgroundJobsOverview({ ...mod, twoFactorVerifiedAt: null })).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
   });
 });

@@ -10,6 +10,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
         base="/settings"
         items={[
           { href: "", label: "Account" },
+          { href: "/security", label: "Security" },
           { href: "/privacy", label: "Privacy" },
           { href: "/notifications", label: "Notifications" },
           { href: "/blocked", label: "Blocked" },
