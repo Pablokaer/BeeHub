@@ -124,8 +124,8 @@ describe("production storage configuration", () => {
   it("requires S3 static credentials to be set together", () => {
     const s3 = { STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1" };
     expect(() => parseEnv(make({ ...s3, S3_ACCESS_KEY_ID: "id" }))).toThrow(/both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY/);
-    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "secret" }))).toThrow(/both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY/);
-    expect(() => parseEnv(make({ ...s3, S3_ACCESS_KEY_ID: "id", S3_SECRET_ACCESS_KEY: "secret" }))).not.toThrow();
+    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "abcdefgh12" }))).toThrow(/both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY/);
+    expect(() => parseEnv(make({ ...s3, S3_ACCESS_KEY_ID: "id", S3_SECRET_ACCESS_KEY: "abcdefgh12" }))).not.toThrow();
     expect(() => parseEnv(make(s3))).not.toThrow();
   });
   it("is exempt during next build", () => {

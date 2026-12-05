@@ -34,24 +34,33 @@ Set these under Settings > Environments > `production`.
 
 ## Production environment variables (set on the host)
 
-From `src/server/env.ts` and `.env.example`:
+From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app and the worker **exit at start-up** on a missing or unsafe value; [PRODUCTION.md](PRODUCTION.md) lists every check.
 
 | Variable | Notes |
 | --- | --- |
-| `DATABASE_URL` | Required. Same database that migrations target. |
-| `APP_URL` | Required in practice: public `https://` base URL used in emails and links. Defaults to localhost. |
-| `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Required with more than one instance; use a stable 32-byte base64 key (`openssl rand -base64 32`). |
-| `CRON_SECRET` | Bearer token for `POST /api/cron/notification-emails`. Empty disables the endpoint. Schedule that call (for example every 15 minutes) with your host's cron. |
-| `SMTP_URL` | For example `smtp://user:pass@host:587`. Empty means emails only land in the outbox table and are never delivered. |
-| `MAIL_FROM` | Sender, for example `BeeHub <no-reply@your-domain>`. |
+| `DATABASE_URL` | Required. Same database that migrations target (the app role; migrations may use `MIGRATION_DATABASE_URL`). |
+| `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size per process (default 10, 1 to 100) and connect, statement and idle-in-transaction timeouts. Keep (instances + workers) x pool size below the database's `max_connections`. |
+| `APP_URL` | Required: public `https://` base URL used in emails and links. Plain `http://` is refused except on localhost. |
+| `TRUSTED_PROXY_HOPS` | Required: number of proxies that append `X-Forwarded-For`, or `0`. |
+| `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Required with more than one instance; a stable 16, 24 or 32-byte base64 key (`openssl rand -base64 32`), passed at **build** time as the `server_actions_key` build secret. A placeholder or malformed key is refused. |
+| `CRON_SECRET` | Bearer token for the cron endpoints (`POST /api/cron/run-jobs` for hosts without a worker). Empty disables them; when set, at least 32 characters and not a placeholder. |
+| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`. Empty disables it; when set, at least 32 characters and not a placeholder. |
+| `SMTP_URL` | Required, for example `smtp://user:pass@host:587`, unless `MAIL_TRANSPORT=log` (test environments only). |
+| `MAIL_FROM` | Required: a real sender on your verified domain, for example `BeeHub <no-reply@your-domain>`; example and local domains are refused. |
+| `MAIL_STORE_BODIES` | Leave unset: production refuses to start with it. |
 | `REQUIRE_EMAIL_VERIFICATION` | Default `true`; keep it on. |
 | `SESSION_TTL_DAYS` | Default 30. |
-| `STORAGE_DRIVER` | `local` (default) or `s3`. With `s3`, set `S3_BUCKET` and `S3_REGION` (plus `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and the `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` pair as needed); see [Media storage](../README.md#media-storage). Use `s3` with more than one instance. |
+| `ACCOUNT_DELETION_GRACE_DAYS` | Days a deleted account stays restorable before it is erased; default 14, 1 to 30 (checked in every environment). |
+| `STORAGE_DRIVER` | `local` (default) or `s3`. With `s3`, set `S3_BUCKET` and `S3_REGION` (plus `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` and the `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` pair as needed: both or neither, and the secret key must not be a placeholder such as `minioadmin`); see [Media storage](../README.md#media-storage). Use `s3` with more than one instance. |
 | `UPLOAD_DIR` | Used by the `local` driver. Default `/app/storage/uploads` in the image. Mount a persistent volume at `/app/storage`, otherwise uploads are lost on redeploy. |
 | `UPLOAD_MAX_MB` | Default 5, max 20. |
+| `UPLOAD_QUOTA_MB` | Image storage per member, default 200; `0` disables it. |
+| `CSP_REPORT_ONLY` | `true` for the first deploy's staged CSP rollout, then `false` or unset to enforce. Any other value is refused. |
 | `LOG_LEVEL` | `debug`, `info` (default), `warn`, `error`. |
+| `METRICS_TOKEN` | Bearer token for `GET /api/metrics`. Empty disables it; when set, at least 32 characters and not a placeholder. See [OBSERVABILITY.md](OBSERVABILITY.md). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Optional OpenTelemetry tracing; off while the endpoint is empty. |
 
-`NODE_ENV=production`, `PORT=3000` and `HOSTNAME=0.0.0.0` are set by the image. Do not set `SCRYPT_FAST` in production.
+`NODE_ENV=production`, `PORT=3000` and `HOSTNAME=0.0.0.0` are set by the image. Do not set `SCRYPT_FAST` or `JOBS_INLINE` in production.
 
 ## First-time setup
 
@@ -81,6 +90,6 @@ From `src/server/env.ts` and `.env.example`:
 - [ ] Restrict the `production` environment's deployment branches to `main`.
 - [ ] Decide where migrations run (host release command with `MIGRATIONS=host`, or the runner fallback).
 - [ ] Make the GHCR package readable by the host (read token or public).
-- [ ] Configure SMTP and schedule the notification email cron call.
+- [ ] Configure SMTP and run the worker (or schedule `POST /api/cron/run-jobs`).
 - [ ] Run the Deploy workflow once manually and verify the smoke check.
 - [ ] Staging: the issue also asks for a staging environment; repeat this setup with a second environment and domain. It is not automated yet.

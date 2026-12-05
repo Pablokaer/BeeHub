@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { productionSecurityProblem } from "./env-secrets";
 
 const bool = z
   .string()
@@ -97,6 +98,9 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
   const data = parsed.data;
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
+    // Missing https, placeholder or short secrets (src/server/env-secrets.ts; docs/PRODUCTION.md).
+    const security = productionSecurityProblem(source, data.APP_URL);
+    if (security) throw new Error(`Invalid environment configuration: ${security}`);
     if (data.STORAGE_DRIVER === "s3" && (!data.S3_BUCKET.trim() || !data.S3_REGION.trim())) {
       throw new Error("Invalid environment configuration: S3_BUCKET and S3_REGION must be set when STORAGE_DRIVER=s3");
     }
