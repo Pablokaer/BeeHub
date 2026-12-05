@@ -135,7 +135,7 @@ describe("formatting in a locale", () => {
   it("formats numbers with the locale's separators", () => {
     expect(formatNumber(1200, "pt-BR")).toBe("1.200");
     expect(formatNumber(1200)).toBe("1,200");
-    expect(compactNumber(1540, "pt-BR")).toBe("1,5 mil");
+    expect(compactNumber(1540, "pt-BR").replace(/\s/gu, " ")).toBe("1,5 mil"); // Intl puts a no-break space before "mil"
   });
 
   it("picks plural forms with Intl.PluralRules", () => {
