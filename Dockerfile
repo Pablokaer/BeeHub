@@ -29,6 +29,10 @@ RUN useradd --system --uid 1001 app && mkdir -p /app/storage/uploads && chown -R
 COPY --from=build --chown=app /app/.next/standalone ./
 COPY --from=build --chown=app /app/.next/static ./.next/static
 COPY --from=build --chown=app /app/public ./public
+# Build version (git sha) for /api/health/ready, so the deploy smoke check can tell the new build from the
+# old one. Declared late in the runner stage so a new sha only rebuilds this layer. Not a secret.
+ARG GIT_SHA=unknown
+ENV APP_VERSION=$GIT_SHA
 USER app
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://localhost:3000/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

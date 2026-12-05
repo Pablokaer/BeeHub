@@ -6,9 +6,14 @@ The pipeline in `.github/workflows/deploy.yml` is provider-agnostic. It builds t
 
 Triggers: a successful **CI** run on a push to `main` (`workflow_run`), or a manual run (`workflow_dispatch`). Runs are serialised (`concurrency: deploy-production`) and use the `production` GitHub environment.
 
-1. **image**: builds the `Dockerfile` and pushes `ghcr.io/<owner>/beehub:sha-<short>` (uses `GITHUB_TOKEN`, `packages: write`; the image is labelled with its source repository). Manual runs only proceed from `main`.
+1. **image**: builds the `Dockerfile` and pushes `ghcr.io/<owner>/beehub:sha-<short>` (uses `GITHUB_TOKEN`, `packages: write`; the image is labelled with its source repository). The short sha is passed as the `GIT_SHA` build arg and becomes `APP_VERSION` in the image, which `/api/health/ready` returns as `version`. Manual runs only proceed from `main`.
 2. **migrate**: runs `npx prisma migrate deploy` against `secrets.DATABASE_URL`. It **fails** when `DEPLOY_HOOK_URL` is set but `DATABASE_URL` is not, so a deploy never goes out unmigrated. Set the repository variable `MIGRATIONS=host` to skip it on purpose (see below). With neither secret set it only prints a notice.
-3. **deploy**: only after migrate succeeded, moves `:latest` to the new `sha-` image (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. When the hook ran and the `PUBLIC_URL` variable is set, it polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until HTTP 200 (30 attempts, about 10 minutes at most). The smoke check is skipped when the hook was skipped.
+3. **deploy**: only after migrate succeeded, moves `:latest` to the new `sha-` image (`docker buildx imagetools create`). Then POSTs `secrets.DEPLOY_HOOK_URL` (Render, Railway, Coolify and most PaaS offer deploy hooks; 30 second timeout; curl `--retry` can re-POST the hook, so hooks should be idempotent) or prints a notice when unset. Before the hook it records the `version` the site currently serves (the rollback target). When the hook ran and the `PUBLIC_URL` variable is set, the smoke check:
+   - polls the readiness probe `${PUBLIC_URL}/api/health/ready` (database reachable, no unfinished migration) until it answers HTTP 200 **and** `"version"` equals the short sha this run deployed (30 attempts, about 10 minutes at most). The old instance also answers 200, so the status code alone would pass even if the host never rolled out the new image, or rolled it back;
+   - then requests `/`, `/login` and `/terms` and expects HTTP 200 with a `Content-Security-Policy` (or `-Report-Only`) header;
+   - on failure prints a rollback hint naming the previously served `sha-` tag and the command that moves `latest` back to it (see [Rollback](#rollback)).
+
+   The smoke check is skipped when the hook was skipped.
 
 The host must be configured to **pull** `ghcr.io/<owner>/beehub` (point it at a `sha-` tag or at `latest`). Some deploy hooks rebuild from git instead, which would bypass this image, so check how your host's hook behaves.
 
@@ -60,7 +65,7 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `METRICS_TOKEN` | Bearer token for `GET /api/metrics`. Empty disables it; when set, at least 32 characters and not a placeholder. See [OBSERVABILITY.md](OBSERVABILITY.md). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Optional OpenTelemetry tracing; off while the endpoint is empty. |
 
-`NODE_ENV=production`, `PORT=3000` and `HOSTNAME=0.0.0.0` are set by the image. Do not set `SCRYPT_FAST` or `JOBS_INLINE` in production.
+`NODE_ENV=production`, `PORT=3000`, `HOSTNAME=0.0.0.0` and `APP_VERSION` (the build's git sha, from the `GIT_SHA` build arg; not a secret, and only a hex sha is ever echoed) are set by the image. Do not set `SCRYPT_FAST` or `JOBS_INLINE` in production.
 
 ## First-time setup
 
@@ -74,9 +79,9 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 ## Rollback
 
 1. Disable auto-deploy: disable the Deploy workflow (Actions > Deploy > Disable workflow) or remove `DEPLOY_HOOK_URL`. Otherwise a new merge, a re-run of the workflow or a restart that pulls `latest` undoes the rollback.
-2. Find the previous good tag in the package list (`sha-<short>`; `latest` moves on every deploy).
+2. Find the previous good tag: a failed smoke check prints it (`Rollback hint: the site served sha-<short> before this deploy`); otherwise use the package list (`sha-<short>`; `latest` moves on every deploy). Move `latest` back to it (`docker buildx imagetools create --tag ghcr.io/<owner>/beehub:latest ghcr.io/<owner>/beehub:sha-<short>`), so a restart that pulls `latest` does not bring the bad build back.
 3. Pin the host to that tag (`ghcr.io/<owner>/beehub:sha-<short>`) and restart.
-4. Confirm `/api/health/ready` returns 200. Re-enable auto-deploy only once a fix is merged.
+4. Confirm `/api/health/ready` returns 200 with `"version":"<short>"` of the tag you pinned. Re-enable auto-deploy only once a fix is merged.
 
 **Migrations are forward-only.** `prisma migrate deploy` never reverts anything, so rolling back the image does not roll back the schema. Write migrations to be backward compatible (add nullable columns or new tables first, remove old ones in a later release), so the previous image keeps working against the newer schema. If a migration itself is bad, fix forward with a new migration, or as a last resort restore the database from backup into a new instance ([procedure A of the backup runbook](ops/backup-restore-runbook.md#a-point-in-time-recovery-data-loss-or-corruption-in-production); this loses data written since the restore point).
 

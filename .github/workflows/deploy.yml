@@ -51,6 +51,8 @@ jobs:
           push: true
           # Only the immutable sha tag here; :latest is moved by the deploy job after migrate succeeds.
           tags: ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          # Served as `version` by /api/health/ready; the smoke check below waits for it.
+          build-args: GIT_SHA=${{ steps.meta.outputs.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
@@ -118,6 +120,7 @@ jobs:
       DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
       PUBLIC_URL: ${{ vars.PUBLIC_URL }}
       IMAGE_REF: ${{ needs.image.outputs.image }}:sha-${{ needs.image.outputs.sha }}
+      EXPECTED_VERSION: ${{ needs.image.outputs.sha }}
     steps:
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -127,6 +130,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Move latest to this image (only after migrate succeeded)
         run: docker buildx imagetools create --tag "${{ needs.image.outputs.image }}:latest" "$IMAGE_REF"
+      # The build the site serves before this deploy: the rollback target if the smoke check fails.
+      - name: Record the version served before the deploy
+        id: previous
+        run: |
+          if [ -n "$PUBLIC_URL" ]; then
+            version=$(curl -s --max-time 10 "${PUBLIC_URL%/}/api/health/ready" | jq -r '.version // empty' 2>/dev/null || true)
+            if [[ "$version" =~ ^[0-9a-f]{7,40}$ ]]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
+            echo "Currently served version: ${version:-unknown}"
+          fi
       - name: Trigger deploy hook
         id: hook
         run: |
@@ -140,17 +152,54 @@ jobs:
           echo "Deploy hook triggered for $IMAGE_REF."
       - name: Smoke check
         if: steps.hook.outputs.triggered == 'true'
+        env:
+          PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
         run: |
           if [ -z "$PUBLIC_URL" ]; then
             echo "::notice::PUBLIC_URL variable is not set; skipping smoke check."
             exit 0
           fi
-          url="${PUBLIC_URL%/}/api/health/ready"
+          base="${PUBLIC_URL%/}"
+          image="${IMAGE_REF%:*}"
+          rollback_hint() {
+            if [ -n "$PREVIOUS_VERSION" ] && [ "$PREVIOUS_VERSION" != "$EXPECTED_VERSION" ]; then
+              echo "::error::Rollback hint: the site served sha-$PREVIOUS_VERSION before this deploy. Move latest back with \`docker buildx imagetools create --tag $image:latest $image:sha-$PREVIOUS_VERSION\`, pin the host to $image:sha-$PREVIOUS_VERSION and restart it (docs/deploy.md, Rollback)."
+            else
+              echo "::error::Rollback hint: pin the host to the previous good sha- tag of $image (see the last successful Deploy run) and move latest back to it (docs/deploy.md, Rollback)."
+            fi
+          }
+          # 1. Wait until the new build answers: readiness 200 *and* the version this run deployed. The old
+          #    instance also answers 200, so the status code alone proves nothing.
+          url="$base/api/health/ready"
+          ready=""
           for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)
-            echo "attempt $i: $url -> $code"
-            if [ "$code" = "200" ]; then exit 0; fi
+            code=$(curl -s -o "$RUNNER_TEMP/ready.json" -w '%{http_code}' --max-time 10 "$url" || true)
+            version=$(jq -r '.version // empty' "$RUNNER_TEMP/ready.json" 2>/dev/null || true)
+            echo "attempt $i: $url -> $code, version ${version:-none} (want $EXPECTED_VERSION)"
+            if [ "$code" = "200" ] && [ "$version" = "$EXPECTED_VERSION" ]; then ready=1; break; fi
             sleep 10
           done
-          echo "::error::Smoke check failed: $url did not return 200 after 30 attempts (about 10 minutes at most)."
-          exit 1
+          if [ -z "$ready" ]; then
+            echo "::error::Smoke check failed: $url did not serve version $EXPECTED_VERSION with HTTP 200 after 30 attempts (about 10 minutes at most)."
+            rollback_hint
+            exit 1
+          fi
+          # 2. Key pages render and carry the Content Security Policy (enforced or report-only).
+          failed=""
+          for path in / /login /terms; do
+            code=$(curl -s -o /dev/null -D "$RUNNER_TEMP/headers.txt" -w '%{http_code}' --max-time 15 "$base$path" || true)
+            if [ "$code" != "200" ]; then
+              echo "::error::Smoke check failed: $base$path -> ${code:-no answer}, expected 200."
+              failed=1
+            elif ! grep -qiE '^content-security-policy(-report-only)?:' "$RUNNER_TEMP/headers.txt"; then
+              echo "::error::Smoke check failed: $base$path has no Content-Security-Policy header."
+              failed=1
+            else
+              echo "page $path -> 200 with CSP"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            rollback_hint
+            exit 1
+          fi
+          echo "Smoke check passed: $base serves $EXPECTED_VERSION."
