@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Users } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
-import { listConnectionRequests, listConnections, listFollowRequests } from "@/server/social/graph";
+import { connectionCount, listConnectionRequests, listConnections, listFollowRequests } from "@/server/social/graph";
 import { suggestPeople } from "@/server/matching";
 import { listMyInvitations } from "@/server/invitations";
 import { connectAction, removeConnectionAction, startConversationAction } from "@/app/actions/social";
@@ -14,15 +14,19 @@ import { NetworkTabs } from "./tabs";
 
 export const metadata: Metadata = { title: "My network" };
 
-export default async function NetworkPage() {
-  const viewer = await requireViewerPage("/network");
-  const [connections, suggestions, requests, followRequests, invitations] = await Promise.all([
-    listConnections(viewer, viewer.id, { take: 100 }),
+export default async function NetworkPage({ searchParams }: PageProps<"/network">) {
+  const [viewer, sp] = await Promise.all([requireViewerPage("/network"), searchParams]);
+  const after = typeof sp.after === "string" ? sp.after : undefined;
+  const [page, total, suggestions, requests, followRequests, invitations] = await Promise.all([
+    listConnections(viewer, viewer.id, { after, take: 100 }),
+    connectionCount(viewer.id),
     suggestPeople(viewer.id, 8),
     listConnectionRequests(viewer),
     listFollowRequests(viewer),
     listMyInvitations(viewer),
   ]);
+  // The owner can always see their own network, so the page is never null here.
+  const connections = page ?? { items: [], nextCursor: null };
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title="My network" description="People you're connected with and people you might want to meet." />
@@ -51,7 +55,7 @@ export default async function NetworkPage() {
       )}
       <section aria-labelledby="conn-title">
         <h2 id="conn-title" className="mb-2.5 text-[15px] font-semibold">
-          Connections ({connections.total})
+          Connections ({total})
         </h2>
         {connections.items.length === 0 ? (
           <EmptyState icon={<Users />} title="No connections yet" action={<ButtonLink href="/discover?type=people" size="sm">Find people</ButtonLink>}>
@@ -76,6 +80,13 @@ export default async function NetworkPage() {
               />
             ))}
           </div>
+        )}
+        {connections.nextCursor && (
+          <p className="mt-4 text-center">
+            <Link href={`/network?after=${encodeURIComponent(connections.nextCursor)}`} className="link text-sm">
+              Show more connections
+            </Link>
+          </p>
         )}
       </section>
       <p className="mt-6 text-[13px] text-muted">

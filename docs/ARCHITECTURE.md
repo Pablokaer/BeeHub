@@ -54,7 +54,7 @@ Prisma schema: `prisma/schema.prisma`. Constraints Prisma can't express live in 
 
 **Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion deactivates the account at once and, after a grace period (`ACCOUNT_DELETION_GRACE_DAYS`) in which signing in or the emailed link cancels it, erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived. Posts made as an org or project stay with it, on the tombstone, and are shown without a byline; likes, comments and shares are removed with the post counters adjusted, and other members' replies to the user's comments are kept. Uploads are erased (files by a retried `erase-media` job), except images an org or project still shows; mentions of the user, notifications naming them, their emails, audit-log IPs, report text and rate-limit counters are purged (`src/server/auth/erasure.ts`). The deletion holds the user row `FOR UPDATE`; uploads and likes take it `FOR SHARE` and fail once the account is deleted. Retention periods: `docs/privacy/retention.md`.
 
-**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed. Posts have a weighted `searchVector` (`tsvector`, GIN) and `PostTag.createdAt` (a copy of the post's), both maintained by triggers in the `post_search_vector` migration.
+**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed. Posts have a weighted `searchVector` (`tsvector`, GIN) and `PostTag.createdAt` (a copy of the post's), both maintained by triggers in the `post_search_vector` migration. Profiles have a weighted `searchVector` (`tsvector`, GIN) maintained by triggers in the `profile_search_vector` migration.
 
 ## 4. Authorization
 
@@ -76,6 +76,7 @@ Project roles are **delegated** from the owning organization: org owners/admins 
 
 - Free text is split into terms; every term must match a name/description field **or** a tag (AND of ORs). This makes “AI projects frontend” work without a separate search engine.
 - Posts are searched with Postgres full text (`searchVector @@ websearch_to_tsquery('simple', q)`) in raw SQL, because Prisma cannot express it; `visiblePostSql` mirrors `visiblePostWhere` and must stay in sync with it.
+- People are searched with Postgres full text (`Profile.searchVector @@ search_prefix_query(q)`, prefix words) in raw SQL on one `Profile ⋈ User` join, because Prisma cannot express it; the filters and privacy rules are written in SQL there too.
 - Filters are typed (enums validated against label maps) and composable: e.g. projects by category, stage, technology, “looking for” skills (skills of open opportunities), collaboration type offered, beginner-friendly, open source.
 - Privacy is enforced in the queries: non-searchable or members-only profiles, hidden locations, private/archived/removed projects and blocked users are filtered out.
 - Opportunities can be sorted by **best match** for the viewer.
