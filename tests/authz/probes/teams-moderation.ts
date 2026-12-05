@@ -242,19 +242,22 @@ const moderation: ProbeTable = {
     },
   },
   "MOD-05": {
-    // "suspend_user" on a POST report removes the post and leaves its author active;
-    // "restore" on an owner-archived project makes it ACTIVE.
+    // "suspend_user" on a POST report is refused and changes nothing; "restore" never
+    // reactivates an owner-archived project (MOD-01).
     run: async (k) => {
       const a = await staffOrMember(k);
       const author = await mkUser();
       const p = await mkPost({ authorId: author.id });
-      await resolveReport(a, (await openReport("POST", p.id)).id, "suspend_user");
-      const postRemoved = (await db.post.findUniqueOrThrow({ where: { id: p.id } })).status === "REMOVED";
+      const postReport = await openReport("POST", p.id);
+      const wrongType = await act(() => resolveReport(a, postReport.id, "suspend_user"));
+      const postLive = (await db.post.findUniqueOrThrow({ where: { id: p.id } })).status === "PUBLISHED";
       const authorActive = (await db.user.findUniqueOrThrow({ where: { id: author.id } })).status === "ACTIVE";
       const L = await mkProject({ status: "ARCHIVED" });
-      await resolveReport(a, (await openReport("PROJECT", L.project.id, true)).id, "restore");
-      const reactivated = (await db.project.findUniqueOrThrow({ where: { id: L.project.id } })).status === "ACTIVE";
-      return postRemoved && authorActive && reactivated ? "A" : "N";
+      const r = await openReport("PROJECT", L.project.id, true);
+      await db.report.update({ where: { id: r.id }, data: { status: "ACTIONED" } });
+      const archivedRestore = await act(() => resolveReport(a, r.id, "restore"));
+      const stillArchived = (await db.project.findUniqueOrThrow({ where: { id: L.project.id } })).status === "ARCHIVED";
+      return wrongType === "D" && archivedRestore === "D" && postLive && authorActive && stillArchived ? "A" : "N";
     },
   },
   ...Object.fromEntries(([["MOD-06", "USER"], ["MOD-07", "MODERATOR"], ["MOD-08", "ADMIN"]] as const).map(([id, role]) => [id, {
@@ -277,8 +280,8 @@ const moderation: ProbeTable = {
     run: async (k) => {
       const a = await staffOrMember(k);
       const t = await mkUser({ status: "DEACTIVATED" });
-      await setUserSuspended(a, t.id, false);
-      return (await db.user.findUniqueOrThrow({ where: { id: t.id } })).status === "ACTIVE" ? "A" : "N";
+      const outcome = await act(() => setUserSuspended(a, t.id, false));
+      return (await db.user.findUniqueOrThrow({ where: { id: t.id } })).status === "ACTIVE" ? "A" : outcome;
     },
   },
   "MOD-11": { gate: { page: () => ModerationPage(pageProps()) }, run: async (k) => act(async () => listAuditLog(await staffOrMember(k))) },

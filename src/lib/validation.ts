@@ -345,6 +345,16 @@ export const reportSchema = z.object({
   details: optStr(1000),
 });
 
+const appealMessage = z.string().trim().min(10, "Tell us a little more (at least 10 characters)").max(2000);
+
+export const appealSchema = z.object({
+  targetType: z.enum(ReportTarget),
+  targetId: z.string().min(1).max(40),
+  message: appealMessage,
+});
+
+export const suspensionAppealSchema = z.object({ token: z.string().min(20).max(200), message: appealMessage });
+
 export const partnershipRequestSchema = z.object({
   from: actingAsSchema,
   targetType: z.enum(["project", "org"]),
