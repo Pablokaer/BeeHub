@@ -1,13 +1,8 @@
-import { expect, test, type Locator } from "@playwright/test";
-import { account, expectToast, newUserPage, query, signUpAndVerify, L } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { account, expectToast, hydrated, newUserPage, query, signUpAndVerify, L } from "./helpers";
 
 // Keyboard and screen-reader users must not be thrown back to the top of the page when a
 // form fails or an in-place action updates it (A11Y-02).
-
-/** Waits until React has hydrated the element (its event props are attached), so a key press runs the client handler. */
-async function hydrated(control: Locator) {
-  await expect.poll(() => control.evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps")))).toBe(true);
-}
 
 test("an invalid submit moves focus to the first invalid field", async ({ page }) => {
   await query(`DELETE FROM "RateLimit" WHERE key LIKE 'signup:%'`);

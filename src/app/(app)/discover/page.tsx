@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Compass, Search } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
-import { quickSearch, searchOrganizations, searchPeople, searchPosts, searchProjects } from "@/server/search";
+import { quickSearch, searchOrganizations, searchPeople, searchPosts, searchProjects, type Page } from "@/server/search";
+import { resultCountLabel } from "@/lib/pagination";
 import { popularTags } from "@/server/tags";
 import type { Viewer } from "@/server/auth/types";
 import {
@@ -109,13 +110,12 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
     );
   }
   const r = await quickSearch(viewer, q);
-  const total = r.totals ? Object.values(r.totals).reduce((a, b) => a + b, 0) : 0;
-  if (total === 0) return <EmptyState icon={<Search />} title={`No results for “${q}”`}>Try a broader term, a skill like “React”, or a topic like “education”.</EmptyState>;
+  if (r.people.length + r.projects.length + r.organizations.length + r.opportunities.length === 0) return <EmptyState icon={<Search />} title={`No results for “${q}”`}>Try a broader term, a skill like “React”, or a topic like “education”.</EmptyState>;
   return (
     <div className="flex flex-col gap-8">
       {r.opportunities.length > 0 && (
         <section>
-          <SectionTitle action={<Link href={`/opportunities?q=${encodeURIComponent(q)}`} className="link text-[13px]">All {r.totals?.opportunities} opportunities</Link>}>Opportunities</SectionTitle>
+          <SectionTitle action={r.more.opportunities ? <Link href={`/opportunities?q=${encodeURIComponent(q)}`} className="link text-[13px]">All opportunities</Link> : undefined}>Opportunities</SectionTitle>
           <div className="flex flex-col gap-3">
             {r.opportunities.map((o) => (
               <OpportunityCard key={o.id} opportunity={o} />
@@ -125,7 +125,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
       )}
       {r.projects.length > 0 && (
         <section>
-          <SectionTitle action={<Link href={tabHref("projects")} className="link text-[13px]">All {r.totals?.projects} projects</Link>}>Projects</SectionTitle>
+          <SectionTitle action={r.more.projects ? <Link href={tabHref("projects")} className="link text-[13px]">All projects</Link> : undefined}>Projects</SectionTitle>
           <div className="grid gap-4 md:grid-cols-2">
             {r.projects.map((p) => (
               <ProjectCard key={p.id} project={p} />
@@ -135,7 +135,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
       )}
       {r.people.length > 0 && (
         <section>
-          <SectionTitle action={<Link href={tabHref("people")} className="link text-[13px]">All {r.totals?.people} people</Link>}>People</SectionTitle>
+          <SectionTitle action={r.more.people ? <Link href={tabHref("people")} className="link text-[13px]">All people</Link> : undefined}>People</SectionTitle>
           <div className="grid gap-4 md:grid-cols-2">
             {r.people.map((u) => (
               <PersonCard key={u.id} user={u} />
@@ -145,7 +145,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
       )}
       {r.organizations.length > 0 && (
         <section>
-          <SectionTitle action={<Link href={tabHref("organizations")} className="link text-[13px]">All {r.totals?.organizations} organizations</Link>}>Organizations</SectionTitle>
+          <SectionTitle action={r.more.organizations ? <Link href={tabHref("organizations")} className="link text-[13px]">All organizations</Link> : undefined}>Organizations</SectionTitle>
           <div className="grid gap-4 md:grid-cols-2">
             {r.organizations.map((o) => (
               <OrgCard key={o.id} org={o} />
@@ -157,16 +157,16 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
   );
 }
 
-function Layout({ filters, children, total, sp, base }: { filters: React.ReactNode; children: React.ReactNode; total: number; sp: SP; base: string; }) {
+function Layout({ filters, children, results, sp, base }: { filters: React.ReactNode; children: React.ReactNode; results: Page<unknown>; sp: SP; base: string; }) {
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
       <aside aria-label="Filters">{filters}</aside>
       <section aria-label="Results" className="min-w-0">
         <p className="mb-3 text-[13px] text-muted" aria-live="polite">
-          {total} result{total === 1 ? "" : "s"}
+          {resultCountLabel(results, "result", "results")}
         </p>
         {children}
-        <Pagination page={page(sp)} pageCount={Math.max(1, Math.ceil(total / 20))} baseHref={base} params={sp} />
+        <Pagination page={results.page} hasMore={results.hasMore} baseHref={base} params={sp} />
       </section>
     </div>
   );
@@ -186,7 +186,7 @@ async function People({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
   const r = await searchPeople(viewer, f);
   return (
     <Layout
-      total={r.total}
+      results={r}
       sp={sp}
       base="/discover"
       filters={
@@ -240,7 +240,7 @@ async function Projects({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
   const r = await searchProjects(viewer, f);
   return (
     <Layout
-      total={r.total}
+      results={r}
       sp={sp}
       base="/discover"
       filters={
@@ -296,7 +296,7 @@ async function Organizations({ sp }: { sp: SP }) {
   const r = await searchOrganizations(f);
   return (
     <Layout
-      total={r.total}
+      results={r}
       sp={sp}
       base="/discover"
       filters={
@@ -334,9 +334,9 @@ async function Posts({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
   const r = await searchPosts(viewer, { q: str(sp, "q"), tag: str(sp, "tag"), page: page(sp) });
   return (
     <div className="mx-auto max-w-2xl">
-      <p className="mb-3 text-[13px] text-muted">{r.total} posts</p>
+      <p className="mb-3 text-[13px] text-muted">{resultCountLabel(r, "post", "posts")}</p>
       {r.items.length === 0 ? <EmptyState title="No posts found" /> : <PostList posts={r.items} signedIn={!!viewer} />}
-      <Pagination page={r.page} pageCount={r.pageCount} baseHref="/discover" params={sp} />
+      <Pagination page={r.page} hasMore={r.hasMore} baseHref="/discover" params={sp} />
     </div>
   );
 }

@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 import { Code2, Globe, Lock, Plus, Settings } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
+import { PersonLink } from "@/components/person-link";
+import { personHref, personName } from "@/lib/people";
 import { getProjectPage } from "@/server/projects";
 import { listPostsFor } from "@/server/posts";
 import { listPublishIdentities, hasRank } from "@/server/authz";
@@ -186,14 +188,14 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
           <SectionTitle>Team</SectionTitle>
           <ul className="flex flex-col gap-2.5">
             {p.members.map((m) => {
-              const name = m.user.profile?.displayName ?? m.user.username;
+              const name = personName(m.user);
               return (
                 <li key={m.user.id} className="flex items-center gap-2.5">
                   <Avatar seed={m.user.username} imageKey={m.user.profile?.avatarKey} art={m.user.profile?.avatarArt} size="sm" />
                   <div className="min-w-0">
-                    <Link href={`/u/${m.user.username}`} className="block truncate text-sm font-medium hover:underline">
+                    <PersonLink person={m.user} className="block truncate text-sm font-medium hover:underline">
                       {name}
-                    </Link>
+                    </PersonLink>
                     <p className="truncate text-xs text-muted">{m.title ? `${m.title} · ${memberRoleLabels[m.role]}` : memberRoleLabels[m.role]}</p>
                   </div>
                 </li>
@@ -225,7 +227,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
           <KeyValue
             items={[
               { label: "Organization", value: p.organization && p.organization.status === "ACTIVE" ? <Link href={`/o/${p.organization.slug}`} className="link">{p.organization.name}</Link> : null },
-              { label: "Created by", value: p.createdBy && p.createdBy.status === "ACTIVE" ? <Link href={`/u/${p.createdBy.username}`} className="link">{p.createdBy.profile?.displayName}</Link> : null },
+              { label: "Created by", value: p.createdBy && p.createdBy.status === "ACTIVE" ? <PersonLink person={p.createdBy} className={personHref(p.createdBy) ? "link" : undefined}>{personName(p.createdBy)}</PersonLink> : null },
               { label: "Created", value: formatDate(p.createdAt) },
               { label: "Followers", value: followers },
             ]}

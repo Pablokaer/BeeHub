@@ -24,7 +24,8 @@ for (const [path, title] of [
     await page.goto(path);
     if (title) await expect(page).toHaveTitle(title);
     await expect(page.locator("main")).toHaveCount(1);
-    await expect(page.locator("main")).toHaveAttribute("tabindex", "-1");
+    // The layouts' main is a skip-link target; the 404 page keeps main's own not-found root.
+    if (title) await expect(page.locator("main")).toHaveAttribute("tabindex", "-1");
     await expect(page.locator("h1")).toHaveCount(1);
     const results = await new AxeBuilder({ page }).withRules(landmarkRules).analyze();
     expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`)).toEqual([]);

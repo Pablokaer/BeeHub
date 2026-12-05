@@ -36,6 +36,12 @@ test("Scenarios D & F: connect, then post, mention, like, comment and share", as
   await bPage.goto("/feed?mode=latest");
   const post = bPage.getByRole("article", { name: `Post by ${a.name}` }).first();
   await expect(post.getByRole("link", { name: `@${b.username}` })).toBeVisible();
+  // Links in the text and the meta line are underlined, not told apart by colour alone (A11Y-05).
+  for (const link of [post.getByRole("link", { name: `@${b.username}` }), post.getByRole("link", { name: "#e2etesting" }), post.locator("a:has(time)").first()]) {
+    await expect(link).toHaveCSS("text-decoration-line", "underline");
+  }
+  const linkAxe = await new AxeBuilder({ page: bPage }).include("main article").withRules(["link-in-text-block"]).analyze();
+  expect(linkAxe.violations.map((v) => v.id)).toEqual([]);
   await post.getByRole("button", { name: /\bLike/ }).click();
   await expect(post.getByRole("button", { name: /Unlike/ })).toBeVisible();
 

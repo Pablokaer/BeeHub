@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 import { Globe, MapPin, Plus, Settings } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
+import { PersonLink } from "@/components/person-link";
+import { personName } from "@/lib/people";
 import { getOrganizationPage } from "@/server/organizations";
 import { listPostsFor } from "@/server/posts";
 import { hasRank, listPublishIdentities } from "@/server/authz";
@@ -145,14 +147,14 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
           <SectionTitle>People</SectionTitle>
           <ul className="flex flex-col gap-2.5">
             {org.members.slice(0, 12).map((m) => {
-              const name = m.user.profile?.displayName ?? m.user.username;
+              const name = personName(m.user);
               return (
                 <li key={m.user.id} className="flex items-center gap-2.5">
                   <Avatar seed={m.user.username} imageKey={m.user.profile?.avatarKey} art={m.user.profile?.avatarArt} size="sm" />
                   <div className="min-w-0">
-                    <Link href={`/u/${m.user.username}`} className="block truncate text-sm font-medium hover:underline">
+                    <PersonLink person={m.user} className="block truncate text-sm font-medium hover:underline">
                       {name}
-                    </Link>
+                    </PersonLink>
                     <p className="truncate text-xs text-muted">{m.title ? `${m.title} · ` : ""}{memberRoleLabels[m.role]}</p>
                   </div>
                 </li>

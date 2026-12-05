@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Plus, Search, Briefcase } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { searchOpportunities } from "@/server/search";
+import { resultCountLabel } from "@/lib/pagination";
 import { collaborationLabels, enumKeys, experienceLabels, opportunityCategoryLabels, workModeLabels } from "@/lib/constants";
 import { bool, enumList, list, page, str, type SP } from "@/lib/search-params";
 import { OpportunityCard } from "@/components/opportunity-card";
@@ -114,7 +115,7 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
             </button>
           </form>
           <p className="mb-3 text-[13px] text-muted" aria-live="polite">
-            {results.total} {results.total === 1 ? "opportunity" : "opportunities"}
+            {resultCountLabel(results, "opportunity", "opportunities")}
           </p>
           {results.items.length === 0 ? (
             <EmptyState icon={<Briefcase />} title="No opportunities match these filters" action={<ButtonLink href="/opportunities" variant="secondary" size="sm">Clear filters</ButtonLink>}>
@@ -127,7 +128,7 @@ export default async function OpportunitiesPage({ searchParams }: PageProps<"/op
               ))}
             </div>
           )}
-          <Pagination page={results.page} pageCount={results.pageCount} baseHref="/opportunities" params={sp} />
+          <Pagination page={results.page} hasMore={results.hasMore} baseHref="/opportunities" params={sp} />
         </section>
       </div>
     </div>

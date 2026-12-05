@@ -193,7 +193,7 @@ export function TagInput({
             aria-autocomplete="list"
             aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
             aria-invalid={error ? true : undefined}
-            className="min-w-[8rem] flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted/80"
+            className="min-w-[8rem] flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted"
           />
         </div>
         {open && suggestions.length > 0 && (

@@ -172,7 +172,7 @@ export function Field({
 
 // Keyboard focus shows the global 2px --c-focus outline (globals.css); don't hide it behind a faint ring.
 const control =
-  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted/80 transition-colors hover:border-ink/30 focus:border-accent aria-[invalid=true]:border-danger disabled:opacity-60";
+  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted transition-colors hover:border-ink/30 focus:border-accent aria-[invalid=true]:border-danger disabled:opacity-60";
 
 /** id, aria-invalid and aria-describedby for a custom control rendered inside <Field>. */
 export function useControlProps(name?: string) {

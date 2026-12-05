@@ -5,7 +5,7 @@ import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
 import { commentSchema, messageSchema, postSchema, reportSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
-import { requireVerifiedViewer, requireViewer } from "@/server/auth/viewer";
+import { getRequestContext, requireVerifiedViewer, requireViewer } from "@/server/auth/viewer";
 import {
   blockUser, cancelConnectionRequest, follow, removeConnection, respondToConnectionRequest, respondToFollowRequest,
   sendConnectionRequest, unfollow, type FollowTarget,
@@ -13,7 +13,7 @@ import {
 import { addComment, createPost, deleteComment, deletePost, toggleLike, toggleSave } from "@/server/posts";
 import { sendMessage, startConversation } from "@/server/messaging";
 import { markAllNotificationsRead, markNotificationRead } from "@/server/notifications";
-import { fileReport, resolveReport, setUserSuspended, type ModerationAction } from "@/server/moderation";
+import { fileReport, listAuditLogNetwork, resolveReport, setUserSuspended, type ModerationAction } from "@/server/moderation";
 import { ValidationError } from "@/server/errors";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "");
@@ -189,9 +189,9 @@ export async function sendMessageAction(_prev: ActionState, formData: FormData):
 export async function markNotificationReadAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const viewer = await requireViewer();
-    await markNotificationRead(viewer, str(formData, "id"));
-    const href = str(formData, "href");
-    if (href.startsWith("/") && !href.startsWith("//")) redirect(href);
+    // The destination is read from the viewer's own notification row, not the form.
+    const href = await markNotificationRead(viewer, str(formData, "id"));
+    if (href) redirect(href);
     refresh();
     return { ok: true };
   });
@@ -233,5 +233,15 @@ export async function suspendUserAction(_prev: ActionState, formData: FormData):
     await setUserSuspended(viewer, str(formData, "userId"), str(formData, "suspended") === "true");
     refresh();
     return { ok: true, message: "Account status updated." };
+  });
+}
+
+export type AuditNetworkRow = Awaited<ReturnType<typeof listAuditLogNetwork>>[number];
+
+/** ADMIN-only: reveals IP addresses and user agents of recent audit entries. The access itself is audited. */
+export async function revealAuditNetworkAction(_prev: ActionState<AuditNetworkRow[]>, _formData: FormData): Promise<ActionState<AuditNetworkRow[]>> {
+  return runAction(async () => {
+    const viewer = await requireViewer();
+    return { ok: true, data: await listAuditLogNetwork(viewer, 150, await getRequestContext()) };
   });
 }
