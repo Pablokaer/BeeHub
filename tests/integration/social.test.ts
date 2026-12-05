@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
 import {
   areConnected, blockUser, cancelConnectionRequest, follow, listConnectionRequests, mutualConnections,
@@ -9,7 +9,7 @@ import { getFeed } from "@/server/feed";
 import { createProject } from "@/server/projects";
 import { canMessage } from "@/server/messaging";
 import { getPublicProfile } from "@/server/profiles";
-import { fileReport, resolveReport } from "@/server/moderation";
+import { fileReport, listReports, resolveReport } from "@/server/moderation";
 import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
 import { createOpportunity } from "@/server/opportunities";
 
@@ -184,5 +184,48 @@ describe("Scenario F: posts and interactions", () => {
     await resolveReport(mod, r.id, "remove_content", "spam");
     expect(await getPost(viewerOf(reporter), p.id)).toBeNull();
     expect(await db.auditLog.count({ where: { action: "moderation.remove_content" } })).toBe(1);
+  });
+
+  it("loads the moderation queue previews with one query per target type", async () => {
+    const author = await createUser({ name: "Ada Author", username: "ada" });
+    const mod = await createUser({ role: "MODERATOR" });
+    const posts = await Promise.all(["one", "two", "three"].map((b) => createPost(author, post(`post ${b}`))));
+    const comment = await addComment(author, { postId: posts[0].id, body: "a comment" });
+    const report = (targetType: "USER" | "POST" | "COMMENT" | "MESSAGE", targetId: string) =>
+      db.report.create({ data: { targetType, targetId, reason: "SPAM" } });
+    // Several reports per type, including two on the same post and one on a message that no longer exists.
+    for (const p of posts) await report("POST", p.id);
+    await report("POST", posts[0].id);
+    await report("COMMENT", comment.id);
+    await report("USER", author.id);
+    await report("MESSAGE", "gone");
+
+    const calls = {
+      postFindMany: vi.spyOn(db.post, "findMany"), commentFindMany: vi.spyOn(db.comment, "findMany"),
+      userFindMany: vi.spyOn(db.user, "findMany"), messageFindMany: vi.spyOn(db.message, "findMany"),
+      postFindUnique: vi.spyOn(db.post, "findUnique"), commentFindUnique: vi.spyOn(db.comment, "findUnique"),
+      userFindUnique: vi.spyOn(db.user, "findUnique"), messageFindUnique: vi.spyOn(db.message, "findUnique"),
+    };
+    let reports;
+    try {
+      reports = await listReports(mod);
+      expect(calls.postFindMany).toHaveBeenCalledTimes(1);
+      expect(calls.commentFindMany).toHaveBeenCalledTimes(1);
+      expect(calls.userFindMany).toHaveBeenCalledTimes(1);
+      expect(calls.messageFindMany).toHaveBeenCalledTimes(1);
+      for (const k of ["postFindUnique", "commentFindUnique", "userFindUnique", "messageFindUnique"] as const) expect(calls[k]).not.toHaveBeenCalled();
+      // Duplicate targets are loaded once.
+      expect(calls.postFindMany.mock.calls[0][0]!.where!.id).toEqual({ in: posts.map((p) => p.id) });
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    expect(reports).toHaveLength(7);
+    const target = (type: string, id: string) => reports.find((r) => r.targetType === type && r.targetId === id)!.target;
+    expect(target("POST", posts[1].id)).toEqual({ title: "Post by @ada", body: "post two", href: `/posts/${posts[1].id}`, status: "PUBLISHED" });
+    expect(reports.filter((r) => r.targetId === posts[0].id).map((r) => r.target.body)).toEqual(["post one", "post one"]);
+    expect(target("COMMENT", comment.id)).toEqual({ title: "Comment by @ada", body: "a comment", href: `/posts/${posts[0].id}#c-${comment.id}`, status: "PUBLISHED" });
+    expect(target("USER", author.id)).toEqual({ title: "Ada Author", body: null, href: "/u/ada", status: "ACTIVE" });
+    expect(target("MESSAGE", "gone")).toEqual({ title: "Message from @unknown", body: null, href: null, status: "DELETED" });
   });
 });
