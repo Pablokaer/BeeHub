@@ -1171,6 +1171,8 @@ model Notification {
   @@index([emailOutboxId])
   /// Retention purge of read notifications (src/server/retention.ts).
   @@index([readAt])
+  // Plus the partial index "Notification_email_queued_idx" on (createdAt, id) for the unclaimed QUEUED rows
+  // the digest reads, in SQL only (migration 20261205816500): Prisma needs a preview feature for partial indexes.
 }
 
 model NotificationPreference {
@@ -1252,7 +1254,7 @@ model EmailOutbox {
   to        String
   subject   String
   text      String
-  /// Template: verify-email, password-reset, password-changed, failed-logins, notification-digest,
+  /// Template: verify-email, password-reset, password-changed, failed-logins, signup-attempt, notification-digest,
   /// email-change-confirm, email-change-notice, email-in-use, email-change-reverted,
   /// account-deletion, deletion-cancelled.
   kind      String

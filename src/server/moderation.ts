@@ -1,11 +1,11 @@
 import "server-only";
-import type { ReportReason, ReportStatus, ReportTarget } from "@/generated/prisma/enums";
+import type { ReportReason, ReportStatus, ReportTarget, SiteRole } from "@/generated/prisma/enums";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
 import { hasRecentTwoFactor, isStaff, type Actor, type RequestContext } from "./auth/types";
-import { lockCredentials } from "./auth/service";
+import { lockCredentials, revokeOtherSessions } from "./auth/service";
 import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
 import { getOrgRole, getProjectRole } from "./authz";
@@ -201,6 +201,26 @@ export async function setUserSuspended(actor: Actor, userId: string, suspended: 
     await tx.user.updateMany({ where: { id: userId, status: { not: "DELETED" }, deletionScheduledFor: { not: null } }, data: { status: "DEACTIVATED" } });
   });
   await audit({ actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId });
+}
+
+/**
+ * Changes a member's site role (admins only, with a recent second factor like every staff action).
+ * Every session of the member is revoked, so the new privileges, granted or withdrawn, only ever
+ * apply after a fresh sign-in.
+ */
+export async function setSiteRole(actor: Actor, userId: string, role: SiteRole) {
+  assertStaff(actor);
+  if (actor.role !== "ADMIN") throw new ForbiddenError();
+  if (userId === actor.id) throw new ForbiddenError("You can't change your own role.");
+  const target = await db.user.findUnique({ where: { id: userId }, select: { role: true, status: true } });
+  if (!target || target.status === "DELETED") throw new NotFoundError();
+  if (target.role === role) return;
+  await db.$transaction(async (tx) => {
+    await lockCredentials(tx, userId);
+    await tx.user.update({ where: { id: userId }, data: { role } });
+    await revokeOtherSessions(userId, null, tx);
+  });
+  await audit({ actorId: actor.id, action: "moderation.role_changed", entityType: "User", entityId: userId, metadata: { from: target.role, to: role } });
 }
 
 /**

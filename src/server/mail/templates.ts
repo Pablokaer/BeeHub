@@ -56,6 +56,21 @@ Someone tried several times to sign in to your account with a wrong password, so
   };
 }
 
+export function signupAttemptTemplate(name: string) {
+  return {
+    subject: `Someone tried to sign up to ${siteConfig.name} with your email`,
+    text: `Hi ${name},
+
+Someone just tried to create a ${siteConfig.name} account with this email address. You already have an account, so nothing changed.
+
+If it was you, sign in instead: ${url("/login")}
+Forgot your password? Reset it here: ${url("/forgot-password")}
+
+If it wasn't you, you can ignore this email.
+`,
+  };
+}
+
 export function notificationDigestTemplate(name: string, items: { text: string; href: string }[]) {
   const lines = items.slice(0, 20).map((i) => `• ${i.text}\n  ${url(i.href)}`);
   const more = items.length > 20 ? `\n…and ${items.length - 20} more.` : "";
