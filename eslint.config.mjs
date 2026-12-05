@@ -11,6 +11,21 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
   },
+  // Architecture rule (docs/ARCHITECTURE.md): pages, actions and route handlers reach the
+  // database only through services in src/server. Type-only imports stay allowed.
+  {
+    files: ["src/app/**"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": ["error", {
+        patterns: [{
+          // Covers the "@/..." aliases and relative paths alike.
+          group: ["**/server/db", "**/generated/prisma/client", "**/generated/prisma/internal/**", "@prisma/client"],
+          message: "Call a service in src/server instead of using the database client from src/app (type-only imports are fine).",
+          allowTypeImports: true,
+        }],
+      }],
+    },
+  },
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",

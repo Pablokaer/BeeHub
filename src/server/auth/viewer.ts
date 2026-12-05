@@ -5,7 +5,8 @@ import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { env } from "../env";
 import { clientIpFrom } from "../security/client-ip";
-import { EmailNotVerifiedError, UnauthenticatedError } from "../errors";
+import { UnauthenticatedError } from "../errors";
+import { assertVerified } from "./verified";
 import { createSession, deleteSessionByToken, resolveSession } from "./service";
 import { hasRecentTwoFactor, isStaff, type RequestContext, type Viewer } from "./types";
 
@@ -63,9 +64,7 @@ export async function requireStaffPage(path: string): Promise<Viewer> {
   return viewer;
 }
 
-export function assertVerified(viewer: Pick<Viewer, "emailVerified">) {
-  if (env().REQUIRE_EMAIL_VERIFICATION && !viewer.emailVerified) throw new EmailNotVerifiedError();
-}
+export { assertVerified };
 
 export async function getRequestContext(): Promise<RequestContext> {
   const h = await headers();

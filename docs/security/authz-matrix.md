@@ -210,7 +210,7 @@ Target is user T. Columns are the viewer.
 | OPP-15 | Apply to DRAFT / REMOVED | N | N | N | N | N | N | `applications.ts:36` |
 | OPP-16 | Apply to opportunity of PRIVATE / non-ACTIVE project | N | N | N | N | N | N | `applications.ts:37` |
 | OPP-17 | Apply to CLOSED/FILLED/ARCHIVED or past deadline | 401 | D | D | D | D | D | `applications.ts:38`; `opportunity-visibility.ts:27` |
-| OPP-18 | Apply to org-owned opportunity of ARCHIVED org (after reopen) / personal opportunity of a SUSPENDED creator | 401 | A* | — | — | — | A* | `applications.ts:36-40` (no org/creator status check) — F-07 |
+| OPP-18 | Apply to org-owned opportunity of ARCHIVED org (after reopen) / personal opportunity of a SUSPENDED creator | 401 | N | — | — | — | N | `applyToOpportunity` in `applications.ts` checks org and personal creator status — F-07 resolved |
 | OPP-19 | Apply when blocked with a manager who is not the creator | 401 | — | A* (NE) | — | — | — | `applications.ts:40` (creator only) — F-09 |
 | OPP-20 | List managed opportunities (`/opportunities/manage`) | 401 | own scope | — | none | A | own scope | `opportunities.ts:206-232 (listManagedOpportunities)` |
 | OPP-21 | Open edit page | 401 | N | — | N | A | N | `opportunities.ts:234-235`; `src/app/(app)/opportunities/[id]/edit/page.tsx:15` |
@@ -230,7 +230,7 @@ Target is user T. Columns are the viewer.
 | APP-04 | Re-apply after WITHDRAWN | 401 | A | — | — | — | — | `applications.ts:44-45` |
 | APP-05 | Withdraw (not ACCEPTED/REJECTED) | 401 | A | N | N | N | N | `actions/opportunities.ts:62`; `applications.ts:74-78` |
 | APP-06 | Change status (per `STATUS_FLOW`) | 401 | D | A | D | D | D | `actions/opportunities.ts:71`; `applications.ts:96-98` |
-| APP-07 | Change status on REMOVED opportunity / ARCHIVED or REMOVED project | 401 | D | A* | D | D | D | `applications.ts:91-96` (no state check) — F-22 |
+| APP-07 | Change status on REMOVED opportunity / ARCHIVED or REMOVED project | 401 | D | D | D | D | D | `updateApplicationStatus` in `applications.ts` rejects REMOVED opportunities and inactive project/org owners — F-22 resolved |
 | APP-08 | ACCEPTED adds applicant to project team as MEMBER | — | — | A (default `addToTeam`) | — | — | — | `applications.ts:104-111` (upsert never changes an existing role) |
 | APP-09 | View own sent applications (status timeline, no notes) | 401 | A | — | — | — | — | `applications.ts:135-145` (events select excludes `note`) |
 | APP-10 | View received applications incl. applicant card, message, portfolio, events with notes | 401 | N | A | N | N | N | `applications.ts:149-177`; page `src/app/(app)/applications/received/page.tsx:25` |
@@ -543,6 +543,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
   - `src/server/applications.ts:36-40`: applying doesn't check org status or the personal creator's status (OPP-18), so applications by id still work in those states.
   - `opportunities.ts:191-193`: a non-manager team member (P-MEM) gets 404 on the detail page of their own private project's opportunity, although `projects.ts:120` lists it for them (OPP-05).
 - Fix: one `opportunityOwnerActive(o)` predicate used by publish, reopen, apply and detail; close OPEN opportunities when a project goes PRIVATE; let any project role view the detail page.
+- **Resolved in #58** except the OPP-05 detail-page gap (checked by `tests/authz`, OPP-18, and `tests/integration/state-consistency.test.ts`): going PRIVATE or ARCHIVED closes OPEN opportunities and notifies pending applicants; publish and reopen require active owners and a public project; applying checks org and personal creator status.
 
 ### F-08 (P3) Org MEMBERs see the org's private projects
 - Location: `src/server/organizations.ts:110` (`viewerRole ? {}` includes MEMBER), rendered at `src/app/(app)/o/[slug]/page.tsx:116`; but org MEMBER gets no delegated project role (`src/server/authz.ts:65-66`), so the project page is a 404 for them.
@@ -619,6 +620,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 ### F-22 (P3) Application decisions ignore opportunity/project state
 - Location: `src/server/applications.ts:91-114` (no check of opportunity REMOVED, project ARCHIVED/REMOVED, applicant status or blocks before upserting a `ProjectMember`).
 - Fix: reuse `assertCanManageOpportunity` (rejects REMOVED) and refuse team insertion for inactive projects or blocked pairs.
+- **Partly resolved in #58** (checked by `tests/authz`, APP-07): decisions are refused on REMOVED opportunities and for ARCHIVED/REMOVED project or organization owners. Applicant status and blocks are still not checked.
 
 ### F-23 (P3) Report endpoint is an existence oracle
 - Location: `src/server/moderation.ts:9-23`: `NOT_FOUND` vs success reveals whether any id exists (private project, draft opportunity). IDs are cuids, so practical risk is low.
@@ -628,6 +630,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 ### F-24 (P3) Archived organizations still act as publishers in some paths
 - Location: `src/server/authz.ts:86-93` rejects only REMOVED, so `createProject` (`projects.ts:38`) and "apply on behalf of" (`applications.ts:41`) accept ARCHIVED orgs (posting/opportunities are protected by `resolveActingAs`'s ACTIVE check, `authz.ts:116`).
 - Fix: reject non-ACTIVE orgs for `publish`.
+- **Resolved in #58**: `assertActiveOrgPermission` rejects ARCHIVED orgs in `createProject`, moving a project and "apply on behalf of".
 
 ### Checked and found correct (no finding)
 - Admins cannot grant ADMIN/OWNER or touch peers via invite, role change or removal (`authz.ts:96-103`, `invitations.ts:21-24`, `projects.ts:205-208`, `organizations.ts:174-176`). Delegated org roles never exceed project ADMIN (`authz.ts:65`).
