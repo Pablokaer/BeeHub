@@ -1,4 +1,4 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 /**
  * With Cache Components, Next.js keeps recently visited routes mounted but hidden
@@ -19,6 +19,11 @@ export async function query<T extends pg.QueryResultRow>(sql: string, params: un
   } finally {
     await client.end();
   }
+}
+
+/** Waits until React has hydrated the element (its event props are attached), so a key press runs the client handler. */
+export async function hydrated(control: Locator) {
+  await expect.poll(() => control.evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps")))).toBe(true);
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 8);
