@@ -284,6 +284,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` | Only during a key rotation: the old key, still read (never written with) until `npm run security:reencrypt-2fa` has re-encrypted every TOTP secret under the new one. Empty otherwise |
 | `ACCOUNT_DELETION_GRACE_DAYS` | Days (1 to 30, default 14) a deleted account can be restored before it is erased; see [docs/privacy/retention.md](docs/privacy/retention.md) |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile bot challenge on sign-up, password-reset requests and after 3 failed sign-ins for one account from one address, verified server-side (fails closed). Off unless both are set; when on, the CSP also allows `https://challenges.cloudflare.com` |
+| `PWNED_PASSWORDS_CHECK` | Reject new passwords found in Have I Been Pwned (k-anonymity range lookup, 2.5 s timeout, fails open). Default `true`; the e2e suite sets `false` |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
