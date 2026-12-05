@@ -190,9 +190,9 @@ export async function sendMessageAction(_prev: ActionState, formData: FormData):
 export async function markNotificationReadAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const viewer = await requireViewer();
-    await markNotificationRead(viewer, str(formData, "id"));
-    const href = str(formData, "href");
-    if (href.startsWith("/") && !href.startsWith("//")) redirect(href);
+    // The destination is read from the viewer's own notification row, not the form.
+    const href = await markNotificationRead(viewer, str(formData, "id"));
+    if (href) redirect(href);
     refresh();
     return { ok: true };
   });

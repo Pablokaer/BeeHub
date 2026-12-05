@@ -15,7 +15,8 @@ ALTER TYPE "NotificationType" ADD VALUE 'MODERATION_NOTICE';
 -- AlterTable
 ALTER TABLE "User" ADD COLUMN     "suspendedAt" TIMESTAMP(3),
 ADD COLUMN     "suspendedById" TEXT,
-ADD COLUMN     "suspendedByRole" "SiteRole";
+ADD COLUMN     "suspendedByRole" "SiteRole",
+ADD COLUMN     "suspensionReason" TEXT;
 
 -- CreateTable
 CREATE TABLE "Appeal" (

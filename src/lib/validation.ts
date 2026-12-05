@@ -148,6 +148,14 @@ export const changeEmailSchema = z.object({ email: emailSchema, currentPassword:
 
 export const confirmPasswordSchema = z.object({ currentPassword: z.string().min(1, "Enter your password") });
 
+/** A 6-digit authenticator code or a recovery code (the server tells them apart). */
+const secondFactorCode = z.string().trim().min(6, "Enter the code from your authenticator app").max(40, "That code is too long");
+
+export const twoFactorCodeSchema = z.object({ code: secondFactorCode });
+
+/** Turning two-factor on or off: the current password plus a code. */
+export const passwordAndCodeSchema = z.object({ currentPassword: z.string().min(1, "Enter your password"), code: secondFactorCode });
+
 // ───────────── Profile ─────────────
 
 

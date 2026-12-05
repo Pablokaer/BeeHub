@@ -3,12 +3,14 @@ import type { ReportReason, ReportStatus, ReportTarget, SiteRole } from "@/gener
 import { reportReasonLabels } from "@/lib/constants";
 import { db } from "./db";
 import { audit } from "./audit";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
+import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
-import { randomToken, sha256 } from "./security/crypto";
-import { sendEmail } from "./mail/mailer";
-import { suspensionNoticeTemplate } from "./mail/templates";
-import { isStaff, type Actor } from "./auth/types";
+import { hasRecentTwoFactor, isStaff, type Actor } from "./auth/types";
+import { lockCredentials } from "./auth/service";
+import { cancelQueuedEmails, queueEmail } from "./mail/outbox";
+import { flushInlineJobs } from "./jobs/queue";
+import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
+import { scheduledTasksOverview } from "./jobs/scheduler";
 
 async function targetExists(type: ReportTarget, id: string) {
   switch (type) {
@@ -38,40 +40,51 @@ export async function fileReport(actor: Actor, input: { targetType: ReportTarget
   return r;
 }
 
-function assertStaff(actor: Actor) {
+/** Staff only, and only with a second factor entered recently in this session (SEC-09). */
+export function assertStaff(actor: Actor) {
   if (!isStaff(actor)) throw new ForbiddenError();
+  if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
 }
 
-/** Loads a short preview of each reported item for the moderation queue. */
-async function preview(type: ReportTarget, id: string): Promise<{ title: string; body: string | null; href: string | null; status: string }> {
+type Preview = { title: string; body: string | null; href: string | null; status: string };
+
+/** Maps each id to a preview built from its row (or from `undefined` when the row is gone). */
+function byId<T extends { id: string }>(ids: string[], rows: T[], build: (row: T | undefined, id: string) => Preview) {
+  const rowsById = new Map(rows.map((r) => [r.id, r]));
+  return new Map(ids.map((id) => [id, build(rowsById.get(id), id)]));
+}
+
+/** Loads a short preview of the reported items of one type for the moderation queue, in one query. */
+async function previews(type: ReportTarget, ids: string[]): Promise<Map<string, Preview>> {
+  const where = { id: { in: ids } };
   switch (type) {
     case "USER": {
-      const u = await db.user.findUnique({ where: { id }, select: { username: true, status: true, profile: { select: { displayName: true, headline: true, bio: true } } } });
-      return { title: u?.profile?.displayName ?? u?.username ?? "Deleted user", body: u?.profile?.bio ?? u?.profile?.headline ?? null, href: u ? `/u/${u.username}` : null, status: u?.status ?? "DELETED" };
+      const rows = await db.user.findMany({ where, select: { id: true, username: true, status: true, profile: { select: { displayName: true, headline: true, bio: true } } } });
+      return byId(ids, rows, (u) => ({ title: u?.profile?.displayName ?? u?.username ?? "Deleted user", body: u?.profile?.bio ?? u?.profile?.headline ?? null, href: u ? `/u/${u.username}` : null, status: u?.status ?? "DELETED" }));
     }
     case "POST": {
-      const p = await db.post.findUnique({ where: { id }, select: { body: true, status: true, author: { select: { username: true } } } });
-      return { title: `Post by @${p?.author.username ?? "unknown"}`, body: p?.body ?? null, href: `/posts/${id}`, status: p?.status ?? "DELETED" };
+      const rows = await db.post.findMany({ where, select: { id: true, body: true, status: true, author: { select: { username: true } } } });
+      return byId(ids, rows, (p, id) => ({ title: `Post by @${p?.author.username ?? "unknown"}`, body: p?.body ?? null, href: `/posts/${id}`, status: p?.status ?? "DELETED" }));
     }
     case "COMMENT": {
-      const c = await db.comment.findUnique({ where: { id }, select: { body: true, status: true, postId: true, author: { select: { username: true } } } });
-      return { title: `Comment by @${c?.author.username ?? "unknown"}`, body: c?.body ?? null, href: c ? `/posts/${c.postId}#c-${id}` : null, status: c?.status ?? "DELETED" };
+      const rows = await db.comment.findMany({ where, select: { id: true, body: true, status: true, postId: true, author: { select: { username: true } } } });
+      return byId(ids, rows, (c, id) => ({ title: `Comment by @${c?.author.username ?? "unknown"}`, body: c?.body ?? null, href: c ? `/posts/${c.postId}#c-${id}` : null, status: c?.status ?? "DELETED" }));
     }
     case "PROJECT": {
-      const p = await db.project.findUnique({ where: { id }, select: { name: true, summary: true, slug: true, status: true } });
-      return { title: p?.name ?? "Deleted project", body: p?.summary ?? null, href: p ? `/p/${p.slug}` : null, status: p?.status ?? "DELETED" };
+      const rows = await db.project.findMany({ where, select: { id: true, name: true, summary: true, slug: true, status: true } });
+      return byId(ids, rows, (p) => ({ title: p?.name ?? "Deleted project", body: p?.summary ?? null, href: p ? `/p/${p.slug}` : null, status: p?.status ?? "DELETED" }));
     }
     case "ORGANIZATION": {
-      const o = await db.organization.findUnique({ where: { id }, select: { name: true, tagline: true, slug: true, status: true } });
-      return { title: o?.name ?? "Deleted organization", body: o?.tagline ?? null, href: o ? `/o/${o.slug}` : null, status: o?.status ?? "DELETED" };
+      const rows = await db.organization.findMany({ where, select: { id: true, name: true, tagline: true, slug: true, status: true } });
+      return byId(ids, rows, (o) => ({ title: o?.name ?? "Deleted organization", body: o?.tagline ?? null, href: o ? `/o/${o.slug}` : null, status: o?.status ?? "DELETED" }));
     }
     case "OPPORTUNITY": {
-      const o = await db.opportunity.findUnique({ where: { id }, select: { title: true, description: true, status: true } });
-      return { title: o?.title ?? "Deleted opportunity", body: o?.description?.slice(0, 400) ?? null, href: `/opportunities/${id}`, status: o?.status ?? "DELETED" };
+      const rows = await db.opportunity.findMany({ where, select: { id: true, title: true, description: true, status: true } });
+      return byId(ids, rows, (o, id) => ({ title: o?.title ?? "Deleted opportunity", body: o?.description?.slice(0, 400) ?? null, href: `/opportunities/${id}`, status: o?.status ?? "DELETED" }));
     }
     case "MESSAGE": {
-      const m = await db.message.findUnique({ where: { id }, select: { body: true, sender: { select: { username: true } } } });
-      return { title: `Message from @${m?.sender.username ?? "unknown"}`, body: m?.body ?? null, href: null, status: m ? "PUBLISHED" : "DELETED" };
+      const rows = await db.message.findMany({ where, select: { id: true, body: true, sender: { select: { username: true } } } });
+      return byId(ids, rows, (m) => ({ title: `Message from @${m?.sender.username ?? "unknown"}`, body: m?.body ?? null, href: null, status: m ? "PUBLISHED" : "DELETED" }));
     }
   }
 }
@@ -87,7 +100,14 @@ export async function listReports(actor: Actor, status: ReportStatus = "OPEN") {
       resolvedBy: { select: { username: true } },
     },
   });
-  return Promise.all(reports.map(async (r) => ({ ...r, target: await preview(r.targetType, r.targetId) })));
+  // One query per target type (not per report): group the distinct ids, load them together, map back.
+  const idsByType = new Map<ReportTarget, Set<string>>();
+  for (const r of reports) {
+    const ids = idsByType.get(r.targetType) ?? new Set<string>();
+    idsByType.set(r.targetType, ids.add(r.targetId));
+  }
+  const loaded = new Map(await Promise.all([...idsByType].map(async ([type, ids]) => [type, await previews(type, [...ids])] as const)));
+  return reports.map((r) => ({ ...r, target: loaded.get(r.targetType)!.get(r.targetId)! }));
 }
 
 export type ModerationAction = "dismiss" | "remove_content" | "suspend_user" | "restore";
@@ -125,7 +145,6 @@ const ACTION_TARGETS: Record<Exclude<ModerationAction, "dismiss">, readonly Repo
   restore: ["USER", "POST", "COMMENT", "PROJECT", "ORGANIZATION", "OPPORTUNITY"],
 };
 
-const APPEAL_TTL_MS = 30 * 24 * 3600 * 1000;
 const DEFAULT_REASON = "A violation of our community guidelines";
 
 /** Ends a moderator's reason with exactly one full stop, so notices never read "spam..". */
@@ -213,6 +232,7 @@ async function closeOpenAppeals(actor: Actor, type: ReportTarget, id: string) {
  * type and its current status, then notifies the affected member.
  */
 export async function applyAction(actor: Actor, type: ReportTarget, id: string, action: Exclude<ModerationAction, "dismiss">, reason: string | null) {
+  assertStaff(actor);
   if (!ACTION_TARGETS[action].includes(type)) throw new ValidationError("That action doesn't apply to this kind of report.");
   if (type === "USER") return setUserSuspended(actor, id, action === "suspend_user", reason ?? undefined);
   const restore = action === "restore";
@@ -256,49 +276,57 @@ async function changeStatus(type: Exclude<ReportTarget, "USER" | "MESSAGE">, id:
 
 /**
  * Suspends or reinstates an account. A suspension records who imposed it and their role, and
- * only the same or a higher rank can lift it. Only ACTIVE accounts can be suspended and lifting
- * always returns them to ACTIVE, so a self-deactivated account is never reactivated here. The
- * member is emailed an appeal link,
- * since a suspended account can't sign in.
+ * only the same or a higher rank can lift it. Only ACTIVE accounts (or ones whose deletion is
+ * pending) can be suspended, and lifting returns them to ACTIVE (or to DEACTIVATED while a
+ * deletion is pending), so a self-deactivated account is never reactivated here. The member is
+ * emailed an appeal link, since a suspended account can't sign in.
  */
 export async function setUserSuspended(actor: Actor, userId: string, suspended: boolean, reason?: string) {
   assertStaff(actor);
   if (userId === actor.id) throw new ForbiddenError("You can't change your own account status.");
   const target = await db.user.findUnique({
     where: { id: userId },
-    select: { role: true, status: true, email: true, username: true, suspendedByRole: true, profile: { select: { displayName: true } } },
+    select: { role: true, status: true, email: true, suspendedByRole: true, deletionScheduledFor: true },
   });
   if (!target || target.status === "DELETED") throw new NotFoundError();
+  if (target.role === "ADMIN" || (target.role === "MODERATOR" && actor.role !== "ADMIN")) throw new ForbiddenError("You can't suspend this account.");
   if (suspended) {
-    if (target.role === "ADMIN" || (target.role === "MODERATOR" && actor.role !== "ADMIN")) throw new ForbiddenError("You can't suspend this account.");
-    if (target.status === "DEACTIVATED") throw new ConflictError("This account is deactivated, so there's nothing to suspend.");
-    const token = randomToken(32);
+    // A self-deactivated account has nothing to suspend, unless its deletion is pending: its owner could still sign in to cancel it.
+    if (target.status === "DEACTIVATED" && !target.deletionScheduledFor) throw new ConflictError("This account is deactivated, so there's nothing to suspend.");
+    // Under the account's lock, like sign-in, restore and erasure, so none of them interleaves with this change.
     const done = await db.$transaction(async (tx) => {
+      await lockCredentials(tx, userId);
       const { count } = await tx.user.updateMany({
-        where: { id: userId, status: "ACTIVE" },
-        data: { status: "SUSPENDED", suspendedById: actor.id, suspendedByRole: actor.role, suspendedAt: new Date() },
+        where: { id: userId, OR: [{ status: "ACTIVE" }, { status: "DEACTIVATED", deletionScheduledFor: { not: null } }] },
+        data: { status: "SUSPENDED", suspendedById: actor.id, suspendedByRole: actor.role, suspendedAt: new Date(), suspensionReason: reason ?? null },
       });
       if (count !== 1) return false;
       await tx.session.deleteMany({ where: { userId } });
       await tx.authToken.deleteMany({ where: { userId, type: "APPEAL" } });
-      await tx.authToken.create({ data: { userId, type: "APPEAL", tokenHash: sha256(token), expiresAt: new Date(Date.now() + APPEAL_TTL_MS) } });
+      // The notice carries a one-time appeal link (APPEAL token), issued when the email is sent.
+      await queueEmail(tx, { kind: "suspension-notice", to: target.email, userId });
       return true;
     });
     if (!done) throw new ConflictError("This account is already suspended.");
-    const tpl = suspensionNoticeTemplate(target.profile?.displayName ?? target.username, reason ?? DEFAULT_REASON, token);
-    await sendEmail({ to: target.email, subject: tpl.subject, text: tpl.text, kind: "suspension-notice" });
+    await flushInlineJobs();
   } else {
     if (target.status !== "SUSPENDED") throw new ConflictError("This account isn't suspended.");
     // Suspensions from before roles were recorded count as an administrator's.
     if (RANK[actor.role] < RANK[target.suspendedByRole ?? "ADMIN"]) {
       throw new ForbiddenError("An administrator suspended this account, so only an administrator can lift the suspension.");
     }
-    const { count } = await db.user.updateMany({
-      where: { id: userId, status: "SUSPENDED" },
-      data: { status: "ACTIVE", suspendedById: null, suspendedByRole: null, suspendedAt: null },
+    const lifted = { suspendedById: null, suspendedByRole: null, suspendedAt: null, suspensionReason: null };
+    const done = await db.$transaction(async (tx) => {
+      await lockCredentials(tx, userId);
+      // An account whose deletion is pending goes back to DEACTIVATED: it stays hidden until it is erased or its owner restores it.
+      const active = await tx.user.updateMany({ where: { id: userId, status: "SUSPENDED", deletionScheduledFor: null }, data: { status: "ACTIVE", ...lifted } });
+      const pending = await tx.user.updateMany({ where: { id: userId, status: "SUSPENDED", deletionScheduledFor: { not: null } }, data: { status: "DEACTIVATED", ...lifted } });
+      if (active.count + pending.count !== 1) return false;
+      await tx.authToken.deleteMany({ where: { userId, type: "APPEAL" } });
+      await cancelQueuedEmails(tx, userId, ["suspension-notice", "appeal-upheld"]);
+      return true;
     });
-    if (count !== 1) throw new ConflictError("This account isn't suspended.");
-    await db.authToken.deleteMany({ where: { userId, type: "APPEAL" } });
+    if (!done) throw new ConflictError("This account isn't suspended.");
     await closeOpenAppeals(actor, "USER", userId);
     await moderationNotice(userId, "Your account was reinstated after a moderation review.", "/feed");
   }
@@ -322,4 +350,11 @@ export async function moderationStats(actor: Actor) {
     db.project.count({ where: { status: "ACTIVE" } }),
   ]);
   return { open, users, posts, projects };
+}
+
+/** Background job queue health for staff: counts by status, the scheduled tasks' last runs and the most recent dead jobs. */
+export async function backgroundJobsOverview(actor: Actor) {
+  assertStaff(actor);
+  const [counts, dead, scheduled] = await Promise.all([jobCountsByStatus(), listDeadJobs(10), scheduledTasksOverview()]);
+  return { counts, dead, scheduled };
 }

@@ -6,10 +6,10 @@ import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
 import { sha256 } from "./security/crypto";
-import { sendEmail } from "./mail/mailer";
-import { suspensionAppealUpheldTemplate } from "./mail/templates";
-import { applyAction, assertNotInvolved, moderationNotice, targetInfo } from "./moderation";
-import { isStaff, type Actor } from "./auth/types";
+import { queueEmail } from "./mail/outbox";
+import { flushInlineJobs } from "./jobs/queue";
+import { applyAction, assertNotInvolved, assertStaff, moderationNotice, targetInfo } from "./moderation";
+import type { Actor } from "./auth/types";
 
 /** Content a signed-in member can appeal. Messages are deleted outright; suspended accounts appeal by emailed link. */
 const APPEALABLE_CONTENT: readonly ReportTarget[] = ["POST", "COMMENT", "PROJECT", "ORGANIZATION", "OPPORTUNITY"];
@@ -78,7 +78,7 @@ export async function fileSuspensionAppeal(token: string, message: string) {
 }
 
 export async function listAppeals(actor: Actor, status: AppealStatus = "OPEN") {
-  if (!isStaff(actor)) throw new ForbiddenError();
+  assertStaff(actor);
   const appeals = await db.appeal.findMany({
     where: { status },
     orderBy: { createdAt: status === "OPEN" ? "asc" : "desc" },
@@ -109,7 +109,7 @@ export type AppealDecision = "uphold" | "overturn";
  * the usual rank rules); either way the member is told the outcome.
  */
 export async function resolveAppeal(actor: Actor, appealId: string, decision: AppealDecision, note?: string) {
-  if (!isStaff(actor)) throw new ForbiddenError();
+  assertStaff(actor);
   const a = await db.appeal.findUnique({ where: { id: appealId } });
   if (!a) throw new NotFoundError();
   if (a.status !== "OPEN") throw new ConflictError("This appeal was already reviewed.");
@@ -143,11 +143,11 @@ export async function resolveAppeal(actor: Actor, appealId: string, decision: Ap
 
 async function notifyUpheld(userId: string, type: ReportTarget, id: string, note: string | null) {
   if (type === "USER") {
-    // A suspended member can't see in-app notices, so they hear back by email.
-    const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, username: true, profile: { select: { displayName: true } } } });
+    // A suspended member can't see in-app notices, so they hear back by email (the note is read from the appeal when it is sent).
+    const u = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
     if (!u) return;
-    const tpl = suspensionAppealUpheldTemplate(u.profile?.displayName ?? u.username, note);
-    await sendEmail({ to: u.email, subject: tpl.subject, text: tpl.text, kind: "appeal-decision" });
+    await db.$transaction((tx) => queueEmail(tx, { kind: "appeal-upheld", to: u.email, userId }));
+    await flushInlineJobs();
     return;
   }
   const info = await targetInfo(type, id);
