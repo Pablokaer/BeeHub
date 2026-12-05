@@ -1,0 +1,12 @@
+# Code owners: GitHub requests a review from these accounts on every pull request that touches a
+# matching path. Review by a code owner becomes mandatory only once branch protection turns on
+# "Require review from Code Owners" (see CONTRIBUTING.md, "Branch protection and the merge queue").
+# Later lines take precedence over earlier ones.
+
+*                       @Pablokaer
+
+# Paths where a mistake reaches production or weakens security directly.
+/.github/               @Pablokaer
+/prisma/migrations/     @Pablokaer
+/src/server/            @Pablokaer
+/docs/security/         @Pablokaer

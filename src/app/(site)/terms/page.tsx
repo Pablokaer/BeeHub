@@ -55,8 +55,9 @@ const sections: LegalSection[] = [
       <>
         <p>To use {name} you must:</p>
         <List>
+          {/* COUNSEL REVIEW (LAUNCH-11): the minimum age (MINIMUM_AGE in src/lib/legal.ts, default 18) and this wording. */}
           <li>
-            be at least <Fact value={E.minimumAge} /> years old and legally able to enter into this agreement;
+            be at least <Fact value={E.minimumAge} /> years old and legally able to enter into this agreement (you confirm your age when you create an account);
           </li>
           <li>not have been previously suspended or banned from the Service, unless we have agreed otherwise;</li>
           <li>not be prohibited from using the Service under the laws that apply to you.</li>
