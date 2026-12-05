@@ -572,10 +572,10 @@ describe("Scenario F: posts and interactions", () => {
 
     expect(reports).toHaveLength(7);
     const target = (type: string, id: string) => reports.find((r) => r.targetType === type && r.targetId === id)!.target;
-    expect(target("POST", posts[1].id)).toEqual({ title: "Post by @ada", body: "post two", href: `/posts/${posts[1].id}`, status: "PUBLISHED" });
+    expect(target("POST", posts[1].id)).toEqual({ title: "Post by @ada", body: "post two", href: `/posts/${posts[1].id}`, status: "PUBLISHED", fromEvidence: false });
     expect(reports.filter((r) => r.targetId === posts[0].id).map((r) => r.target.body)).toEqual(["post one", "post one"]);
-    expect(target("COMMENT", comment.id)).toEqual({ title: "Comment by @ada", body: "a comment", href: `/posts/${posts[0].id}#c-${comment.id}`, status: "PUBLISHED" });
-    expect(target("USER", author.id)).toEqual({ title: "Ada Author", body: null, href: "/u/ada", status: "ACTIVE" });
-    expect(target("MESSAGE", "gone")).toEqual({ title: "Message from @unknown", body: null, href: null, status: "DELETED" });
+    expect(target("COMMENT", comment.id)).toEqual({ title: "Comment by @ada", body: "a comment", href: `/posts/${posts[0].id}#c-${comment.id}`, status: "PUBLISHED", fromEvidence: false });
+    expect(target("USER", author.id)).toEqual({ title: "Ada Author", body: null, href: "/u/ada", status: "ACTIVE", fromEvidence: false });
+    expect(target("MESSAGE", "gone")).toEqual({ title: "Message from @unknown", body: null, href: null, status: "DELETED", fromEvidence: false });
   });
 });
