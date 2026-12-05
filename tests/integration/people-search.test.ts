@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { blockUser } from "@/server/social/graph";
-import { setUserTags } from "@/server/tags";
+import { setUserTags, TagUsageChanges } from "@/server/tags";
 import { searchPeople } from "@/server/search";
 import { createUser, resetDb, setSkills, viewerOf } from "../helpers";
 
@@ -26,7 +26,9 @@ describe("PERF-11: full-text people search", () => {
     expect(await vector(ana.id)).toMatch(/'frontend':\d+C/);
     expect(await vector(ana.id)).toMatch(/'energy':\d+C/);
 
-    await setUserTags(ana.id, "SKILL", []);
+    const usage = new TagUsageChanges();
+    await setUserTags(ana.id, "SKILL", [], db, usage);
+    await usage.apply();
     expect(await vector(ana.id)).not.toContain("'nextjs'");
     expect(await vector(ana.id)).toContain("'opensource'");
 
