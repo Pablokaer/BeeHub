@@ -6,7 +6,7 @@ import { db } from "./db";
 /**
  * Moderation evidence (MOD-02). When a report is filed, a copy of the reported content is stored
  * on the report (`Report.evidence`), so a decision keeps its evidence after the content is edited,
- * deleted by its author, erased with the account or removed by a moderator (a removed private
+ * deleted by its author or removed by a moderator (a removed private
  * message is still deleted: participants never see it again, and the copy lives only here).
  * Evidence is visible to staff only, through the moderation queue, and is cleared
  * `REPORT_EVIDENCE_RETENTION_DAYS` after the report is resolved by the `purge-report-evidence` task

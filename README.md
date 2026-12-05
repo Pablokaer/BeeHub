@@ -190,7 +190,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 | `purge-read-notifications` | day | Deletes notifications read more than 180 days ago |
 | `purge-audit-log` | day | Deletes audit log entries older than `AUDIT_LOG_RETENTION_DAYS` (365 by default, 183 to 3650; 0 keeps them forever) |
 | `purge-resolved-reports` | day | Deletes reports actioned or dismissed more than 365 days ago |
-| `purge-report-evidence` | day | Clears the copy of reported content kept on a report (`Report.evidence`) 180 days after the report was resolved, ahead of `purge-resolved-reports` deleting the report itself at 365 days; open reports keep it. Account erasure does not clear it (legitimate interest, pending legal sign-off) |
+| `purge-report-evidence` | day | Clears the copy of reported content kept on a report (`Report.evidence`) 180 days after the report was resolved, ahead of `purge-resolved-reports` deleting the report itself at 365 days; open reports keep it. Account erasure clears the copies of the erased member's content (PRIV-02) |
 | `clear-audit-log-ips` | day | Clears the IP address of audit log entries older than 183 days (the entries follow `purge-audit-log`) |
 | `erase-deleted-accounts` | hour | Erases accounts whose deletion grace period (`ACCOUNT_DELETION_GRACE_DAYS`) has ended |
 | `purge-orphan-media` | hour | Deletes uploads that nothing has shown for 24 hours, with their files (see [Media storage](#media-storage)) |

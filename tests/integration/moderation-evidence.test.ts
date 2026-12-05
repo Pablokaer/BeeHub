@@ -44,21 +44,25 @@ describe("moderation evidence (MOD-02)", () => {
     await expect(listReports(reporter, "ACTIONED")).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("keeps the content as reported after the author deletes it and erases their account", async () => {
+  it("keeps the content as reported after the author deletes it, and clears it when the author's account is erased", async () => {
     const author = await createUser();
     const reporter = await createUser();
     const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const p = await createPost(author, post("buy cheap followers at spam.example"));
     const r = await fileReport(reporter, { targetType: "POST", targetId: p.id, reason: "SPAM" });
+    const profile = await fileReport(reporter, { targetType: "USER", targetId: author.id, reason: "SPAM" });
     await deletePost(author, p.id);
-    const { scheduledFor } = await requestAccountDeletion(author, "correct horse battery");
-    expect(await eraseDueAccounts(new Date(scheduledFor.getTime() + 1))).toEqual({ erased: 1 });
     expect(await db.post.count({ where: { id: p.id } })).toBe(0);
     expect(readEvidence((await db.report.findUniqueOrThrow({ where: { id: r.id } })).evidence)?.body).toBe("buy cheap followers at spam.example");
-
-    const [open] = await listReports(mod, "OPEN");
+    const open = (await listReports(mod, "OPEN")).find((x) => x.id === r.id);
     expect(open!.target).toMatchObject({ status: "DELETED", body: "buy cheap followers at spam.example", fromEvidence: true });
     expect(open!.evidence).toMatchObject({ authorId: author.id, authorUsername: author.username });
+
+    // Account erasure (PRIV-02) clears evidence copied from the member's content or about their account.
+    const { scheduledFor } = await requestAccountDeletion(author, "correct horse battery");
+    expect(await eraseDueAccounts(new Date(scheduledFor.getTime() + 1))).toEqual({ erased: 1 });
+    const rows = await db.report.findMany({ where: { id: { in: [r.id, profile.id] } }, select: { evidence: true } });
+    expect(rows).toEqual([{ evidence: null }, { evidence: null }]);
   });
 
   it("shows live content while it exists, and caps long bodies", async () => {
