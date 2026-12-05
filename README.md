@@ -447,11 +447,11 @@ To review the product with a fuller community around an existing account, run `n
 | `npm run test:e2e` | Playwright end-to-end tests against the standalone production server (`.next/standalone/server.js`, as in Docker) on port 3100 (run `npm run build` first; uses `collab_hub_e2e`) |
 | `npm run db:migrate` / `db:migrate:dev` | Apply / create migrations (the partial and trigram indexes exist only in the SQL migrations; if `migrate dev` generates a `DROP INDEX` for one of them, delete that line) |
 | `npm run db:seed` / `db:reset` | Demo data (local databases only) / reset the database |
-| `npm run admin:bootstrap -- <email>` | Promote an existing, verified account to the first `ADMIN` (refused once any admin exists) |
+| `npm run admin:bootstrap -- <email>` | Promote an existing, verified account to the first `ADMIN` (refused once any admin exists). In production it runs from the worker image as `node --conditions=react-server dist/admin-bootstrap.cjs <email>` ([docs/deploy/vps.md](docs/deploy/vps.md#9-create-the-first-admin)) |
 | `npm run db:placeholders -- <email>` | Fill an account and its surroundings with fictitious data (local only) |
 | `npm run notifications:email` | Queue notification email digests now (the scheduler also does it hourly; the worker sends them) |
 | `npm run worker` | Background job worker and scheduler (long-running; `JOBS_POLL_MS`, `JOBS_BATCH_SIZE`, `WORKER_SHUTDOWN_TIMEOUT_MS` tune it) |
-| `npm run build:worker` | Bundle the worker into `dist/worker.cjs` for the Docker `worker` image (`node --conditions=react-server dist/worker.cjs`) |
+| `npm run build:worker` | Bundle the worker into `dist/worker.cjs`, and the admin bootstrap into `dist/admin-bootstrap.cjs`, for the Docker `worker` image (`node --conditions=react-server dist/worker.cjs`) |
 | `npm run storage:migrate [-- --dry-run]` | Copy uploaded files from `UPLOAD_DIR` to the S3 bucket (idempotent; see [Media storage](#media-storage)) |
 | `npm run perf:seed` / `perf:services` / `perf:http` | Large synthetic dataset and performance measurements |
 | `node scripts/design/build-pixel-covers.mjs` | Regenerate the procedural pixel-art covers and their catalog entries |

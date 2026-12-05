@@ -7,9 +7,10 @@
  * to the audit log as `moderation.role_changed` with no actor ("system"), and every session of the
  * account is revoked: sign in again, then enrol two-factor authentication to open /moderation.
  *
- * Needs DATABASE_URL with the app role (it updates "User" and writes "AuditLog"). In production it
- * runs from the image that has the sources and tsx (the worker's), e.g.
- *   docker compose run --rm worker npm run admin:bootstrap -- you@example.com
+ * Needs DATABASE_URL with the app role (it updates "User" and writes "AuditLog"). In production the
+ * worker image ships it bundled as dist/admin-bootstrap.cjs (scripts/build-worker.mjs), with no sources
+ * or tsx, and runs it with the app's environment (docs/deploy/vps.md, "Create the first admin"):
+ *   docker compose ... run --rm --no-deps worker node --conditions=react-server dist/admin-bootstrap.cjs you@example.com
  *
  * Exit codes: 0 promoted, 1 refused (an admin exists, unknown or unverified account) or failed.
  */
