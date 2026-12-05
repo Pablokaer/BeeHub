@@ -2,6 +2,9 @@ import "server-only";
 import type { JobStatus } from "@/generated/prisma/enums";
 import { db } from "../db";
 import { logger } from "../logger";
+import { runWithContext } from "../observability/context";
+import { jobDuration, jobsTotal } from "../observability/metrics";
+import { reportError } from "../observability/reporter";
 import { REDACT_MAX_INPUT, redactSecrets } from "../security/redact";
 import { jobDeadHandlers, jobHandlers, type JobContext, type JobDeadHandlers, type JobHandlers } from "./registry";
 
@@ -63,24 +66,32 @@ export async function runJobs(opts: { limit?: number; workerId: string; handlers
       logger.warn("job.lock_lost", { jobId: job.id, type: job.type, workerId: opts.workerId });
       continue;
     }
-    try {
-      const handler = handlers[job.type as keyof JobHandlers] as ((payload: unknown, ctx: JobContext) => Promise<void>) | undefined;
-      if (!handler) throw new UnknownJobTypeError(job.type);
-      await handler(job.payload, { jobId: job.id, attempt: job.attempts, workerId: opts.workerId });
-      await db.job.updateMany({ where: mine, data: { status: "DONE", lockedAt: null, lockedBy: null, lastError: null } });
-      result.done++;
-    } catch (err) {
-      const dead = err instanceof UnknownJobTypeError || job.attempts >= job.maxAttempts;
-      const runAt = new Date(Date.now() + backoffMs(job.attempts));
-      const { count: recorded } = await db.job.updateMany({
-        where: mine,
-        data: { status: dead ? "DEAD" : "FAILED", ...(dead ? {} : { runAt }), lockedAt: null, lockedBy: null, lastError: errorText(err) },
-      });
-      logger.error(dead ? "job.dead" : "job.failed", { err, jobId: job.id, type: job.type, attempt: job.attempts, maxAttempts: job.maxAttempts, ...(dead ? {} : { retryAt: runAt.toISOString() }) });
-      if (dead && recorded > 0) await runDeadHandler(deadHandlers, job);
-      if (dead) result.dead++;
-      else result.failed++;
-    }
+    await runWithContext({ jobId: job.id, jobType: job.type }, async () => {
+      const startedAt = performance.now();
+      const tags = { type: job.type, attempt: job.attempts, maxAttempts: job.maxAttempts, ...scheduledTaskTag(job) };
+      try {
+        const handler = handlers[job.type as keyof JobHandlers] as ((payload: unknown, ctx: JobContext) => Promise<void>) | undefined;
+        if (!handler) throw new UnknownJobTypeError(job.type);
+        await handler(job.payload, { jobId: job.id, attempt: job.attempts, workerId: opts.workerId });
+        await db.job.updateMany({ where: mine, data: { status: "DONE", lockedAt: null, lockedBy: null, lastError: null } });
+        result.done++;
+        recordJob(job.type, "done", startedAt);
+      } catch (err) {
+        const dead = err instanceof UnknownJobTypeError || job.attempts >= job.maxAttempts;
+        const runAt = new Date(Date.now() + backoffMs(job.attempts));
+        const { count: recorded } = await db.job.updateMany({
+          where: mine,
+          data: { status: dead ? "DEAD" : "FAILED", ...(dead ? {} : { runAt }), lockedAt: null, lockedBy: null, lastError: errorText(err) },
+        });
+        const event = dead ? "job.dead" : "job.failed";
+        logger.error(event, { err, jobId: job.id, type: job.type, attempt: job.attempts, maxAttempts: job.maxAttempts, ...(dead ? {} : { retryAt: runAt.toISOString() }) });
+        await reportError(err, { source: job.type === "scheduled-task" ? "scheduler" : "job", event, tags });
+        recordJob(job.type, dead ? "dead" : "failed", startedAt);
+        if (dead && recorded > 0) await runDeadHandler(deadHandlers, job);
+        if (dead) result.dead++;
+        else result.failed++;
+      }
+    });
   }
   return result;
 }
@@ -111,7 +122,18 @@ export async function reclaimStuckJobs(lockTimeoutMs = LOCK_TIMEOUT_MS, deadHand
     WHERE status = 'RUNNING' AND "lockedAt" < ${cutoff}
     RETURNING id, type, payload, status`;
   if (rows.length > 0) logger.warn("jobs.reclaimed", { count: rows.length });
-  for (const job of rows) if (job.status === "DEAD") await runDeadHandler(deadHandlers, job);
+  for (const job of rows) {
+    if (job.status !== "DEAD") continue;
+    jobsTotal.inc({ type: job.type, outcome: "dead" });
+    await runWithContext({ jobId: job.id, jobType: job.type }, () =>
+      reportError(new Error("Lock expired: the worker stopped or took longer than the lock timeout"), {
+        source: job.type === "scheduled-task" ? "scheduler" : "job",
+        event: "job.dead",
+        tags: { type: job.type, reason: "lock_expired", ...scheduledTaskTag(job) },
+      }),
+    );
+    await runDeadHandler(deadHandlers, job);
+  }
   return { reclaimed: rows.length };
 }
 
@@ -123,6 +145,7 @@ async function runDeadHandler(deadHandlers: JobDeadHandlers, job: { id: string; 
     await hook(job.payload);
   } catch (err) {
     logger.error("job.dead_hook_failed", { err, jobId: job.id, type: job.type });
+    await reportError(err, { source: "job", event: "job.dead_hook_failed", tags: { type: job.type } });
   }
 }
 
@@ -154,6 +177,17 @@ export async function listDeadJobs(take = 20) {
     take,
     select: { id: true, type: true, attempts: true, lastError: true, createdAt: true, updatedAt: true },
   });
+}
+
+function recordJob(type: string, outcome: "done" | "failed" | "dead", startedAt: number) {
+  jobsTotal.inc({ type, outcome });
+  jobDuration.observe({ type }, (performance.now() - startedAt) / 1000);
+}
+
+/** The task name of a `scheduled-task` job (a name from the schedule, safe to report). */
+function scheduledTaskTag(job: { type: string; payload: unknown }): { task?: string } {
+  const task = job.type === "scheduled-task" ? (job.payload as { task?: unknown } | null)?.task : undefined;
+  return typeof task === "string" ? { task } : {};
 }
 
 class UnknownJobTypeError extends Error {

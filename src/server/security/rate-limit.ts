@@ -10,6 +10,9 @@ export const RATE_RULES = {
   // Per account, any IP: free consecutive attempts, then exponential backoff (see backoffLimit).
   // The window is how long an idle streak is remembered.
   loginAccount: { limit: 5, windowSec: 24 * 60 * 60 },
+  // Second-factor codes per account (sign-in step, step-up, enrolment, recovery codes, turning it off):
+  // free attempts, then exponential backoff (see backoffLimit). The window is how long a streak is remembered.
+  twoFactor: { limit: 5, windowSec: 24 * 60 * 60 },
   signup: { limit: 5, windowSec: 60 * 60 },
   // Site-wide signup cap used when the client address is unknown (no trusted proxy).
   signupGlobal: { limit: 100, windowSec: 60 * 60 },
@@ -17,6 +20,8 @@ export const RATE_RULES = {
   // Per address when the client address is unknown: high enough that others can't easily lock the owner out.
   passwordResetAddress: { limit: 20, windowSec: 60 * 60 },
   verifyEmail: { limit: 5, windowSec: 60 * 60 },
+  // Each request mails both the new and the current address.
+  emailChange: { limit: 5, windowSec: 60 * 60 },
   post: { limit: 30, windowSec: 60 * 60 },
   comment: { limit: 60, windowSec: 60 * 60 },
   message: { limit: 120, windowSec: 60 * 60 },
@@ -26,6 +31,8 @@ export const RATE_RULES = {
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
+  // Each export reads every table about the user into memory.
+  dataExport: { limit: 3, windowSec: 60 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;

@@ -119,21 +119,28 @@ describe("challenge flag and CSP", () => {
   });
 
   it("allows the provider's script and frames only when the challenge is on", () => {
-    const off = buildCsp({ dev: false });
+    const off = buildCsp("abc123");
     expect(off).not.toContain(CHALLENGE_ORIGIN);
     expect(off).not.toContain("frame-src");
-    const on = buildCsp({ dev: false, challenge: true });
-    expect(on).toContain(`script-src 'self' 'unsafe-inline' ${CHALLENGE_ORIGIN}`);
+    const on = buildCsp("abc123", { challenge: true });
+    const scriptSrc = on.split("; ").find((d) => d.startsWith("script-src "))!;
+    expect(scriptSrc).toContain("'nonce-abc123'");
+    expect(scriptSrc.split(" ")).toContain(CHALLENGE_ORIGIN);
+    expect(on).not.toMatch(/script-src[^;]*'unsafe-inline'/);
     expect(on).toContain(`frame-src 'self' ${CHALLENGE_ORIGIN}`);
     expect(on).toContain("frame-ancestors 'none'");
   });
 
-  it("the proxy widens the CSP at run time only when the challenge is configured", () => {
+  it("the proxy widens the per-request CSP only when the challenge is configured", async () => {
     vi.stubEnv("TURNSTILE_SITE_KEY", "");
     vi.stubEnv("TURNSTILE_SECRET_KEY", "");
-    expect(proxy(new NextRequest("http://localhost/signup")).headers.get("Content-Security-Policy")).toBeNull();
+    const off = (await proxy(new NextRequest("http://localhost/signup"))).headers.get("Content-Security-Policy");
+    expect(off).toContain("'nonce-");
+    expect(off).not.toContain(CHALLENGE_ORIGIN);
     vi.stubEnv("TURNSTILE_SITE_KEY", "site");
     vi.stubEnv("TURNSTILE_SECRET_KEY", "secret");
-    expect(proxy(new NextRequest("http://localhost/signup")).headers.get("Content-Security-Policy")).toContain(`frame-src 'self' ${CHALLENGE_ORIGIN}`);
+    const on = (await proxy(new NextRequest("http://localhost/signup"))).headers.get("Content-Security-Policy");
+    expect(on).toContain("'nonce-");
+    expect(on).toContain(`frame-src 'self' ${CHALLENGE_ORIGIN}`);
   });
 });

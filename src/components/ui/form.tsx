@@ -6,6 +6,7 @@ import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import type { ActionState } from "@/lib/action-state";
 import { buttonClass, type ButtonSize, type ButtonVariant } from "./button";
 import { cn } from "./cn";
+import { clearSwapFocus, markSwapFocus, releaseSwapFocus } from "./swap-focus";
 import { useToast } from "./toast";
 
 type Action = (prev: ActionState, formData: FormData) => Promise<ActionState>;
@@ -27,6 +28,8 @@ export function useFieldError(name?: string) {
 /**
  * Form bound to a server action through useActionState. Field-level errors flow to
  * <Field>/<Input> through context; the form-level message is announced to screen readers.
+ * After an invalid submit, focus moves to the first invalid field (or the error summary).
+ * `swapFocus` hands focus to the control that replaces the form after success (see swap-focus).
  */
 export function ActionForm({
   action,
@@ -35,12 +38,14 @@ export function ActionForm({
   successToast = true,
   resetOnSuccess = false,
   onSuccess,
+  swapFocus,
   ...rest
 }: Omit<ComponentProps<"form">, "action" | "onSubmit"> & {
   action: Action;
   successToast?: boolean;
   resetOnSuccess?: boolean;
   onSuccess?: (state: ActionState) => void;
+  swapFocus?: string;
 }) {
   const toast = useToast();
   // Toasts are raised as soon as the action settles, so feedback survives even when the
@@ -48,15 +53,21 @@ export function ActionForm({
   const run = useCallback(
     async (prev: ActionState, fd: FormData) => {
       const r = await action(prev, fd);
+      if (!r?.ok) clearSwapFocus(swapFocus);
       if (r?.ok && successToast && r.message) toast(r.message, "success");
       else if (r && !r.ok && (!r.fieldErrors || Object.keys(r.fieldErrors).length === 0)) toast(r.message, "error");
       return r;
     },
-    [action, toast, successToast],
+    [action, toast, successToast, swapFocus],
   );
   const [state, formAction, pending] = useActionState(run, null);
   const ref = useRef<HTMLFormElement>(null);
   const lastAt = useRef<number | undefined>(undefined);
+  const swapFrom = useRef<Element | null>(null);
+
+  useEffect(() => {
+    if (!pending) releaseSwapFocus(swapFrom.current);
+  }, [pending]);
 
   useEffect(() => {
     if (!state || state.at === lastAt.current) return;
@@ -64,6 +75,9 @@ export function ActionForm({
     if (state.ok) {
       if (resetOnSuccess) ref.current?.reset();
       onSuccess?.(state);
+    } else if (state.fieldErrors && Object.keys(state.fieldErrors).length > 0) {
+      const form = ref.current;
+      (form?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? form?.querySelector<HTMLElement>('[role="alert"]'))?.focus();
     }
   }, [state, resetOnSuccess, onSuccess]);
 
@@ -78,6 +92,8 @@ export function ActionForm({
         onSubmit={(e) => {
           e.preventDefault();
           if (pending) return;
+          swapFrom.current = document.activeElement && e.currentTarget.contains(document.activeElement) ? document.activeElement : null;
+          markSwapFocus(swapFocus, swapFrom.current);
           const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
           startTransition(() => formAction(fd));
         }}
@@ -86,7 +102,9 @@ export function ActionForm({
         {...rest}
       >
         {state && !state.ok && state.fieldErrors && Object.keys(state.fieldErrors).length > 0 && (
-          <FormAlert kind="error">{state.message}</FormAlert>
+          <FormAlert kind="error" focusable>
+            {state.message}
+          </FormAlert>
         )}
         {children}
       </form>
@@ -95,10 +113,11 @@ export function ActionForm({
   );
 }
 
-export function FormAlert({ kind, children }: { kind: "error" | "success" | "info"; children: ReactNode }) {
+export function FormAlert({ kind, children, focusable }: { kind: "error" | "success" | "info"; children: ReactNode; focusable?: boolean }) {
   return (
     <div
       role={kind === "error" ? "alert" : "status"}
+      tabIndex={focusable ? -1 : undefined}
       className={cn(
         "mb-4 flex items-start gap-2 rounded-md border px-3 py-2 text-sm",
         kind === "error" && "border-danger/30 bg-danger-soft text-danger",
@@ -157,7 +176,7 @@ export function Field({
 }
 
 const control =
-  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted/80 transition-colors hover:border-ink/30 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger disabled:opacity-60";
+  "w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted transition-colors hover:border-ink/30 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 aria-[invalid=true]:border-danger disabled:opacity-60";
 
 /** id, aria-invalid and aria-describedby for a custom control rendered inside <Field>. */
 export function useControlProps(name?: string) {
@@ -191,13 +210,25 @@ export function SubmitButton({
   size = "md",
   className,
   pendingLabel,
+  onClick,
   ...props
 }: ComponentProps<"button"> & { variant?: ButtonVariant; size?: ButtonSize; pendingLabel?: string }) {
   const status = useFormStatus();
   const contextPending = useContext(FormPendingContext);
   const pending = status.pending || contextPending;
+  // aria-disabled instead of disabled while pending, so focus stays on the button; the click
+  // guard (also hit by Enter in a field, which clicks the default button) blocks a second submit.
   return (
-    <button type="submit" disabled={pending || props.disabled} aria-disabled={pending} className={buttonClass(variant, size, className)} {...props}>
+    <button
+      type="submit"
+      aria-disabled={pending}
+      className={buttonClass(variant, size, className)}
+      {...props}
+      onClick={(e) => {
+        if (pending) e.preventDefault();
+        else onClick?.(e);
+      }}
+    >
       {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
       {pending && pendingLabel ? pendingLabel : children}
     </button>

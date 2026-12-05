@@ -1,13 +1,16 @@
 import type { NextConfig } from "next";
-import { buildCsp } from "./src/lib/csp";
 
 const isDev = process.env.NODE_ENV !== "production";
 
-// The bot challenge is configured at run time, so the proxy (src/proxy.ts) widens this policy when it is on.
-const csp = buildCsp({ dev: isDev });
+/**
+ * Pages get a per-request, nonce-based Content Security Policy from `src/proxy.ts` (see
+ * `src/lib/csp.ts`). API routes skip the proxy and get this fixed policy: they serve JSON,
+ * never pages that run scripts. The avatar and media routes are left out because they set
+ * their own (a header set here would take precedence over the route's).
+ */
+const fallbackCsp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 const securityHeaders = [
-  { key: "Content-Security-Policy", value: csp },
   ...(isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
@@ -42,7 +45,10 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/api/:path((?!avatars/|media/).*)", headers: [{ key: "Content-Security-Policy", value: fallbackCsp }] },
+    ];
   },
 };
 
