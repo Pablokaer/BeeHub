@@ -160,3 +160,35 @@ jobs:
           tail -n 3 worker.log
           [ "$code" = 0 ] || { echo "::error::The worker exited with code $code after SIGTERM."; exit 1; }
           grep -q '"event":"worker.stopped"' worker.log || { echo "::error::No worker.stopped after SIGTERM."; exit 1; }
+
+  deploy-blueprint:
+    name: Deploy blueprint (VPS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Renders deploy/docker-compose.prod.yml with the committed example env files as dummies, with and
+      # without the optional profiles, so a syntax or interpolation error fails here and not on the server.
+      - name: docker compose config (production compose file)
+        run: |
+          for f in production migrate postgres; do cp "deploy/.env.$f.example" "deploy/.env.$f"; done
+          export IMAGE_TAG=sha-0000000
+          compose() { docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production "$@"; }
+          compose config --quiet
+          COMPOSE_PROFILES=db compose --profile migrate config --quiet
+          echo "Services with every profile on: $(COMPOSE_PROFILES=db compose --profile migrate config --services | sort | tr '\n' ' ')"
+          compose config --format json | jq -r '.services.caddy.image' > caddy-image.txt
+      # Same Caddy image as the compose file; the log directory is a tmpfs because validate opens the log file.
+      - name: caddy validate (Caddyfile)
+        run: |
+          docker run --rm --tmpfs /var/log/caddy \
+            -e DOMAIN=beehub.invalid -e ACME_EMAIL=ops@beehub.invalid \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            "$(cat caddy-image.txt)" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: shellcheck (deploy scripts)
+        run: |
+          if ! command -v shellcheck > /dev/null; then
+            echo "::notice::shellcheck is not installed on this runner; skipping."
+            exit 0
+          fi
+          shellcheck --version | head -n 2
+          shellcheck scripts/deploy/*.sh deploy/postgres/init-roles.sh
