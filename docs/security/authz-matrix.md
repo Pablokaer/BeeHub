@@ -359,7 +359,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | INV-01 | Create (see ORG-09/10, PRJ-14/15); invitee must be ACTIVE, not blocked with inviter, not already a member | 401 | — | D | A (UNV: V) | D | `src/server/invitations.ts:13-19,26-32,47-53` |
 | INV-02 | Accept / decline | 401 | A (UNV: A) | N | N | N | `actions/teams.ts:189`; `invitations.ts:73` |
 | INV-03 | Accept into ARCHIVED/REMOVED entity | 401 | N | N | N | N | `invitations.ts:74-75` |
-| INV-04 | Accept an invitation whose inviter has since lost `manageMembers` or left | 401 | A* (role granted as snapshotted) | — | — | — | `invitations.ts:80-92` — F-02 |
+| INV-04 | Accept an invitation whose inviter has since lost `manageMembers` or left | 401 | N (invitation voided as CANCELED) | — | — | — | `invitations.ts:69-95 (inviterCanStillGrant, respondToInvitation)` (F-02 fixed, #52) |
 | INV-05 | Cancel | 401 | D (decline instead) | D | A | D | `invitations.ts:104-110` |
 | INV-06 | List own pending invitations | 401 | A | — | — | — | `invitations.ts:112-123` |
 | INV-07 | See pending invitations of an entity | 401 | — | N | A (EDITOR+ via manage pages) | — | `projects.ts:154-158`, `organizations.ts:157-160` |
@@ -511,6 +511,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Location: `src/server/invitations.ts:68-92` (`respondToInvitation` grants `inv.role` with no check of the inviter's current rights); demotion/removal paths `src/server/projects.ts:200-228`, `src/server/organizations.ts:170-191` don't cancel the person's pending invitations.
 - Scenario: Project ADMIN M invites two sock-puppet accounts as EDITOR, then is removed from the team. The invitations stay PENDING; both accounts accept later and become EDITORs (edit project, publish as the project, manage opportunities, read applicants and reviewer notes). Same for a former org ADMIN, and for an ex-OWNER's pending ADMIN invitations after transferring ownership.
 - Fix: at acceptance, re-run `assertGrantable` with the inviter's current role (or require that some current ADMIN+ could grant it); cancel an actor's pending invitations when they are demoted/removed; add an expiry.
+- Status: fixed in #52 (SEC-07). On accept, `respondToInvitation` re-checks that the inviter is still ACTIVE and holds a role that could grant the invited role today (`hasRank(ADMIN)` + `canManageMember`, the `assertGrantable` rule); otherwise the invitation is voided (CANCELED, audited as `invitation.voided`) and the accept fails. Declining still works. Covered by `tests/authz` (INV-04) and `tests/integration/networking.test.ts`. Not done: cancelling pending invitations at demotion/removal time, and an expiry.
 
 ### F-03 (P2) Members-only profiles are exposed to signed-out visitors through cards
 - Location: `src/server/posts.ts:33` (post author), `posts.ts:251` (comment authors), `posts.ts:390-396` + `src/app/(app)/posts/[id]/page.tsx:18` (likers), `src/server/projects.ts:107` + `src/app/(app)/p/[slug]/page.tsx:184` (project members), `src/server/organizations.ts:99` + `src/app/(app)/o/[slug]/page.tsx:143` (org members), `src/server/social/graph.ts:127-139,255-276` + `src/app/(app)/u/[username]/connections/page.tsx:44-71` (connection/follower/following lists rendered with `PersonCard`, which shows headline, availability and location when `showLocation`), `src/server/selects.ts:61` (personal opportunity cards).
@@ -571,7 +572,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Location: `src/server/auth/service.ts:274-333`.
   - Mention rows aren't deleted, and `RichText` links by stored handle (`src/components/rich-text.tsx:32`). After the handle is freed (`service.ts:320`), whoever signs up with that username is linked from every old @mention. The same happens after project/org slug changes (`projects.ts:80-83`, `organizations.ts:77-80`).
   - `MediaAsset` rows and files aren't deleted. (Retrieval is no longer by key alone: `/api/media` re-authorizes every read through `src/server/media-access.ts`, MED-03.)
-  - Pending invitations **sent** by the user remain acceptable (with F-02); personal opportunities remain in their status (hidden by F-14 logic); `ApplicationEvent` notes remain.
+  - Pending invitations **sent** by the user remain PENDING but can no longer be accepted (F-02 fixed); personal opportunities remain in their status (hidden by F-14 logic); `ApplicationEvent` notes remain.
   - Posts authored **as an org/project** by the user are hard-deleted (`service.ts:298`), erasing the entity's history.
 - Fix: delete or neutralize Mention rows (or resolve mentions by id at render time); purge media; cancel sent invitations; archive personal opportunities; keep entity posts with an anonymized author.
 
