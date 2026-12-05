@@ -308,6 +308,8 @@ Since #51 (SEC-06, F-01) an organization owns its projects. `P-ADM` / `P-OWN` ar
 | BLK-02 | Unblock (own blocks only) | 401 | A | — | `actions/settings.ts:123`; `graph.ts:299-302` |
 | BLK-03 | List own blocks | 401 | A | — | `graph.ts:304-311` |
 | BLK-04 | Block cleans up conversations, invitations, partnerships, shared team membership, pending applications, old notifications | — | NE | — | `graph.ts:285-295` only touches Connection/Follow (see §20) |
+| BLK-05 | A member blocked either way with the viewer is left out of third parties' connection, follower and following lists, of mutual connections and of "People you may know" (#217) | — | A | — | `graph.ts (listConnections, listFollowers, listFollowing: notBlockedWith; mutualConnections: notBlockedWithSql for both sides)`; `matching.ts (suggestPeople: blockedUserIds)` |
+| BLK-06 | Network counts on a third party's profile (connections, followers, following, mutual connections) count only what the viewer's lists show: members blocked either way with the viewer are not counted (#217) | — | A | — | `graph.ts (connectionCount, followerCount, followingCount take the viewer; followersWhere/followingWhere shared with the lists)`; `profiles.ts (getPublicProfile)` |
 
 ---
 
@@ -437,7 +439,9 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | --- | --- | --- |
 | X's profile page | Yes (404) | `profiles.ts:30` |
 | X's connection/follower/following lists | Yes (profile 404 first) | `connections/page.tsx:16-17` |
-| X shown inside **third parties'** connection/follower lists | Yes | `graph.ts (listConnections, listFollowers, listFollowing: notBlockedWith)` |
+| X shown inside **third parties'** connection/follower/following lists | Yes (BLK-05) | `graph.ts (listConnections, listFollowers, listFollowing: notBlockedWith)` |
+| X counted in a third party's network counts on V's view of their profile | No: counts match V's lists (BLK-06) | `graph.ts (connectionCount, followerCount, followingCount with the viewer)`; `profiles.ts (getPublicProfile)` |
+| X as a mutual connection (count and faces) on a profile | Yes (BLK-05) | `graph.ts (mutualConnections)` |
 | People search, tag-page people panel | Yes | `search.ts:73,78` |
 | "People you may know" | Yes | `matching.ts:172` |
 | "Suggested people" on V's opportunity | Yes | `matching.ts (suggestCandidatesFor)` (SEC-08) |
@@ -737,6 +741,7 @@ Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `te
 | FOL-01, FOL-02, FOL-03, FOL-04 | `social.test.ts:51-65` |
 | CON-01..CON-05 | `social.test.ts:20-49` |
 | BLK-01 | `social.test.ts:67-79`; `networking.test.ts:42` |
+| BLK-05, BLK-06 | `social.test.ts` ("network lists": counts, mutual connections, "People you may know", both block directions); `tests/authz/probes/social.ts` |
 | MSG-01, MSG-02 | `networking.test.ts:21-27`; `collaboration.test.ts:162-168` |
 | MSG-04 | `networking.test.ts:34-40` |
 | MSG-05 (BLK) | `networking.test.ts:42-44` |
