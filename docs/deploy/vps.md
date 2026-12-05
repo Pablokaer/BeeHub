@@ -30,9 +30,10 @@ Internet ──443/80──> caddy ──> web:3000 ──> Postgres (managed, o
 
 | File | Purpose |
 | --- | --- |
-| `deploy/docker-compose.prod.yml` | The stack: `caddy`, `web`, `worker`, the one-off `migrate` (profile `migrate`) and the optional `db` (profile `db`). Health checks, restart policies, log rotation, resource limits, named volumes. |
-| `deploy/Caddyfile` | Automatic HTTPS, access logs kept 200 days, fallback security headers (never a second CSP: the app sends its own). |
+| `deploy/docker-compose.prod.yml` | The stack: `caddy`, `web`, `worker`, the one-off `migrate` (profile `migrate`), the optional `db` (profile `db`) and, on staging, the `mailpit` mail sandbox (profile `mailsandbox`). Health checks, restart policies, log rotation, resource limits, named volumes. |
+| `deploy/Caddyfile` | Automatic HTTPS, access logs kept 200 days, fallback security headers (never a second CSP: the app sends its own), and the staging noindex switch (`SITE_INDEXABLE=false`). |
 | `deploy/.env.production.example` | Every production variable the app validates (`src/server/env.ts`), plus the stack settings. |
+| `deploy/.env.staging.example` | The staging server's `.env.production`: same variables, with `SITE_INDEXABLE=false`, the bundled Postgres and the Mailpit mail sandbox ([Staging](#staging)). |
 | `deploy/.env.migrate.example`, `deploy/.env.postgres.example` | The migration role's URL, and the bundled Postgres passwords: kept apart so they never reach the web or worker containers. |
 | `deploy/postgres/init-roles.sh` | Creates the migration and app roles when the bundled Postgres starts on an empty volume. |
 | `scripts/deploy/deploy.sh` | Pull, migrate, `up --wait`, readiness and version check, automatic rollback, tag history. |
@@ -237,7 +238,7 @@ If the app does not come up, `docker compose -f deploy/docker-compose.prod.yml -
 
 ## 8. Automatic deploys from GitHub
 
-The Deploy workflow (`.github/workflows/deploy.yml`) deploys every green commit on `main` over SSH once these are set in **Settings > Environments > `production`** (restrict the environment to the `main` branch; add required reviewers for a manual approval step):
+The Deploy workflow (`.github/workflows/deploy.yml`) deploys every green commit on `main` over SSH, first to [staging](#staging), then, after a reviewer approves, to production. Each GitHub environment holds its own values: set these in **Settings > Environments > `production`** for this server, and the same names with the staging server's values in **`staging`** (restrict both environments to the `main` branch; add required reviewers to `production`, the approval gate):
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -252,9 +253,9 @@ The Deploy workflow (`.github/workflows/deploy.yml`) deploys every green commit 
 With `VPS_HOST` set, the workflow:
 
 1. builds and pushes the images (`image` job);
-2. skips the runner migration (`migrate` job): the server migrates, so no database secret belongs in GitHub and the database stays private;
+2. for each environment in turn (`staging`, then `production` once approved; `deploy-environment.yml`), skips the runner migration: the server migrates, so no database secret belongs in GitHub and the database stays private;
 3. uploads this commit's `deploy/`, `scripts/` and `prisma/migrations` to `VPS_DEPLOY_DIR`, then runs `deploy.sh --registry-token-stdin sha-<short>` over SSH with the workflow's `GITHUB_TOKEN` (valid only while the job runs, used through a throwaway Docker config);
-4. moves `latest` only if the deploy succeeded, then runs the public smoke check on `PUBLIC_URL`.
+4. moves `staging` (or `latest`, for production) only if the deploy succeeded, then runs the public smoke check on `PUBLIC_URL`, and on staging the noindex check.
 
 Without `VPS_HOST` the step prints a notice and does nothing. The SSH step uses plain `ssh` with `StrictHostKeyChecking=yes`, no third-party action.
 
@@ -367,4 +368,37 @@ Changing `.env.production` takes effect on the next deploy, or now with `dc up -
 
 ## Staging
 
-Staging is a second copy of the same setup: another (smaller) server with its own domain, the bundled Postgres, `MAIL_TRANSPORT=log` or a sandbox SMTP, and its own `.env.*` files. Deploy it by hand with `deploy.sh`, or add a `staging` GitHub environment with its own `VPS_*` secrets and a copy of the deploy job; the workflow does not automate staging yet.
+Every release runs on staging before production: the same `sha-` images and migrations, on a **separate server, database and domain**, with a **mail sandbox**, and never indexed by search engines. The Deploy workflow deploys staging automatically from `main`; production follows only after staging passed and a reviewer approved ([docs/deploy.md](../deploy.md#environments-staging-and-production)).
+
+**Server.** A second, small server (1 to 2 vCPU, 2 GB RAM is enough), set up exactly like production with sections 1 to 6 above, with its own SSH key for the workflow. A separate box keeps staging's data, load and secrets away from production. (Running both stacks on one server is not supported by this blueprint: each stack's Caddy needs ports 80 and 443.)
+
+**Domain.** Its own name, for example `staging.<your-domain>`, with an `A` record to the staging server.
+
+**Environment.** Use the staging example as the server's `.env.production` (deploy.sh and the compose file read that name on every server):
+
+```bash
+cd /opt/beehub/deploy
+cp .env.staging.example .env.production
+cp .env.migrate.example .env.migrate
+cp .env.postgres.example .env.postgres
+chmod 600 .env.production .env.migrate .env.postgres
+```
+
+Fill it in with **new** secrets (never production's). Lines marked `STAGING` in the file differ from production:
+
+- `SITE_INDEXABLE=false`: Caddy sends `X-Robots-Tag: noindex, nofollow` on every response and answers `/robots.txt` with `Disallow: /`; the app reads the same switch. The staging release fails if either is missing.
+- `COMPOSE_PROFILES=db,mailsandbox`: the bundled Postgres (staging data is disposable; never restore a production dump here, it would copy real people's data to a less protected server) and the Mailpit sandbox.
+- `SMTP_URL=smtp://mailpit:1025`: every e-mail stays in Mailpit and nothing is delivered. Read the inbox (verification and reset links included) through an SSH tunnel; the UI is never public:
+
+  ```bash
+  ssh -L 8025:127.0.0.1:8025 deploy@STAGING_SERVER_IP    # then open http://localhost:8025
+  ```
+
+- `APP_URL`/`DOMAIN`: the staging domain. `ALLOWED_ORIGINS`: the `https` origins of preview deployments that post to staging, if any.
+- Smaller resource limits for the small server.
+
+**GitHub.** In **Settings > Environments > `staging`** (deployment branches: `main`; no reviewers) set `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS` for the staging server and `PUBLIC_URL=https://staging.<your-domain>`, as in [section 8](#8-automatic-deploys-from-github). Until they exist the staging job only prints notices and production still deploys after approval.
+
+**Admin and backups.** Create a staging admin as in [section 9](#9-create-the-first-admin). Backups are optional on staging (the data is disposable); the restore drill can run here.
+
+Deploying or rolling back staging by hand works as in sections 7 and 12, on the staging server.
