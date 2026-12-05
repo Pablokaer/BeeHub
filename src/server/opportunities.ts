@@ -8,7 +8,7 @@ import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
-import { setOpportunityTags } from "./tags";
+import { setOpportunityTags, TagUsageChanges } from "./tags";
 import { explainMatch } from "./matching";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
 import { opportunityCardSelect, personSelect } from "./selects";
@@ -141,6 +141,7 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
   }
   if (input.deadline && input.deadline < new Date(Date.now() - 86400000)) throw new ValidationError(undefined, { deadline: "The deadline must be in the future" });
 
+  const tagUsage = new TagUsageChanges();
   const opp = await db.$transaction(async (tx) => {
     const o = await tx.opportunity.create({
       data: {
@@ -152,11 +153,12 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
         organizationId: owner.kind === "org" ? owner.organizationId : null,
       },
     });
-    await setOpportunityTags(o.id, "SKILL", input.skills, tx);
-    await setOpportunityTags(o.id, "TOPIC", input.topics, tx);
+    await setOpportunityTags(o.id, "SKILL", input.skills, tx, tagUsage);
+    await setOpportunityTags(o.id, "TOPIC", input.topics, tx, tagUsage);
     if (status === "OPEN") await enqueueMatching(tx, o.id, actor.id);
     return o;
   });
+  await tagUsage.apply();
   await audit({ actorId: actor.id, action: "opportunity.created", entityType: "Opportunity", entityId: opp.id, metadata: { status } });
   if (status === "OPEN") await afterPublish(actor, opp.id, opts.announce ?? true);
   return opp;
@@ -194,15 +196,17 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
     assertVerified(actor);
     await assertOwnersCanPublish(o);
   }
+  const tagUsage = new TagUsageChanges();
   await db.$transaction(async (tx) => {
     await tx.opportunity.update({
       where: { id: opportunityId },
       data: { ...fields(input), ...(publishNow ? { status: "OPEN", publishedAt: new Date() } : {}) },
     });
-    await setOpportunityTags(opportunityId, "SKILL", input.skills, tx);
-    await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx);
+    await setOpportunityTags(opportunityId, "SKILL", input.skills, tx, tagUsage);
+    await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx, tagUsage);
     if (publishNow) await enqueueMatching(tx, opportunityId, actor.id);
   });
+  await tagUsage.apply();
   await audit({ actorId: actor.id, action: "opportunity.updated", entityType: "Opportunity", entityId: opportunityId });
   if (publishNow) await afterPublish(actor, opportunityId, true);
 }
