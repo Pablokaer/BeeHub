@@ -72,10 +72,8 @@ const partnerships: ProbeTable = {
       const [L, B] = await Promise.all([mkProject({ visibility: "PRIVATE" }), mkOrg()]);
       const a = k === "A-ADM" ? L.ADM : k === "A-EDT" ? L.EDT : await mkUser();
       const outcome = await act(() => requestPartnership(a, { projectId: L.project.id }, ref(B)));
-      if (outcome === "A") {
-        const leaked = await db.notification.count({ where: { userId: B.OWN.id, type: "PARTNERSHIP_REQUEST", text: { contains: L.project.name } } });
-        expect(leaked, "private project name sent to the target's admins").toBe(1);
-      }
+      const leaked = await db.notification.count({ where: { userId: B.OWN.id, type: "PARTNERSHIP_REQUEST", text: { contains: L.project.name } } });
+      expect(leaked, "private project name sent to the target's admins").toBe(0);
       return outcome;
     },
   },
@@ -302,11 +300,11 @@ const moderation: ProbeTable = {
   },
   "AUD-01": { gate: { page: () => ModerationPage(pageProps({}, { tab: "audit" })) }, run: async (k) => act(async () => listAuditLog(await staffOrMember(k))) },
   // LAUNCH-10: the contact form inbox and staff-assisted account recovery.
-  "MOD-13": {
+  "MOD-16": {
     gate: { page: () => SupportRequestsPage(pageProps()) },
     run: async (k) => pageOutcome(await staffOrMember(k), () => SupportRequestsPage(pageProps())),
   },
-  "MOD-14": {
+  "MOD-17": {
     gate: { action: setSupportRequestHandledAction },
     run: async (k) => {
       const a = await staffOrMember(k);
@@ -314,14 +312,14 @@ const moderation: ProbeTable = {
       return same([await act(() => setSupportRequestHandled(a, id, true)), await act(() => setSupportRequestHandled(a, id, false))]);
     },
   },
-  "MOD-15": {
+  "MOD-18": {
     gate: { page: () => AccountRecoveryPage(pageProps()) },
     run: async (k) => {
       const target = await mkUser();
       return pageOutcome(await staffOrMember(k), () => AccountRecoveryPage(pageProps({}, { q: target.username })));
     },
   },
-  "MOD-16": {
+  "MOD-19": {
     gate: { action: recoverAccountAction },
     run: async (k) => {
       const a = await staffOrMember(k);
@@ -333,7 +331,7 @@ const moderation: ProbeTable = {
       ]);
     },
   },
-  "MOD-17": {
+  "MOD-20": {
     run: async (k) => {
       const a = await staffOrMember(k);
       return act(() => recoverAccount(a, { userId: a.id, reason: RECOVERY_REASON, resetTwoFactor: true }));
@@ -422,7 +420,7 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
-  "EP-05": {
+  "EP-11": {
     // The public contact form: signed out or in, through the server action itself.
     run: async (k) => {
       await signIn(k === "ANON" ? null : await mkUser());

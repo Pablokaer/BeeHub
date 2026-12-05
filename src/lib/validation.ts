@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MINIMUM_AGE } from "./legal";
 import { normalizeProfileLink } from "./profile-links";
 import {
   ApplicationStatus,
@@ -123,11 +124,15 @@ export const profileLinkSchema = z.object({ label: reqStr(1, 40, "Label"), url: 
 
 // ───────────── Auth ─────────────
 
-/** Core credentials plus optional public profile links; the username is generated. */
+/** The signup age attestation (LAUNCH-11): a required "I am at least MINIMUM_AGE years old" checkbox. */
+export const ageConfirmedSchema = checkbox.refine((v) => v, `Confirm that you are at least ${MINIMUM_AGE} years old`);
+
+/** Core credentials, the age attestation and optional public profile links; the username is generated. */
 export const signupSchema = z.object({
   displayName: reqStr(2, 80, "Name"),
   email: emailSchema,
   password: passwordSchema,
+  ageConfirmed: ageConfirmedSchema,
   links: z.array(profileLinkSchema).max(8).optional(),
 });
 

@@ -42,10 +42,10 @@ Retention periods for every activity are in [retention.md](retention.md).
 
 | Field | Value |
 | --- | --- |
-| Purpose | Prove which version of the Terms of Service and Privacy Policy each member accepted, and when |
+| Purpose | Prove which version of the Terms of Service and Privacy Policy each member accepted, and when, and that they confirmed the minimum age at signup |
 | Legal basis | Legal obligation and legitimate interest in demonstrating the contract's terms (Art. 6(1)(c), 6(1)(f)) |
 | Data subjects | Members |
-| Data | `termsVersion`, `termsAcceptedAt`, `privacyVersion`, `privacyAcceptedAt` on the account; `auth.terms_accepted` audit entries |
+| Data | `termsVersion`, `termsAcceptedAt`, `privacyVersion`, `privacyAcceptedAt`, `ageConfirmedAt`, `ageConfirmedMinimum` on the account; `auth.terms_accepted` audit entries |
 | Recipients | Hosting provider |
 
 ### 3. Profiles and professional matching

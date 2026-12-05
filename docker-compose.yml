@@ -24,6 +24,8 @@ x-app-env: &app-env
   # Encrypts TOTP secrets at rest (AES-256-GCM). Required: set it in the shell or `.env` (openssl rand -base64 32),
   # and keep it, or existing two-factor enrolments become unreadable. The app refuses placeholders.
   TWO_FACTOR_ENCRYPTION_KEY: ${TWO_FACTOR_ENCRYPTION_KEY:?set TWO_FACTOR_ENCRYPTION_KEY (openssl rand -base64 32) in the shell or .env}
+  # The old key, only while rotating it (docs/PRODUCTION.md, "Rotating TWO_FACTOR_ENCRYPTION_KEY").
+  TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS: ${TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS:-}
   # Uploads stay on the `uploads` volume (STORAGE_DRIVER=local), which suits this single app instance.
   # To run several app instances, use a bucket instead: STORAGE_DRIVER: s3 plus S3_BUCKET, S3_REGION and,
   # for R2/MinIO, S3_ENDPOINT (and S3_FORCE_PATH_STYLE: "true" for MinIO). See README "Media storage".

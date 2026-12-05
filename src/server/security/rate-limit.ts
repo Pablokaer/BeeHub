@@ -28,6 +28,20 @@ export const RATE_RULES = {
   newConversation: { limit: 20, windowSec: 24 * 60 * 60 },
   connectionRequest: { limit: 50, windowSec: 24 * 60 * 60 },
   application: { limit: 30, windowSec: 24 * 60 * 60 },
+  // Member actions that notify others or claim shared resources (LAUNCH-08); per account, generous for real use.
+  // A first publish enqueues match notifications to up to 50 members and an announcement post.
+  opportunityPublish: { limit: 10, windowSec: 24 * 60 * 60 },
+  // Notifies the target member (or asks them to approve).
+  follow: { limit: 200, windowSec: 24 * 60 * 60 },
+  // Likes and unlikes; a like notifies the post's author.
+  like: { limit: 500, windowSec: 60 * 60 },
+  // Notifies every owner and admin of the target project or organization.
+  partnershipRequest: { limit: 20, windowSec: 24 * 60 * 60 },
+  // Each claims a handle in the namespace shared with members (squatting).
+  projectCreate: { limit: 10, windowSec: 24 * 60 * 60 },
+  organizationCreate: { limit: 10, windowSec: 24 * 60 * 60 },
+  // Rewrites the search vector and tags.
+  profileUpdate: { limit: 60, windowSec: 60 * 60 },
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
@@ -40,6 +54,12 @@ export const RATE_RULES = {
   contactGlobal: { limit: 100, windowSec: 60 * 60 },
   // Staff-assisted account recovery, per administrator: a burst would mean a script or a compromised admin.
   staffRecovery: { limit: 10, windowSec: 60 * 60 },
+  // Extra daily budgets for new or unverified accounts (see security/spam.ts), on top of the above.
+  limitedPost: { limit: 10, windowSec: 24 * 60 * 60 },
+  limitedMessage: { limit: 50, windowSec: 24 * 60 * 60 },
+  limitedConnectionRequest: { limit: 10, windowSec: 24 * 60 * 60 },
+  // New conversations with members who aren't connections.
+  limitedConversation: { limit: 5, windowSec: 24 * 60 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;

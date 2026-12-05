@@ -310,3 +310,8 @@ async function issueTokenAndRender(row: OutboxRow, userId: string, type: Emailed
     : emailChangeNoticeTemplate(name, newEmail ?? "", token);
   return { subject: tpl.subject, text: tpl.text, tokenHash };
 }
+
+/** Most recent outbox rows, newest first (read by the development-only /dev/mailbox page). */
+export async function recentOutbox(take = 30) {
+  return db.emailOutbox.findMany({ orderBy: { createdAt: "desc" }, take });
+}
