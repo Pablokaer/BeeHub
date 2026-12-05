@@ -58,7 +58,8 @@ test("a member reports a message and blocks the sender from the thread; a modera
   await b.keyboard.press("Enter");
   await expect(menu.getByRole("menuitem", { name: "Confirm block" })).toBeFocused();
   await b.keyboard.press("Enter");
-  await expectToast(b, /^Blocked\./);
+  // The report toast may still be showing in the same live region, so match without anchoring.
+  await expectToast(b, "Blocked. They can't message you or see your profile.");
   await expect(T(b, `You blocked ${ana.name}. Unblock them in Settings to message again.`)).toBeVisible();
   await expect(L(b, "Message", { exact: true })).toHaveCount(0);
   await expect(options).toBeFocused();
