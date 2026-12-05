@@ -14,6 +14,9 @@ import type { ReportStatus } from "@/generated/prisma/enums";
 
 export const metadata: Metadata = { title: "Moderation" };
 
+/** Reports filed by the spam check rather than by a member. */
+const isAutoReport = (r: { automatic: boolean }) => r.automatic;
+
 export default async function ModerationPage({ searchParams }: PageProps<"/moderation">) {
   const sp = await searchParams;
   const tab = sp.tab === "audit" ? "audit" : sp.tab === "jobs" ? "jobs" : sp.tab === "resolved" ? "resolved" : "open";
@@ -63,7 +66,7 @@ async function Reports({ viewer, status }: { viewer: Parameters<typeof listRepor
                 )}
               </p>
               <p className="text-xs text-muted">
-                {r.targetType} · reported by @{r.reporter?.username ?? "deleted"} · {timeAgo(r.createdAt)} · current status {r.target.status}
+                {r.targetType} · {isAutoReport(r) ? "flagged automatically" : `reported by @${r.reporter?.username ?? "deleted"}`} · {timeAgo(r.createdAt)} · current status {r.target.status}
               </p>
             </div>
             <Badge tone="danger">{reportReasonLabels[r.reason]}</Badge>
@@ -74,7 +77,7 @@ async function Reports({ viewer, status }: { viewer: Parameters<typeof listRepor
               Copy kept as evidence when it was reported ({timeAgo(r.evidence.capturedAt)}), written by @{r.evidence.authorUsername ?? "unknown"}
             </p>
           )}
-          {r.details && <p className="mt-2 text-[13px]"><span className="font-medium">Reporter: </span>{r.details}</p>}
+          {r.details && <p className="mt-2 text-[13px]"><span className="font-medium">{isAutoReport(r) ? "Signals: " : "Reporter: "}</span>{r.details}</p>}
           {r.status === "OPEN" ? (
             <div className="mt-3 flex flex-wrap gap-2">
               {r.targetType !== "USER" && (
