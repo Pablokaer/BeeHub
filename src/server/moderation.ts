@@ -5,7 +5,7 @@ import { audit } from "./audit";
 import { captureEvidence, captureMissingEvidence, readEvidence } from "./moderation-evidence";
 import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
-import { hasRecentTwoFactor, isStaff, type Actor } from "./auth/types";
+import { hasRecentTwoFactor, isStaff, type Actor, type RequestContext } from "./auth/types";
 import { lockCredentials } from "./auth/service";
 import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
@@ -183,9 +183,40 @@ export async function setUserSuspended(actor: Actor, userId: string, suspended: 
   await audit({ actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId });
 }
 
+/**
+ * The audit log as any staff member sees it. IP addresses, user agents and metadata (which can hold
+ * personal data such as hashed emails) are personal data and are never selected here; ADMINs read
+ * them through `listAuditLogNetwork`, which is itself audited.
+ */
 export async function listAuditLog(actor: Actor, take = 100) {
   assertStaff(actor);
-  return db.auditLog.findMany({ orderBy: { createdAt: "desc" }, take, include: { actor: { select: { username: true } } } });
+  return db.auditLog.findMany({
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { id: true, action: true, entityType: true, entityId: true, createdAt: true, actor: { select: { username: true } } },
+  });
+}
+
+/**
+ * ADMIN-only (with a recent second factor, like every staff power): the most recent entries with their
+ * IP address and user agent. IPs older than AUDIT_LOG_IP_RETENTION_DAYS are already cleared (null). Every call writes an
+ * `audit_log.personal_data_viewed` entry carrying the admin's IP (`ctx`), so it must run from a
+ * server action or route handler, never during render.
+ */
+export async function listAuditLogNetwork(actor: Actor, take = 100, ctx: RequestContext = {}) {
+  if (actor.role !== "ADMIN") throw new ForbiddenError();
+  if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
+  const n = Math.min(Math.max(Math.trunc(take) || 0, 1), 200);
+  const rows = await db.auditLog.findMany({
+    orderBy: { createdAt: "desc" },
+    take: n,
+    select: {
+      id: true, action: true, entityType: true, entityId: true, createdAt: true, ip: true, userAgent: true,
+      actor: { select: { username: true } },
+    },
+  });
+  await audit({ actorId: actor.id, action: "audit_log.personal_data_viewed", entityType: "AuditLog", metadata: { count: rows.length }, ip: ctx.ip ?? null });
+  return rows;
 }
 
 export async function moderationStats(actor: Actor) {
