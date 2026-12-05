@@ -64,7 +64,7 @@ async function loadPerson(userId: string) {
 /** The member's matching inputs, or null if the user doesn't exist. */
 export async function loadMatchPerson(userId: string): Promise<MatchPerson | null> {
   const person = await loadPerson(userId);
-  return person ? toPerson(person) : null;
+  return person ? toPerson(person, { forOthers: false }) : null;
 }
 
 export async function explainMatch(userId: string, opportunityId: string): Promise<MatchResult | null> {
