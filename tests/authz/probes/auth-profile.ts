@@ -12,7 +12,7 @@ import { queueNotificationDigests } from "@/server/notification-email";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { deleteExperience, getPublicProfile, updateProfile, upsertExperience } from "@/server/profiles";
 import { searchPeople } from "@/server/search";
-import { recommendCandidates, suggestPeople } from "@/server/matching";
+import { suggestCandidatesFor, suggestPeople } from "@/server/matching";
 import { getPost } from "@/server/posts";
 import { getProjectPage } from "@/server/projects";
 import { setOpportunityTags, setUserTags, TagUsageChanges } from "@/server/tags";
@@ -184,7 +184,7 @@ const auth: ProbeTable = {
     run: async () => {
       const old = await passwordUser();
       await deleteAccountNow(old, PASSWORD);
-      return act(() => signup({ displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
+      return act(() => signup({ ageConfirmed: true, displayName: "Newcomer", username: old.username, email: `${uniq("n")}@authz.test`, password: PASSWORD }, { ip: uniq("ip") }));
     },
   },
 };
@@ -268,7 +268,8 @@ async function suggestedOnOpportunity(profile: Partial<Prisma.ProfileCreateWitho
   const o = await mkOpportunity({ createdById: manager.id });
   await withTagUsage((u) => setOpportunityTags(o.id, "SKILL", skills, db, u));
   if (blockedWithManager) await block(candidate.id, manager.id);
-  return (await recommendCandidates(o.id, [], 6)).some((r) => r.user.id === candidate.id);
+  // What the opportunity page shows the manager (it excludes users blocked either way with them).
+  return (await suggestCandidatesFor(manager.id, o.id, 6)).some((r) => r.user.id === candidate.id);
 }
 
 /** "People you may know": the viewer shares skills with a target. */
@@ -320,11 +321,16 @@ const profile: ProbeTable = {
   },
   "PROF-08": {
     subjects: PROFILE_SUBJECTS,
-    // The followers/following tabs render whenever the profile does, whatever `connectionsVisible` says.
-    run: (k) => asProfile(k, { profile: { connectionsVisible: "ONLY_ME" } }, async (t, v) => same([
-      await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "followers" }))),
-      await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "following" }))),
-    ])),
+    // The followers/following tabs list people only for the `connectionsVisible` audience (F-11, #53);
+    // otherwise the page renders the "Network is private" state.
+    run: (k) => asProfile(k, { profile: { connectionsVisible: "ONLY_ME" } }, async (t, v) => {
+      const page = same([
+        await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "followers" }))),
+        await pageOutcome(v, () => ProfileConnectionsPage(pageProps({ username: t.username }, { tab: "following" }))),
+      ]);
+      if (page !== "A") return page;
+      return (await getPublicProfile(v as never, t.username))?.networkVisible ? "A" : "N";
+    }),
   },
   "PROF-09": {
     subjects: PROFILE_SUBJECTS,
@@ -368,8 +374,8 @@ const profile: ProbeTable = {
         expect(await suggestedOnOpportunity({ visibility: "MEMBERS" })).toBe(false);
         expect(await suggestedOnOpportunity({ availability: ["UNAVAILABLE"] })).toBe(false);
       },
-      // Pinned (F-09): a candidate blocked with the manager is still suggested.
-      "BLK (T↔viewer)": async () => expect(await suggestedOnOpportunity({}, true)).toBe(true),
+      // A candidate blocked with the manager is not suggested (F-09, #53).
+      "BLK (T↔viewer)": async () => expect(await suggestedOnOpportunity({}, true)).toBe(false),
     },
   },
   "PROF-13": {
@@ -394,14 +400,14 @@ const profile: ProbeTable = {
       return p.author.username === "" ? "R" : "N";
     }),
     custom: {
-      // "mostly A*": blocked users stay visible in team lists (§20a); their posts are hidden.
+      // Blocked either way: hidden from team member lists (SEC-08, #53) and their posts are hidden.
       "BLK (T↔viewer)": async () => {
         for (const k of ["BLK_BY", "BLK_OF"]) {
           const t = await mkUser({ profile: { visibility: "MEMBERS" } });
           const v = await profileViewer(k, t);
           const project = await db.project.create({ data: { slug: uniq("team"), name: "Team", summary: "Team list", members: { create: { userId: t.id, role: "MEMBER" } } } });
           const page = await getProjectPage(v as never, project.slug);
-          expect(page?.project.members.some((m) => m.user.id === t.id), k).toBe(true);
+          expect(page?.project.members.some((m) => m.user.id === t.id), k).toBe(false);
           const post = await mkPost({ authorId: t.id });
           expect(await getPost(v as never, post.id), k).toBeNull();
         }

@@ -67,6 +67,7 @@ jobs:
       PUBLIC_URL: ${{ vars.PUBLIC_URL }}
       MIGRATE_IMAGE: ${{ inputs.migrate_image }}:sha-${{ inputs.sha }}
       IMAGE_REF: ${{ inputs.image }}:sha-${{ inputs.sha }}
+      EXPECTED_VERSION: ${{ inputs.sha }}
       SHA_TAG: sha-${{ inputs.sha }}
       CHANNEL_TAG: ${{ inputs.channel_tag }}
       IMAGES: ${{ inputs.image }} ${{ inputs.worker_image }} ${{ inputs.migrate_image }}
@@ -114,6 +115,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+      # The build this environment serves before this deploy (read before the VPS deploy or hook changes it):
+      # the rollback target named if the smoke check fails.
+      - name: Record the version served before the deploy
+        id: previous
+        run: |
+          if [ -n "$PUBLIC_URL" ]; then
+            version=$(curl -s --max-time 10 "${PUBLIC_URL%/}/api/health/ready" | jq -r '.version // empty' 2>/dev/null || true)
+            if [[ "$version" =~ ^[0-9a-f]{7,40}$ ]]; then echo "version=$version" >> "$GITHUB_OUTPUT"; fi
+            echo "Currently served version on $DEPLOY_ENV: ${version:-unknown}"
+          fi
       # VPS with Docker Compose (docs/deploy/vps.md). Plain ssh, no third-party action: the server's host key
       # must be in VPS_KNOWN_HOSTS (StrictHostKeyChecking=yes), so a spoofed host is refused. No-op until
       # VPS_HOST is set. deploy.sh pulls, migrates, starts with health checks, checks the readiness version and
@@ -185,20 +196,60 @@ jobs:
       # A failure here stops the pipeline: production is never offered for approval after a failed staging.
       - name: Smoke check
         if: steps.hook.outputs.triggered == 'true' || steps.vps.outputs.deployed == 'true'
+        env:
+          PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
+          VPS_DEPLOYED: ${{ steps.vps.outputs.deployed }}
         run: |
           if [ -z "$PUBLIC_URL" ]; then
             echo "::notice::PUBLIC_URL variable is not set for $DEPLOY_ENV; skipping smoke check."
             exit 0
           fi
-          url="${PUBLIC_URL%/}/api/health/ready"
+          base="${PUBLIC_URL%/}"
+          image="${IMAGE_REF%:*}"
+          rollback_hint() {
+            if [ "$VPS_DEPLOYED" = "true" ]; then
+              echo "::error::Rollback hint: on the $DEPLOY_ENV VPS run \`bash <VPS_DEPLOY_DIR>/scripts/deploy/deploy.sh --rollback\` (back to the previously deployed tag, no migration), then move $CHANNEL_TAG back for $IMAGES (docs/deploy/vps.md)."
+            elif [ -n "$PREVIOUS_VERSION" ] && [ "$PREVIOUS_VERSION" != "$EXPECTED_VERSION" ]; then
+              echo "::error::Rollback hint: $DEPLOY_ENV served sha-$PREVIOUS_VERSION before this deploy. Move $CHANNEL_TAG back with \`docker buildx imagetools create --tag $image:$CHANNEL_TAG $image:sha-$PREVIOUS_VERSION\` (and the same for the -worker and -migrate images), pin the host to $image:sha-$PREVIOUS_VERSION and restart it (docs/deploy.md, Rollback)."
+            else
+              echo "::error::Rollback hint: pin the $DEPLOY_ENV host to the previous good sha- tag of $image (see the last successful Deploy run) and move $CHANNEL_TAG back to it (docs/deploy.md, Rollback)."
+            fi
+          }
+          # 1. Wait until the new build answers: readiness 200 *and* the version this run deployed. The old
+          #    instance also answers 200, so the status code alone proves nothing.
+          url="$base/api/health/ready"
+          ready=""
           for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)
-            echo "attempt $i: $url -> $code"
-            if [ "$code" = "200" ]; then exit 0; fi
+            code=$(curl -s -o "$RUNNER_TEMP/ready.json" -w '%{http_code}' --max-time 10 "$url" || true)
+            version=$(jq -r '.version // empty' "$RUNNER_TEMP/ready.json" 2>/dev/null || true)
+            echo "attempt $i: $url -> $code, version ${version:-none} (want $EXPECTED_VERSION)"
+            if [ "$code" = "200" ] && [ "$version" = "$EXPECTED_VERSION" ]; then ready=1; break; fi
             sleep 10
           done
-          echo "::error::Smoke check failed: $url did not return 200 after 30 attempts (about 10 minutes at most)."
-          exit 1
+          if [ -z "$ready" ]; then
+            echo "::error::Smoke check failed: $url did not serve version $EXPECTED_VERSION with HTTP 200 after 30 attempts (about 10 minutes at most)."
+            rollback_hint
+            exit 1
+          fi
+          # 2. Key pages render and carry the Content Security Policy (enforced or report-only).
+          failed=""
+          for path in / /login /terms; do
+            code=$(curl -s -o /dev/null -D "$RUNNER_TEMP/headers.txt" -w '%{http_code}' --max-time 15 "$base$path" || true)
+            if [ "$code" != "200" ]; then
+              echo "::error::Smoke check failed: $base$path -> ${code:-no answer}, expected 200."
+              failed=1
+            elif ! grep -qiE '^content-security-policy(-report-only)?:' "$RUNNER_TEMP/headers.txt"; then
+              echo "::error::Smoke check failed: $base$path has no Content-Security-Policy header."
+              failed=1
+            else
+              echo "page $path -> 200 with CSP"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            rollback_hint
+            exit 1
+          fi
+          echo "Smoke check passed: $base ($DEPLOY_ENV) serves $EXPECTED_VERSION."
       # Staging must never be indexed: the Caddyfile (and the app, SITE_INDEXABLE=false) mark every response
       # noindex. Checked on every staging deploy so a misconfigured server is caught before production.
       - name: Check that staging is not indexable

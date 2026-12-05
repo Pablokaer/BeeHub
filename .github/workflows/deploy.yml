@@ -68,6 +68,8 @@ jobs:
           target: runner
           push: true
           tags: ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha }}
+          # Served as `version` by /api/health/ready; the smoke check in deploy-environment.yml waits for it.
+          build-args: GIT_SHA=${{ steps.meta.outputs.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
