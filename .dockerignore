@@ -13,3 +13,4 @@ playwright-report
 *.key
 *.log
 *.tsbuildinfo
+dist
