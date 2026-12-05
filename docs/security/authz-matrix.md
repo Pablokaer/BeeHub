@@ -410,6 +410,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
 | EP-08 | `POST /api/csp-report` (browser CSP violation reports; logs a scrubbed summary, increments a counter) | A | A | `src/app/api/csp-report/route.ts` → `src/server/csp-reports.ts` (public by design: no cookie read, rate-limited per client address, 16 KB body cap) |
+| EP-09 | `POST /api/webhooks/email-events` and `/api/webhooks/email-events/<provider>` (bounce and complaint suppression) | D unless the endpoint's credential: `Bearer EMAIL_WEBHOOK_SECRET`, basic-auth password `EMAIL_WEBHOOK_SECRET` (postmark) or a fresh `EMAIL_WEBHOOK_SIGNING_SECRET` signature (resend); D when unset | same | `src/app/api/webhooks/email-events/route.ts`; `src/app/api/webhooks/email-events/[provider]/route.ts` → `src/server/mail/webhook-adapters.ts` (verifiers) |
 
 ---
 

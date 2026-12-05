@@ -1,5 +1,6 @@
 # Production stack for one VPS: Caddy (HTTPS) -> web, plus the background worker, a one-off migrate service
-# and, for a single-box setup only, Postgres 16. Provider-agnostic: any Ubuntu host with Docker Engine and the
+# and, for a single-box setup only, Postgres 16. Staging runs the same file on its own server, with
+# deploy/.env.staging.example as its .env.production (docs/deploy/vps.md "Staging"). Provider-agnostic: any Ubuntu host with Docker Engine and the
 # Compose plugin. Provisioning, first deploy, backups and rollback: docs/deploy/vps.md.
 #
 # Run it through scripts/deploy/deploy.sh <sha-tag>, which pulls, migrates, starts with --wait, checks the
@@ -53,6 +54,8 @@ services:
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN (the public host name, e.g. beehub.example.com) in .env.production}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL (certificate expiry notices) in .env.production}
+      # false on staging: Caddy marks every response noindex and serves a disallow-all robots.txt.
+      SITE_INDEXABLE: ${SITE_INDEXABLE:-true}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data # certificates and ACME account: keep it, or Let's Encrypt rate limits may bite
@@ -176,6 +179,28 @@ services:
         limits:
           cpus: "${DB_CPUS:-1}"
           memory: ${DB_MEMORY:-1g}
+
+  # Staging only (COMPOSE_PROFILES=mailsandbox): a mail sandbox that catches every e-mail the app sends, so
+  # staging never mails a real person. Point SMTP_URL at smtp://mailpit:1025. Its web UI is published on the
+  # server's loopback only; open it through an SSH tunnel: ssh -L 8025:127.0.0.1:8025 deploy@<staging server>,
+  # then http://localhost:8025. Its SMTP port is not published and it relays nothing to the outside. Messages
+  # live in a temporary database inside the container (lost on restart), at most MP_MAX_MESSAGES.
+  mailpit:
+    image: axllent/mailpit:v1.34
+    profiles: ["mailsandbox"]
+    environment:
+      MP_MAX_MESSAGES: "2000"
+    ports:
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128m
 
 volumes:
   # Local uploads. Back it up with scripts/deploy/backup.sh, or use STORAGE_DRIVER=s3 (README "Media storage").
