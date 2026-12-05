@@ -12,6 +12,7 @@ import { alreadyNotified, notify, notifyBulk } from "./notifications";
 import { enqueue, flushInlineJobs } from "./jobs/queue";
 import type { JobPayloads } from "./jobs/types";
 import { rateLimit } from "./security/rate-limit";
+import { accountTrust, assertContentCaps, checkDuplicatePost, contentHash, contentSignals, flagIfSpam, limitedAccountRateLimit } from "./security/spam";
 import { setPostTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { entityAdmins } from "./partnerships";
@@ -174,6 +175,12 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
   await rateLimit("post", actor.id);
   const acting = await resolveActingAs(actor, input.actingAs);
   await assertOwnedMedia(actor, input.imageKeys);
+  const trust = await accountTrust(actor);
+  const signals = contentSignals(input.body, [input.linkUrl]);
+  assertContentCaps(trust, signals, "post");
+  const hash = contentHash(input.body);
+  const duplicates = await checkDuplicatePost(actor.id, hash);
+  await limitedAccountRateLimit(trust, "post", actor.id);
 
   let repostOf: { id: string; authorId: string } | null = null;
   if (input.repostOfId) {
@@ -204,6 +211,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
           linkUrl: input.linkUrl ?? null,
           opportunityId: input.opportunityId ?? null,
           repostOfId: repostOf?.id ?? null,
+          contentHash: hash,
           images: { create: input.imageKeys.map((key, i) => ({ key, position: i })) },
         },
       });
@@ -223,6 +231,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
     throw e;
   }
 
+  await flagIfSpam({ type: "POST", id: post.id }, actor.id, { ...signals, duplicates, trust });
   if (repostOf && repostOf.authorId !== actor.id) {
     await notify({ userId: repostOf.authorId, type: "POST_SHARE", actorId: actor.id, href: `/posts/${post.id}`, text: `${name} shared your post.` });
   }
@@ -341,6 +350,7 @@ export async function toggleLike(actor: Actor, postId: string) {
 
 export async function addComment(actor: Actor, input: { postId: string; parentId?: string; body: string }) {
   await rateLimit("comment", actor.id);
+  assertContentCaps(await accountTrust(actor), contentSignals(input.body), "comment");
   const post = await db.post.findFirst({ where: { id: input.postId, ...visiblePostWhere() }, select: { id: true, authorId: true } });
   if (!post) throw new NotFoundError("Post not found.");
   if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError("Post not found.");

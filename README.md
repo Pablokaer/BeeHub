@@ -186,7 +186,7 @@ Recurring work runs through the same job queue; there is no separate cron daemon
 - **Not scheduled yet** (separate issues): `EmailOutbox` and other retention purges (DATA-01, DATA-03, DATA-04), counter and orphan-upload reconciliation (DATA-02), and alerting on failures (OPS-01).
 
 ### Protection
-Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), blocking, reports and an audit log. See `docs/security/`.
+Content Security Policy and security headers on every response, same-origin checks on mutating endpoints, user content never rendered as HTML, rate limits stored in Postgres (so they hold across instances), stricter limits and link/mention caps for new or unverified accounts, duplicate-post detection and automatic spam reports to the moderation queue, blocking, reports and an audit log. See `docs/security/`.
 
 ---
 

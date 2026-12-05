@@ -26,6 +26,12 @@ export const RATE_RULES = {
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
+  // Extra daily budgets for new or unverified accounts (see security/spam.ts), on top of the above.
+  limitedPost: { limit: 10, windowSec: 24 * 60 * 60 },
+  limitedMessage: { limit: 50, windowSec: 24 * 60 * 60 },
+  limitedConnectionRequest: { limit: 10, windowSec: 24 * 60 * 60 },
+  // New conversations with members who aren't connections.
+  limitedConversation: { limit: 5, windowSec: 24 * 60 * 60 },
 } satisfies Record<string, RateRule>;
 
 export type RateRuleName = keyof typeof RATE_RULES;
