@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { ArrowLeft } from "lucide-react";
-import { requireViewerPage } from "@/server/auth/viewer";
+import { getViewer, requireViewerPage } from "@/server/auth/viewer";
+import type { Viewer } from "@/server/auth/types";
 import { getConversation, otherMemberName } from "@/server/messaging";
 import { isAppError } from "@/server/errors";
 import { Avatar } from "@/components/ui/avatar";
@@ -11,21 +12,32 @@ import { ListSkeleton } from "@/components/ui/misc";
 import { ConversationList } from "../conversation-list";
 import { Thread } from "./thread";
 
-export const metadata: Metadata = { title: "Conversation" };
+// Shared by generateMetadata and the page, so the conversation loads (and is marked read) once per request.
+const loadConversation = cache((viewer: Viewer, id: string) =>
+  getConversation(viewer, id).catch((e) => {
+    if (isAppError(e) && e.code === "NOT_FOUND") return null;
+    throw e;
+  }),
+);
+
+export async function generateMetadata({ params }: PageProps<"/messages/[id]">): Promise<Metadata> {
+  const { id } = await params;
+  const viewer = await getViewer();
+  const conv = viewer ? await loadConversation(viewer, id) : null;
+  return { title: conv ? `Conversation with ${otherMemberName(conv.other)}` : "Conversation" };
+}
 
 export default async function ConversationPage({ params }: PageProps<"/messages/[id]">) {
   const { id } = await params;
   const viewer = await requireViewerPage(`/messages/${id}`);
-  const conv = await getConversation(viewer, id).catch((e) => {
-    if (isAppError(e) && e.code === "NOT_FOUND") return null;
-    throw e;
-  });
+  const conv = await loadConversation(viewer, id);
   if (!conv) notFound();
   const other = conv.other;
   const name = otherMemberName(other);
   const deleted = !other || other.status === "DELETED";
   return (
     <div className="mx-auto max-w-5xl">
+      <h1 className="sr-only">Conversation with {name}</h1>
       <div className="panel grid h-[calc(100dvh-170px)] min-h-[420px] overflow-hidden md:grid-cols-[320px_1fr]">
         <div className="hidden overflow-y-auto border-r border-line md:block">
           <Suspense fallback={<ListSkeleton rows={3} />}>
