@@ -5,6 +5,7 @@ import { RequestHole } from "@/components/shell/request-hole";
 import { THEME_SCRIPT } from "@/components/shell/theme";
 import { siteConfig } from "@/lib/constants";
 import { ToastProvider } from "@/components/ui/toast";
+import { RouteFocus } from "@/components/shell/route-focus";
 import "./globals.css";
 
 const plexSans = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-plex-sans" });
@@ -42,6 +43,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {/* Keeps every page's inline scripts per-request so they carry the CSP nonce. */}
         <Suspense fallback={null}>
           <RequestHole />
+        </Suspense>
+        <Suspense fallback={null}>
+          <RouteFocus />
         </Suspense>
       </body>
     </html>

@@ -374,13 +374,13 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | MOD-01 | File a report (any target type; MESSAGE only by participants; not on self) | 401 | A (UNV: A) | A | A | `actions/social.ts:213`; `moderation.ts:21-34` |
 | MOD-02 | Report a private project the reporter can't see (existence probe) | 401 | N (same error as a missing id) | A | A | `moderation.ts` `targetExists` — F-23 (fixed) |
 | MOD-03 | Open `/moderation`, list reports with previews | 401 | N | A | A | `src/app/(app)/moderation/page.tsx:19-20`; `moderation.ts:75-76` |
-| MOD-04 | Resolve report: dismiss / remove content / restore | 401 | D | A | A | `actions/social.ts:221`; `moderation.ts:92-96` |
-| MOD-05 | Action label matches what happens | — | — | A* (`suspend_user` on a POST removes the post; `restore` on ARCHIVED project activates it) | A* | `moderation.ts:96,104-130` — F-16 |
+| MOD-04 | Resolve report: dismiss / remove content / restore (not reports that involve the moderator) | 401 | D | A | A | `actions/social.ts:221`; `moderation.ts (resolveReport, assertNotInvolved)` |
+| MOD-05 | Action label matches what happens (each action only on its target type and expected prior status) | — | — | A | A | `moderation.ts (applyAction, ACTION_TARGETS, changeStatus)` — F-16 resolved |
 | MOD-06 | Suspend / restore a USER | 401 | D | A | A | `moderation.ts:132-142`; `actions/social.ts:232` |
 | MOD-07 | Suspend / restore a MODERATOR | 401 | D | D | A | `moderation.ts:136` |
 | MOD-08 | Suspend / restore an ADMIN | 401 | D | D | D | `moderation.ts:136` |
-| MOD-09 | Restore a user suspended by an ADMIN | — | — | A* | A | `moderation.ts:136` (no record of who suspended) — F-16 |
-| MOD-10 | Restore a DEACTIVATED (self-deactivated) user | — | — | A* | A* | `moderation.ts:138` — F-16 |
+| MOD-09 | Restore a user suspended by an ADMIN | — | — | D | A | `moderation.ts (setUserSuspended: suspendedByRole rank check)` — F-16 resolved |
+| MOD-10 | Restore a DEACTIVATED (self-deactivated) user | — | — | D | D | `moderation.ts (setUserSuspended: lifts only SUSPENDED)` — F-16 resolved |
 | MOD-11 | View audit log (all actors, IPs, metadata) | 401 | D / N | A | A | `moderation.ts:144-146`; `moderation/page.tsx:34` — F-16 (confirm intent) |
 | MOD-12 | Staff see REMOVED posts, private projects, drafts | — | — | A | A | `posts.ts:236`; `projects.ts:114`; `opportunities.ts:191`; `authz.ts:76` |
 | MOD-13 | Open `/moderation/staff`, list moderators and admins | 401 | N | N | A | `src/app/(app)/moderation/staff/page.tsx` (`requireStaffPage`, then ADMIN only); `staff.ts (listStaff)` |
@@ -410,6 +410,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | EP-02 | `GET /api/health`, `/api/health/live`, `/api/health/ready` (status, plus the build version on a ready answer) | A | A | `src/app/api/health/**/route.ts` |
 | EP-03 | `POST /api/cron/notification-emails` | D unless `Bearer CRON_SECRET` (D when secret unset) | same | `src/app/api/cron/notification-emails/route.ts:8-12` |
 | EP-04 | `/dev/mailbox` (all outgoing emails incl. reset links) | N | N | `src/app/(app)/dev/mailbox/page.tsx:15-18`: ADMIN only, and never in production (the F-04 gap is fixed) |
+| EP-09 | `POST /api/webhooks/email-events` and `/api/webhooks/email-events/<provider>` (bounce and complaint suppression) | D unless the endpoint's credential: `Bearer EMAIL_WEBHOOK_SECRET`, basic-auth password `EMAIL_WEBHOOK_SECRET` (postmark) or a fresh `EMAIL_WEBHOOK_SIGNING_SECRET` signature (resend); D when unset | same | `src/app/api/webhooks/email-events/route.ts`; `src/app/api/webhooks/email-events/[provider]/route.ts` → `src/server/mail/webhook-adapters.ts` (verifiers) |
 
 ---
 
@@ -604,6 +605,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
   - A MODERATOR can lift a suspension imposed by an ADMIN (no record of who suspended).
   - Every MODERATOR reads the full audit log with IPs and admin actions (`:144-146`). ARCHITECTURE §4 says site roles unlock "the moderation console only", so confirm this is intended.
 - Fix: validate action against target type; store the pre-removal status and restore to it; only restore REMOVED/SUSPENDED; consider ADMIN-only audit log and an ADMIN-only lift for ADMIN-imposed suspensions.
+- **Resolved** (#59; checked by `tests/authz`, MOD-05, MOD-09, MOD-10, and `tests/integration/moderation.test.ts`): each action applies only to its target type and expected prior status (an ARCHIVED project or DRAFT opportunity is never restored); suspensions record `suspendedById`/`suspendedByRole` and lifting needs at least that rank; only SUSPENDED accounts are lifted, so a self-deactivated account stays DEACTIVATED; staff can't resolve reports or appeals that involve them; affected members get a notice with an appeal link. The audit-log question (MOD-11) is still open.
 
 ### F-17 (P3) Open redirect in `markNotificationReadAction`
 - **Resolved** (checked by `tests/authz`, NTF-04, and `tests/integration/networking.test.ts`): the action ignores the form's `href`, reads the target from the viewer's own notification row and passes it through `safeRedirect`; anything off-site falls back to `/notifications`.

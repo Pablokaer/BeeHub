@@ -1,0 +1,19 @@
+{
+  "RecordType": "SpamComplaint",
+  "MessageStream": "outbound",
+  "ID": 42,
+  "Type": "SpamComplaint",
+  "TypeCode": 512,
+  "Name": "Spam complaint",
+  "Tag": "notification-digest",
+  "MessageID": "00000000-0000-0000-0000-000000000000",
+  "ServerID": 1234,
+  "Description": "The subscriber explicitly marked this message as spam.",
+  "Details": "Test spam complaint details",
+  "Email": "complainer@complaint.test",
+  "From": "no-reply@mail.beehub.test",
+  "BouncedAt": "2026-12-05T10:17:00.000Z",
+  "Inactive": true,
+  "CanActivate": false,
+  "Subject": "Your weekly digest"
+}
