@@ -513,6 +513,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
 - `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker image with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
+- CI and Security also run on `merge_group`, so a merge queue tests each pull request against the latest `main` before it lands. The checks to mark as required, and the intended branch protection, are listed in [CONTRIBUTING.md](CONTRIBUTING.md#required-checks).
 - `.github/workflows/deploy.yml` builds and pushes the image to GHCR after CI passes on `main`, runs migrations and calls a deploy hook. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
@@ -521,6 +522,7 @@ docs/                   architecture, phases, audit, security, operations and de
 
 | Document | Contents |
 | --- | --- |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Setup, test databases, migration rules, pull request checklist, required checks |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design decisions |
 | [docs/deploy.md](docs/deploy.md) | Deploy pipeline, secrets, rollback and human checklist |
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
