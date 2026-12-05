@@ -1,0 +1,16 @@
+{
+  "type": "email.bounced",
+  "created_at": "2026-12-05T10:21:00.000Z",
+  "data": {
+    "created_at": "2026-12-05T10:20:58.000Z",
+    "email_id": "66761188-7520-42d8-8898-ff6fc54ce619",
+    "from": "BeeHub <no-reply@mail.beehub.test>",
+    "to": ["full.mailbox@bounce.test"],
+    "subject": "Your weekly digest",
+    "bounce": {
+      "message": "The recipient's mailbox is full.",
+      "subType": "MailboxFull",
+      "type": "Transient"
+    }
+  }
+}

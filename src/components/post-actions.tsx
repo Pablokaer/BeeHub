@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { PixelIcon } from "./colmeia/pixel-icon";
 import { toggleLikeAction, toggleSaveAction, createPostAction, deletePostAction } from "@/app/actions/social";
 import type { ActionState } from "@/lib/action-state";
+import { scrollBehavior } from "@/lib/motion";
 import { ActionForm, SubmitButton, Textarea } from "./ui/form";
 import { ReportDialog } from "./report-dialog";
 import { CommentForm } from "./comment-form";
@@ -66,7 +67,7 @@ export function PostActions({
     if (standalone) {
       const field = document.getElementById("comment-body-root");
       if (field) {
-        field.scrollIntoView({ behavior: "smooth", block: "center" });
+        field.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
         field.focus({ preventScroll: true });
         return;
       }

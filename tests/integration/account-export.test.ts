@@ -89,6 +89,7 @@ async function seedEverything(me: TestUser, other: TestUser) {
   await db.mediaAsset.create({ data: { ownerId: me.id, key: "2026/my-avatar-key-aaaaaaaaaaaa.webp", mimeType: "image/webp", sizeBytes: 1234, width: 400, height: 400 } });
   await db.emailOutbox.create({ data: { userId: me.id, to: me.email, kind: "password-reset", subject: "Reset", text: "https://app/reset?token=secret-link-token" } });
   await db.emailSuppression.create({ data: { address: me.email.toLowerCase(), reason: "BOUNCE", source: "test" } });
+  await db.appeal.create({ data: { userId: me.id, targetType: "USER", targetId: me.id, message: "Please review my suspension." } });
   await db.twoFactor.create({ data: { userId: me.id, secret: "v1.totp-secret-ciphertext", enabledAt: new Date() } });
   await db.recoveryCode.createMany({ data: [{ userId: me.id, codeHash: "recovery-code-hash-one" }, { userId: me.id, codeHash: "recovery-code-hash-two", usedAt: new Date() }] });
 }

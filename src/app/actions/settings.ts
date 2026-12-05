@@ -2,7 +2,6 @@
 
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
-import type { NotificationType } from "@/generated/prisma/enums";
 import type { ActionState } from "@/lib/action-state";
 import { configurableNotificationTypes } from "@/lib/constants";
 import { changeEmailSchema, changePasswordSchema, confirmPasswordSchema, educationSchema, experienceSchema, privacySchema, profileSchema } from "@/lib/validation";
@@ -71,7 +70,7 @@ export async function updatePrivacyAction(_prev: ActionState, formData: FormData
 export async function updateNotificationPrefsAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   return runAction(async () => {
     const viewer = await requireViewer();
-    const types: NotificationType[] = configurableNotificationTypes();
+    const types = configurableNotificationTypes;
     await updateNotificationPreferences(
       viewer,
       types.map((type) => ({ type, inApp: formData.get(`inApp:${type}`) === "on", email: formData.get(`email:${type}`) === "on" })),

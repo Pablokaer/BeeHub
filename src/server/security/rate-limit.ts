@@ -44,6 +44,7 @@ export const RATE_RULES = {
   profileUpdate: { limit: 60, windowSec: 60 * 60 },
   upload: { limit: 60, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
+  appeal: { limit: 5, windowSec: 24 * 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },
   // Each export reads every table about the user into memory.
   dataExport: { limit: 3, windowSec: 60 * 60 },

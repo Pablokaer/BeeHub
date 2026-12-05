@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import type { ActionState } from "@/lib/action-state";
-import { commentSchema, messageSchema, postSchema, reportSchema } from "@/lib/validation";
+import { appealSchema, commentSchema, messageSchema, postSchema, reportSchema, suspensionAppealSchema } from "@/lib/validation";
 import { parseForm, runAction, setFlash } from "@/server/action-utils";
 import { getRequestContext, requireVerifiedViewer, requireViewer } from "@/server/auth/viewer";
 import {
@@ -14,6 +14,7 @@ import { addComment, createPost, deleteComment, deletePost, toggleLike, toggleSa
 import { sendMessage, startConversation } from "@/server/messaging";
 import { markAllNotificationsRead, markNotificationRead } from "@/server/notifications";
 import { fileReport, listAuditLogNetwork, resolveReport, setUserSuspended, type ModerationAction } from "@/server/moderation";
+import { fileAppeal, fileSuspensionAppeal, resolveAppeal, type AppealDecision } from "@/server/appeals";
 import { ValidationError } from "@/server/errors";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "");
@@ -243,5 +244,36 @@ export async function revealAuditNetworkAction(_prev: ActionState<AuditNetworkRo
   return runAction(async () => {
     const viewer = await requireViewer();
     return { ok: true, data: await listAuditLogNetwork(viewer, 150, await getRequestContext()) };
+  });
+}
+
+// ───────────── Appeals ─────────────
+
+export async function appealAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const viewer = await requireViewer();
+    await fileAppeal(viewer, parseForm(appealSchema, formData));
+    await setFlash("Your appeal was sent. Another moderator will review it.");
+    redirect("/notifications");
+  });
+}
+
+/** Suspended members can't sign in, so the emailed token stands in for the session. */
+export async function suspensionAppealAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const input = parseForm(suspensionAppealSchema, formData);
+    await fileSuspensionAppeal(input.token, input.message);
+    redirect("/appeal?sent=1");
+  });
+}
+
+export async function resolveAppealAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const viewer = await requireViewer();
+    const decision = str(formData, "decision") as AppealDecision;
+    if (decision !== "uphold" && decision !== "overturn") throw new ValidationError("Unknown decision.");
+    await resolveAppeal(viewer, str(formData, "appealId"), decision, str(formData, "note").slice(0, 500) || undefined);
+    refresh();
+    return { ok: true, message: decision === "overturn" ? "Appeal accepted and decision reversed." : "Appeal reviewed; the decision stands." };
   });
 }

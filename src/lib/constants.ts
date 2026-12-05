@@ -222,15 +222,16 @@ export const notificationTypeLabels: Labels<NotificationType> = {
   PARTNERSHIP_REQUEST: "Partnership requests",
   PARTNERSHIP_ACCEPTED: "Accepted partnerships",
   ENTITY_UPDATE: "Updates from projects and organizations you follow",
+  MODERATION_NOTICE: "Moderation decisions about your account or content",
   ACCOUNT_SECURITY: "Account security notices",
 };
 
-/** Always delivered: not listed in notification settings, and no preference turns them off. */
-export const MANDATORY_NOTIFICATION_TYPES: readonly NotificationType[] = ["ACCOUNT_SECURITY"];
+/** Always delivered (moderation decisions, staff-assisted account recovery): not listed in notification
+ *  settings, and no preference turns them off. */
+export const MANDATORY_NOTIFICATION_TYPES: readonly NotificationType[] = ["MODERATION_NOTICE", "ACCOUNT_SECURITY"];
 
 /** The types members can turn on and off in Settings → Notifications. */
-export const configurableNotificationTypes = () =>
-  (Object.keys(notificationTypeLabels) as NotificationType[]).filter((t) => !MANDATORY_NOTIFICATION_TYPES.includes(t));
+export const configurableNotificationTypes = (Object.keys(notificationTypeLabels) as NotificationType[]).filter((t) => !MANDATORY_NOTIFICATION_TYPES.includes(t));
 
 export const PAGE_SIZE = 20;
 
