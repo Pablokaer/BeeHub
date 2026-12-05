@@ -11,7 +11,7 @@ import {
   sendConnectionRequest, unfollow, type FollowTarget,
 } from "@/server/social/graph";
 import { addComment, createPost, deleteComment, deletePost, toggleLike, toggleSave } from "@/server/posts";
-import { sendMessage, startConversation } from "@/server/messaging";
+import { blockConversationMember, sendMessage, startConversation } from "@/server/messaging";
 import { markAllNotificationsRead, markNotificationRead } from "@/server/notifications";
 import { fileReport, listAuditLogNetwork, resolveReport, setUserSuspended, type ModerationAction } from "@/server/moderation";
 import { ValidationError } from "@/server/errors";
@@ -100,6 +100,19 @@ export async function blockAction(_prev: ActionState, formData: FormData): Promi
     await blockUser(viewer, str(formData, "userId"));
     await setFlash("Blocked. They can't see your profile, message you or interact with you.", "info");
     redirect("/settings/blocked");
+  });
+}
+
+/**
+ * Block from inside a conversation: the server resolves the other participant from the conversation,
+ * then the thread re-renders closed (main's block rules) instead of leaving for /settings/blocked.
+ */
+export async function blockInConversationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const viewer = await requireViewer();
+    await blockConversationMember(viewer, str(formData, "conversationId"));
+    refresh();
+    return { ok: true, message: "Blocked. They can't message you or see your profile. You can unblock them in Settings." };
   });
 }
 

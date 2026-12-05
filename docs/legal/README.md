@@ -56,7 +56,6 @@ The draft describes the product as it is, but some sentences only stay true if t
 - **PRIV-03** — acceptance is not recorded yet. Store `TERMS_VERSION` / `PRIVACY_VERSION` with the acceptance timestamp (`termsVersion`) at signup and on re-acceptance after material changes.
 - **MOD-01** — the Terms promise that users can contest moderation decisions by email. There is no in-product appeal or author notification yet; make sure someone answers that mailbox.
 - **Location in matching** — `src/server/matching.ts` uses the profile location for match scores even when *Show my location* is off, and the match reason ("Based near …") can reveal it to the opportunity's managers. The policy discloses this; consider changing the code instead and then removing that sentence.
-- **Reporting private messages** — the backend accepts `MESSAGE` reports (`src/server/moderation.ts`), but there is no report button on messages. The Terms describe message reporting as planned; once the UI exists, add "private message" to the reportable items (Terms, "Reporting and moderation").
 - **Minimum age** — signup does not ask for age confirmation. Add an age checkbox (or date of birth) once the minimum age is decided.
 - **Cookie notice** — only strictly necessary storage is used today (`ch_session`, `ch_flash`, `ch-theme`). Introducing any non-essential cookie requires a consent notice and an update to the cookie table.
 

@@ -193,8 +193,8 @@ const sections: LegalSection[] = [
     body: (
       <>
         <p>
-          You can report a member, post, comment, project, organization or opportunity from the item itself (reporting individual private messages is planned; until then,
-          report or block the member). You can also block members at any time, which stops them from contacting you.
+          You can report a member, post, comment, project, organization, opportunity or a private message you received from the item itself; inside a conversation you can
+          also report or block the other member. You can also block members at any time, which stops them from contacting you.
         </p>
         <p>Our moderators review reports and may, depending on the severity and the circumstances:</p>
         <List>

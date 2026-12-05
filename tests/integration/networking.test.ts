@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
-import { canMessage, getConversation, listConversations, messageNotificationText, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { blockConversationMember, canMessage, getConversation, listConversations, messageNotificationText, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
 import { cancelAccountDeletion, deactivateAccount, requestAccountDeletion } from "@/server/auth/service";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
 import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
@@ -44,6 +44,40 @@ describe("messaging", () => {
     await expect(sendMessage(a, conv, "still there?")).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect((await getConversation(a, conv)).canSend).toBe(false);
     expect((await listConversations(a))[0].id).toBe(conv);
+  });
+
+  it("blocks the other member from inside the thread and closes it for both sides", async () => {
+    const a = await createUser({ username: "thr-a" });
+    const b = await createUser({ username: "thr-b" });
+    const outsider = await createUser({ username: "thr-out" });
+    const mod = await createUser({ username: "thr-mod", role: "MODERATOR" });
+    const conv = await startConversation(a, b.id);
+    await sendMessage(a, conv, "Unwanted message");
+
+    const before = await getConversation(b, conv);
+    expect(before).toMatchObject({ canSend: true, blocked: false, blockedByViewer: false, canBlock: true });
+
+    // Someone outside the conversation gets the same answer as a missing id, and blocks nobody.
+    await expect(blockConversationMember(outsider, conv)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(blockConversationMember(outsider, "missing")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await db.block.count()).toBe(0);
+
+    await blockConversationMember(b, conv);
+    expect(await db.block.count({ where: { blockerId: b.id, blockedId: a.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { action: "user.blocked", actorId: b.id, entityId: a.id } })).toBe(1);
+    // The blocker sees their own block; the blocked side only sees a closed thread.
+    expect(await getConversation(b, conv)).toMatchObject({ canSend: false, blocked: true, blockedByViewer: true, canBlock: false });
+    expect(await getConversation(a, conv)).toMatchObject({ canSend: false, blocked: true, blockedByViewer: false });
+    await expect(sendMessage(a, conv, "Hello?")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(sendMessage(b, conv, "Bye")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Blocking again is harmless.
+    await blockConversationMember(b, conv);
+    expect(await db.block.count()).toBe(1);
+
+    // Staff accounts can't be blocked, and the thread doesn't offer it.
+    const staffConv = await startConversation(mod, b.id);
+    expect((await getConversation(b, staffConv)).canBlock).toBe(false);
+    await expect(blockConversationMember(b, staffConv)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("never copies the message into the notification or its email digest", async () => {

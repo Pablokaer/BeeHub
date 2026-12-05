@@ -59,10 +59,16 @@ async function targetExists(actor: Actor, type: ReportTarget, id: string) {
   }
 }
 
+/** A participant may report the messages they received, not their own (checked once existence is settled). */
+async function isOwnMessage(actor: Actor, id: string) {
+  return (await db.message.count({ where: { id, senderId: actor.id } })) > 0;
+}
+
 export async function fileReport(actor: Actor, input: { targetType: ReportTarget; targetId: string; reason: ReportReason; details?: string }) {
   await rateLimit("report", actor.id);
   if (!(await targetExists(actor, input.targetType, input.targetId))) throw new NotFoundError("We couldn't find what you're reporting.");
   if (input.targetType === "USER" && input.targetId === actor.id) throw new ValidationError("You can't report yourself.");
+  if (input.targetType === "MESSAGE" && (await isOwnMessage(actor, input.targetId))) throw new ValidationError("You can't report your own message.");
   const open = await db.report.findFirst({ where: { reporterId: actor.id, targetType: input.targetType, targetId: input.targetId, status: "OPEN" } });
   if (open) throw new ConflictError("You've already reported this. Our moderators will review it.");
   const r = await db.report.create({ data: { reporterId: actor.id, ...input, details: input.details ?? null } });
@@ -113,8 +119,21 @@ async function previews(type: ReportTarget, ids: string[]): Promise<Map<string, 
       return byId(ids, rows, (o, id) => ({ title: o?.title ?? "Deleted opportunity", body: o?.description?.slice(0, 400) ?? null, href: `/opportunities/${id}`, status: o?.status ?? "DELETED" }));
     }
     case "MESSAGE": {
-      const rows = await db.message.findMany({ where, select: { id: true, body: true, sender: { select: { username: true } } } });
-      return byId(ids, rows, (m) => ({ title: `Message from @${m?.sender.username ?? "unknown"}`, body: m?.body ?? null, href: null, status: m ? "PUBLISHED" : "DELETED" }));
+      // Private messages have no page a moderator could open: the preview carries the context instead
+      // (who wrote to whom, and when). Fuller evidence snapshots are MOD-02's concern (#149).
+      const rows = await db.message.findMany({
+        where,
+        select: {
+          id: true, body: true, createdAt: true, senderId: true,
+          sender: { select: { username: true } },
+          conversation: { select: { participants: { select: { userId: true, user: { select: { username: true } } } } } },
+        },
+      });
+      return byId(ids, rows, (m) => {
+        if (!m) return { title: "Deleted message", body: null, href: null, status: "DELETED" };
+        const to = m.conversation.participants.find((p) => p.userId !== m.senderId)?.user.username;
+        return { title: `Private message from @${m.sender.username} to ${to ? `@${to}` : "a deleted member"}, sent ${m.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC`, body: m.body, href: null, status: "PUBLISHED" };
+      });
     }
   }
 }
