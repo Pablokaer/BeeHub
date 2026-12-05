@@ -226,3 +226,18 @@
 @media (min-width: 768px) and (max-width: 1023px) { .landing-composition { gap: 32px; padding-block: 36px; } }
 @media (max-width: 380px) { .site-container { width: calc(100% - 32px); } .community-path { padding-inline: 8px; } }
 
+/* Reduced motion and route focus (A11Y-11). Kept as one block: people who turn animations
+   off get none — spinners, skeletons, transitions and smooth scrolling included. The near-zero
+   durations (rather than `none`) still fire animationend/transitionend for code that waits on them. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* The heading or main landmark that RouteFocus focuses after a navigation is not a control. */
+[data-route-focus]:focus { outline: none; }

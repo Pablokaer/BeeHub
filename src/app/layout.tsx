@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Serif, Pixelify_Sans } from "next/font/google";
 import { THEME_SCRIPT } from "@/components/shell/theme";
 import { siteConfig } from "@/lib/constants";
 import { ToastProvider } from "@/components/ui/toast";
+import { RouteFocus } from "@/components/shell/route-focus";
 import "./globals.css";
 
 const plexSans = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-plex-sans" });
@@ -36,6 +38,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           Skip to content
         </a>
         <ToastProvider>{children}</ToastProvider>
+        <Suspense fallback={null}>
+          <RouteFocus />
+        </Suspense>
       </body>
     </html>
   );
