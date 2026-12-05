@@ -34,6 +34,8 @@ import sitemap from "@/app/sitemap";
 import { getPublicOpportunityCard, getPublicProjectCard } from "@/server/seo";
 import { POST as emailEventsRoute } from "@/app/api/webhooks/email-events/route";
 import { POST as emailProviderRoute } from "@/app/api/webhooks/email-events/[provider]/route";
+import { POST as unsubscribeRoute } from "@/app/api/email/unsubscribe/route";
+import { createUnsubscribeToken } from "@/server/mail/unsubscribe-token";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, mkOpportunity, mkOrg, mkPost, mkProject, mkUser, uniq, who, type OrgLadder, type U } from "../world";
 import { same, type ProbeTable } from "./types";
@@ -394,6 +396,26 @@ async function checkEmailWebhooks(k: string) {
   expect(await db.emailSuppression.count({ where: { address: target } })).toBe(0);
 }
 
+const unsubscribeCall = (token?: string) =>
+  unsubscribeRoute(new NextRequest(`http://localhost/api/email/unsubscribe${token ? `?token=${encodeURIComponent(token)}` : ""}`, { method: "POST", body: "List-Unsubscribe=One-Click" }));
+
+/** EP-10: the signed token is the only authorization, for its own user and scope; the caller's session changes nothing. */
+async function checkUnsubscribe(k: string) {
+  const owner = await mkUser();
+  const other = await mkUser();
+  for (const u of [owner, other]) {
+    await db.notificationPreference.create({ data: { userId: u.id, type: "NEW_MESSAGE", email: true } });
+  }
+  const emailOn = async (userId: string) => (await db.notificationPreference.findUniqueOrThrow({ where: { userId_type: { userId, type: "NEW_MESSAGE" } } })).email;
+  const token = createUnsubscribeToken(owner.id, "ALL");
+  expect((await routeAs(k, () => unsubscribeCall())).status, "no token").toBe(400);
+  expect((await routeAs(k, () => unsubscribeCall(token.replace(owner.id, other.id)))).status, "token re-pointed at another user").toBe(400);
+  expect(await emailOn(other.id), "the other user is untouched").toBe(true);
+  expect((await routeAs(k, () => unsubscribeCall(token))).status, "valid token").toBe(200);
+  expect(await emailOn(owner.id), "the token's user is unsubscribed").toBe(false);
+  expect(await emailOn(other.id), "only the token's user").toBe(true);
+}
+
 const endpoints: ProbeTable = {
   "EP-01": { run: async (k) => ((await routeAs(k, () => tagsRoute(new NextRequest("http://localhost/api/tags?q=re")))).status === 200 ? "A" : "D") },
   "EP-02": {
@@ -450,6 +472,7 @@ const endpoints: ProbeTable = {
     },
   },
   "EP-09": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },
+  "EP-10": { custom: { ANON: () => checkUnsubscribe("ANON"), MBR: () => checkUnsubscribe("MBR") } },
 };
 
 export const teamsModerationProbes: ProbeTable = { ...partnerships, ...invitations, ...moderation, ...media, ...endpoints };

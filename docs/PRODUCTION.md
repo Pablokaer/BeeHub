@@ -15,6 +15,8 @@ With `NODE_ENV=production` (the Docker image sets it), the app server and the wo
 | `TWO_FACTOR_ENCRYPTION_KEY` | **Required.** 32 bytes as base64 or 64 hex characters (`openssl rand -base64 32`), not a placeholder: a repeated value or base64 of readable text is refused. Never just replace it: that makes existing two-factor enrolments unreadable. Rotate it as described in [Rotating `TWO_FACTOR_ENCRYPTION_KEY`](#rotating-two_factor_encryption_key). |
 | `TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS` | Empty except during a rotation. When set: a well-formed 32-byte key (checked in every environment), not a placeholder, different from `TWO_FACTOR_ENCRYPTION_KEY`, which must be set too. Only read, never used to encrypt. |
 | `SMTP_URL`, `MAIL_FROM` | Required unless `MAIL_TRANSPORT=log`. `MAIL_FROM` must be a real address, not `example.com`, `*.local`, `*.test`, ... See [Production email](../README.md#production-email). |
+| `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: a real address members can write to (the `Reply-To` of every email and the "contact support" address), not `example.com`, `*.local`, ... |
+| `UNSUBSCRIBE_SECRET` | Required unless `MAIL_TRANSPORT=log`; when set, at least 32 characters and not a placeholder. Signs the one-click unsubscribe links of notification digests (RFC 8058). Rotating it breaks the links in digests already sent. |
 | `TRUSTED_PROXY_HOPS` | Must be set explicitly (`0` when no proxy appends `X-Forwarded-For`). |
 | `MAIL_STORE_BODIES` | Must not be on: it stores live verification and reset links in the outbox (local development only). |
 | `STORAGE_DRIVER=s3` | Needs `S3_BUCKET` and `S3_REGION`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` both set or both empty (the AWS SDK default credential chain). |
@@ -74,6 +76,7 @@ Steps marked **(human)** need an operator with access to the provider or the hos
 3. Set `TRUSTED_PROXY_HOPS` to the number of proxies that append `X-Forwarded-For` (load balancer, CDN, nginx), or `0`.
 4. **(human)** Configure email: provider, verified domain, SPF/DKIM/DMARC, `SMTP_URL`, `MAIL_FROM` ([Production email](../README.md#production-email)). Do not set `MAIL_TRANSPORT`.
 5. Point the provider's bounce and complaint notifications at its native endpoint (`/api/webhooks/email-events/postmark` with `EMAIL_WEBHOOK_SECRET`, or `/api/webhooks/email-events/resend` with `EMAIL_WEBHOOK_SIGNING_SECRET`), or relay them to the generic `POST /api/webhooks/email-events`. README "Production email" has the step-by-step setup.
+   Set `SUPPORT_EMAIL` to a mailbox someone reads and generate `UNSUBSCRIBE_SECRET` (`openssl rand -base64 32`); check that the provider's DKIM signature covers `List-Unsubscribe` and `List-Unsubscribe-Post`.
 6. Run the worker image (`ghcr.io/<owner>/beehub-worker:sha-<short>`, the same tag as the app; `npm run worker` outside Docker) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
 7. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
 8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.

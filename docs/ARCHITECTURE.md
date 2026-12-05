@@ -106,7 +106,7 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 - Starting a conversation requires: neither side blocked, recipient active, and the recipient's setting allows it (everyone, or connections only, where teammates and people linked through an application also qualify). New conversations are rate-limited per day.
 - The conversation view polls `/api/messages/:id?after=` every 4s while visible; reading marks the conversation and its notification read.
 - `notify()` checks recipient status, blocks and per-type preferences. One unread NEW_MESSAGE notification per conversation; one like notification per actor and post.
-- Email: preferences mark rows `QUEUED`; `queueNotificationDigests()` queues one digest email per user, which a `send-email` job then sends (cron via `npm run notifications:email` or `POST /api/cron/notification-emails` with `CRON_SECRET`).
+- Email: preferences mark rows `QUEUED`; `queueNotificationDigests()` queues one digest email per user, which a `send-email` job then sends (cron via `npm run notifications:email` or `POST /api/cron/notification-emails` with `CRON_SECRET`). Digests carry RFC 8058 one-click unsubscribe (`List-Unsubscribe` + `List-Unsubscribe-Post`, signed tokens from `src/server/mail/unsubscribe-token.ts`, handled by `POST /api/email/unsubscribe` and the `/unsubscribe` page without a session); transactional mail does not.
 
 ## 9. Security
 

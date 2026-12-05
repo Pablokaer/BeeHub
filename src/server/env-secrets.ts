@@ -151,6 +151,7 @@ export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: str
     secretProblem("CRON_SECRET", source.CRON_SECRET) ??
     secretProblem("EMAIL_WEBHOOK_SECRET", source.EMAIL_WEBHOOK_SECRET) ??
     secretProblem("METRICS_TOKEN", source.METRICS_TOKEN) ??
+    secretProblem("UNSUBSCRIBE_SECRET", source.UNSUBSCRIBE_SECRET) ??
     serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) ??
     s3SecretProblem(source.S3_SECRET_ACCESS_KEY) ??
     turnstileSecretProblem(source.TURNSTILE_SECRET_KEY) ??

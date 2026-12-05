@@ -52,7 +52,7 @@ export const STATIC_SEGMENTS = new Set([
   "feed", "forgot-password", "gallery", "invitations", "login", "mailbox", "manage", "members", "messages",
   "moderation", "my-projects", "network", "new", "notifications", "o", "opportunities", "orgs", "p", "partners", "posts",
   "privacy", "profile", "projects", "received", "requests", "reset-password", "restore-account", "revert-email-change",
-  "saved", "security", "settings", "signup", "tags", "team", "terms", "two-factor", "u", "verify", "verify-email",
+  "saved", "security", "settings", "signup", "tags", "team", "terms", "two-factor", "u", "unsubscribe", "verify", "verify-email",
   // File-based metadata routes (robots.ts, sitemap.ts, manifest.ts, opengraph-image / twitter-image).
   "manifest.webmanifest", "opengraph-image", "robots.txt", "sitemap.xml", "twitter-image",
 ]);

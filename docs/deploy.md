@@ -112,6 +112,8 @@ From `src/server/env.ts` and `.env.example`. With `NODE_ENV=production` the app 
 | `EMAIL_WEBHOOK_SIGNING_SECRET` | Provider signing secret (`whsec_...`) for `POST /api/webhooks/email-events/resend`. Empty disables it; a malformed value stops start-up. |
 | `SMTP_URL` | Required, for example `smtp://user:pass@host:587`, unless `MAIL_TRANSPORT=log` (test environments only). |
 | `MAIL_FROM` | Required: a real sender on your verified domain, for example `BeeHub <no-reply@your-domain>`; example and local domains are refused. |
+| `SUPPORT_EMAIL` | Required unless `MAIL_TRANSPORT=log`: a real mailbox members can write to (`Reply-To` of every email, "contact support" in emails and pages). |
+| `UNSUBSCRIBE_SECRET` | Required unless `MAIL_TRANSPORT=log`: at least 32 characters (`openssl rand -base64 32`), not a placeholder. Signs the one-click unsubscribe links of notification digests; rotating it breaks links already sent. |
 | `MAIL_STORE_BODIES` | Leave unset: production refuses to start with it. |
 | `REQUIRE_EMAIL_VERIFICATION` | Default `true`; keep it on. |
 | `SESSION_TTL_DAYS` | Default 30. |
