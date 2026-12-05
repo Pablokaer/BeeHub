@@ -85,7 +85,9 @@ describe("PERF-11: full-text people search", () => {
     const p1 = await searchPeople(v, { q: "climate" });
     expect(p1).toMatchObject({ page: 1, hasMore: true });
     expect(ids(p1)).toEqual(newestFirst.slice(0, 20));
-    const p2 = await searchPeople(v, { q: "climate", page: 2 });
+    const p2 = await searchPeople(v, { q: "climate", cursor: p1.nextCursor! });
+    expect(p2.page).toBe(2);
+    expect(p2.nextCursor).toBeNull();
     expect(p2.hasMore).toBe(false);
     expect(ids(p2)).toEqual(newestFirst.slice(20));
 

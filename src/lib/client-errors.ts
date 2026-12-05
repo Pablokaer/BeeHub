@@ -16,7 +16,7 @@
 export const CLIENT_ERRORS_PATH = "/api/client-errors";
 export const CLIENT_ERROR_LIMITS = { name: 100, message: 500, stack: 4000, digest: 100 } as const;
 export const CLIENT_ERROR_KINDS = ["error", "unhandledrejection", "boundary"] as const;
-// `site` and `auth` are reserved for the (site) and (auth) segment boundaries (LAUNCH-20).
+// One per error boundary: (app), (site) and (auth)/error.tsx and global-error.tsx.
 export const CLIENT_ERROR_BOUNDARIES = ["app", "site", "auth", "global"] as const;
 
 export type ClientErrorKind = (typeof CLIENT_ERROR_KINDS)[number];

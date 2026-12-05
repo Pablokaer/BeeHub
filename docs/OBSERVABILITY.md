@@ -9,6 +9,7 @@ How to follow a request through the logs, see latency and error rates, and get a
 - `runAction` and `handleApi` run their body inside an AsyncLocalStorage context (`src/server/observability/context.ts`). Every `logger` call in that context, including in services it calls, adds `requestId` to the line.
 - The job runner runs each job in a context with `jobId` and `jobType`, so log lines from the services a job calls (mail, notifications) carry them.
 - Errors that escape rendering are logged by `onRequestError` (`src/instrumentation.ts`) as `request.unhandled` with the proxy's `requestId`, the route and the path (without its query string).
+- The error boundaries (`error.tsx`, `global-error.tsx`) show the error's `digest` to the user as "Reference: …". It is the `digest` of the same failure in that log line and in the tracker report, so support can find it from what a user reads out. Errors thrown only in the browser (a Client Component failing after hydration) have no digest and are not sent to the tracker; they appear in the browser console.
 - When tracing is on, every log line written inside a span also carries `traceId`, so a log line leads to its trace.
 
 Limit: Next.js has no hook that wraps a page render, so a log line written by a Server Component outside `runAction` (not an error) has no `requestId`. Errors during rendering do have one.

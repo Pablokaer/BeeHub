@@ -11,6 +11,7 @@ import { invalidateUserMatchScores } from "./match-scores";
 import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
 import type { Actor, Viewer } from "./auth/types";
+import { rateLimit } from "./security/rate-limit";
 
 export type ProfileLink = { label: string; url: string };
 
@@ -109,6 +110,8 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
     projectsCreated: projects.filter((m) => m.project.createdById === user.id || m.role === "OWNER"),
     projectsParticipating: projects.filter((m) => m.project.createdById !== user.id && m.role !== "OWNER"),
     organizations: orgs,
+    /** Whether the viewer may list this person's connections, followers and following (`connectionsVisible`). */
+    networkVisible: canSeeConnections,
     connectionCount: counts[0],
     followerCount: counts[1],
     followingCount: counts[2],
@@ -171,6 +174,7 @@ function assertProfileArt(input: Pick<z.infer<typeof profileSchema>, "avatarKey"
 
 export async function updateProfile(actor: Actor, input: z.infer<typeof profileSchema>) {
   assertProfileArt(input);
+  await rateLimit("profileUpdate", actor.id);
   const current = await db.profile.findUnique({ where: { userId: actor.id }, select: { avatarKey: true, avatarArt: true, coverKey: true } });
   // Availability "Unavailable" is exclusive.
   const availability = input.availability.includes("UNAVAILABLE") ? ["UNAVAILABLE" as const] : input.availability;

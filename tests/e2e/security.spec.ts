@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { account, newUserPage, query, signUpAndVerify, submitSignup, uid, L, T } from "./helpers";
 
 test("signed-out visitors are sent to sign in for member pages", async ({ page }) => {
@@ -109,15 +108,7 @@ test("pages run under the nonce CSP without violations, and the theme script sti
   }
 });
 
-for (const path of ["/", "/login", "/signup", "/opportunities", "/discover"]) {
-  test(`no serious accessibility violations on ${path}`, async ({ page }) => {
-    await page.goto(path);
-    // wcag22aa adds target-size (2.5.8): every pointer target is at least 24 x 24 px or spaced apart.
-    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
-    const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`)).toEqual([]);
-  });
-}
+// The axe checks moved to a11y.spec.ts (signed in and out, both themes, WCAG 2.1 and 2.2 AA).
 
 test("browser errors are reported, scrubbed, to the same-origin endpoint only", async ({ page, request }) => {
   await page.goto("/login");
