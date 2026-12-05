@@ -108,7 +108,7 @@ describe("production storage configuration", () => {
     NODE_ENV: "production",
     TRUSTED_PROXY_HOPS: "0",
     MAIL_TRANSPORT: "log",
-    TWO_FACTOR_ENCRYPTION_KEY: "a".repeat(64),
+    TWO_FACTOR_ENCRYPTION_KEY: "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0",
   } as unknown as NodeJS.ProcessEnv;
   const make = (extra: Record<string, string>) => ({ ...prod, ...extra }) as NodeJS.ProcessEnv;
 
@@ -125,8 +125,8 @@ describe("production storage configuration", () => {
   it("requires S3 static credentials to be set together", () => {
     const s3 = { STORAGE_DRIVER: "s3", S3_BUCKET: "media", S3_REGION: "eu-west-1" };
     expect(() => parseEnv(make({ ...s3, S3_ACCESS_KEY_ID: "id" }))).toThrow(/both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY/);
-    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "secret" }))).toThrow(/both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY/);
-    expect(() => parseEnv(make({ ...s3, S3_ACCESS_KEY_ID: "id", S3_SECRET_ACCESS_KEY: "secret" }))).not.toThrow();
+    expect(() => parseEnv(make({ ...s3, S3_SECRET_ACCESS_KEY: "abcdefgh12" }))).toThrow(/both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY/);
+    expect(() => parseEnv(make({ ...s3, S3_ACCESS_KEY_ID: "id", S3_SECRET_ACCESS_KEY: "abcdefgh12" }))).not.toThrow();
     expect(() => parseEnv(make(s3))).not.toThrow();
   });
   it("is exempt during next build", () => {

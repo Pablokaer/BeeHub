@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 
 /**
@@ -36,8 +37,9 @@ export default defineConfig({
       APP_URL: `http://localhost:${PORT}`,
       RATE_LIMIT_MULTIPLIER: "100",
       TRUSTED_PROXY_HOPS: "0",
-      // Production mode requires a key for TOTP secrets at rest; this one is for e2e only.
-      TWO_FACTOR_ENCRYPTION_KEY: "ZTJlLW9ubHktdHdvLWZhY3Rvci1rZXktMzItYnl0ZXM=",
+      // Production mode requires a generated key for TOTP secrets at rest (placeholders are refused): a fresh
+      // one per run, as nothing enrolled in the e2e database has to stay readable across runs.
+      TWO_FACTOR_ENCRYPTION_KEY: process.env.TWO_FACTOR_ENCRYPTION_KEY ?? randomBytes(32).toString("base64"),
       // Production mode refuses to start without SMTP; e2e reads mail from the outbox instead.
       MAIL_TRANSPORT: "log",
       // No worker process in e2e: background jobs (mention, follower and match notifications) run

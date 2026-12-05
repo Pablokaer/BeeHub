@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mailFromAddress, parseEnv } from "@/server/env";
 
-const base = { DATABASE_URL: "postgresql://x", NODE_ENV: "production", TRUSTED_PROXY_HOPS: "0", TWO_FACTOR_ENCRYPTION_KEY: "a".repeat(64) } as unknown as NodeJS.ProcessEnv;
+const base = { DATABASE_URL: "postgresql://x", NODE_ENV: "production", TRUSTED_PROXY_HOPS: "0", TWO_FACTOR_ENCRYPTION_KEY: "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0" } as unknown as NodeJS.ProcessEnv;
 const real = { SMTP_URL: "smtps://u:p@smtp.provider.net:465", MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>" };
 const make = (extra: Record<string, string>) => ({ ...base, ...extra }) as NodeJS.ProcessEnv;
 

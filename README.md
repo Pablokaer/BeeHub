@@ -269,7 +269,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `DATABASE_URL` | PostgreSQL connection string (the app role in production) |
 | `MIGRATION_DATABASE_URL` | Connection string for `prisma migrate` (the migration role); falls back to `DATABASE_URL`. See [Database connections, roles and shutdown](#database-connections-roles-and-shutdown) |
 | `DATABASE_POOL_MAX` / `DATABASE_*_TIMEOUT_MS` | Pool size and connect, statement and idle-in-transaction timeouts per process |
-| `APP_URL` | Public base URL (links in emails, metadata) |
+| `APP_URL` | Public base URL (links in emails, metadata). Must be `https://` in production (plain http only on localhost) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
 | `TWO_FACTOR_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts TOTP secrets at rest. Required in production; development and test use a fixed public key when unset. Changing it makes existing authenticator enrolments unreadable (members must set 2FA up again) |
@@ -278,20 +278,23 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
-| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint |
+| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint. In production, at least 32 characters and not a placeholder |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit |
 | `UPLOAD_QUOTA_MB` | Image storage per member (default 200; `0` disables it); see [Media storage](#media-storage) |
-| `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage) |
+| `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage). In production, `S3_SECRET_ACCESS_KEY` must not be a placeholder such as `minioadmin` |
 | `LOG_LEVEL` | Structured log level |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_*` | Opt-in OpenTelemetry tracing: an OTLP collector URL turns it on; the standard `OTEL_*` variables set protocol, headers, service name and sampling. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md#tracing-opentelemetry) |
-| `METRICS_TOKEN` | Bearer token for `GET /api/metrics` (Prometheus text); empty disables the endpoint and DB query timing. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
+| `METRICS_TOKEN` | Bearer token for `GET /api/metrics` (Prometheus text); empty disables the endpoint and DB query timing. In production, at least 32 characters and not a placeholder. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
 | `AUDIT_LOG_RETENTION_DAYS` | Days audit log entries are kept before the daily purge deletes them (default 365; `0` keeps them forever; otherwise 183 to 3650, the minimum being the 6-month legal floor for access logs under Marco Civil art. 15); see [Data retention](#data-retention) |
-| `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes) |
+| `CRON_SECRET` | Protects the cron endpoints (`/api/cron/run-jobs`, the only one hosts without a worker need; the older notification-email and rate-limit routes); empty disables them. In production, at least 32 characters and not a placeholder |
+| `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Stable Server Actions key for several instances; base64 of 16, 24 or 32 bytes, read at **build** time (see [docs/PRODUCTION.md](docs/PRODUCTION.md)) |
 | `WORKER_SHUTDOWN_TIMEOUT_MS` | Longest the worker waits for its current batch on SIGTERM (default 25000) |
 | `JOBS_INLINE` | Test environments only (set by the e2e suite): run background jobs in the request right after they are enqueued, so no worker is needed |
-| `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default |
+| `CSP_REPORT_ONLY` | `true` sends the CSP as report-only (staged rollout); enforced by default. Production refuses any value other than `true`, `false` or empty |
 
 **Rolling out the Content Security Policy** (a manual step for the first production deploy): deploy with `CSP_REPORT_ONLY=true`, browse the main routes and watch the browser console (and any error monitoring) for `[Report Only] Refused to ...` messages, fix what shows up, then remove the variable (or set it to `false`) to enforce the policy. See `docs/ARCHITECTURE.md`, *Content Security Policy*.
+
+In production (`NODE_ENV=production`) the app and the worker **exit at start-up** on a missing or unsafe setting: an http `APP_URL`, a placeholder or short secret, missing email delivery, an unset `TRUSTED_PROXY_HOPS`, `MAIL_STORE_BODIES`, incomplete S3 settings, an ambiguous `CSP_REPORT_ONLY`. [docs/PRODUCTION.md](docs/PRODUCTION.md) lists every check, where secrets belong and a deployment checklist.
 
 ### Production email
 
@@ -486,11 +489,12 @@ docs/                   architecture, phases, audit, security, operations and de
 
 ## Deployment and CI
 
-- `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
+- `TWO_FACTOR_ENCRYPTION_KEY=$(openssl rand -base64 32) docker compose up --build` (or put the key in `.env`, and keep it) starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
 - Health probes: `GET /api/health/live` (process up, no database access) for container liveness/restart checks; `GET /api/health/ready` (database reachable and no unfinished migration; otherwise 503 with `{"status":"error","db":"unavailable"}` or `{"status":"error","migrations":"pending"}`) for load balancer, uptime and post-deploy smoke checks. `/api/health` is an alias of `ready`.
 - Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
+- Before the first deploy, follow the checklist in [docs/PRODUCTION.md](docs/PRODUCTION.md). Secrets come from the environment or a git-ignored `.env`, never from `docker-compose.yml`.
 - Production database: run migrations as a separate migration role (`MIGRATION_DATABASE_URL`) and the app and worker as a least-privilege app role, and size `DATABASE_POOL_MAX` for the number of processes; see [Database connections, roles and shutdown](#database-connections-roles-and-shutdown). Allow a 10 to 30 s stop grace period for the graceful shutdown.
-- For multiple instances: set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
+- For multiple instances: build the image with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (a build secret; see docs/PRODUCTION.md), configure `SMTP_URL`, store uploads in a bucket (`STORAGE_DRIVER=s3`, see [Media storage](#media-storage)) or on a volume shared by every instance.
 - Backups, point-in-time recovery, restore procedures and drills: [docs/ops/backup-restore-runbook.md](docs/ops/backup-restore-runbook.md). The provider and its PITR settings are not chosen yet.
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests.
 - `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker image with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
@@ -505,6 +509,7 @@ docs/                   architecture, phases, audit, security, operations and de
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design decisions |
 | [docs/deploy.md](docs/deploy.md) | Deploy pipeline, secrets, rollback and human checklist |
 | [docs/PHASES.md](docs/PHASES.md) | What each delivery phase added |
+| [docs/PRODUCTION.md](docs/PRODUCTION.md) | Production configuration: start-up checks, secrets, deployment checklist |
 | [docs/AUDIT.md](docs/AUDIT.md) | Production-readiness audit and prioritized gaps |
 | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | Request ids, tracing, error reporting, metrics, dashboards and alerts |
 | [docs/security/](docs/security/) | Threat model, authorization matrix, security review, supply-chain scanning |

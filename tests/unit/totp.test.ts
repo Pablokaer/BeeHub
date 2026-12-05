@@ -117,7 +117,7 @@ describe("TWO_FACTOR_ENCRYPTION_KEY", () => {
   it("is required in production", () => {
     expect(() => parseEnv(make({}))).toThrow(/TWO_FACTOR_ENCRYPTION_KEY must be set/);
     expect(() => parseEnv(make({ TWO_FACTOR_ENCRYPTION_KEY: "  " }))).toThrow(/TWO_FACTOR_ENCRYPTION_KEY must be set/);
-    expect(parseEnv(make({ TWO_FACTOR_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64") })).TWO_FACTOR_ENCRYPTION_KEY).toBeTruthy();
+    expect(parseEnv(make({ TWO_FACTOR_ENCRYPTION_KEY: "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0" })).TWO_FACTOR_ENCRYPTION_KEY).toBeTruthy();
   });
   it("rejects a malformed key anywhere, and is optional outside production", () => {
     expect(() => parseEnv(make({ TWO_FACTOR_ENCRYPTION_KEY: "short" }))).toThrow(/32 bytes/);

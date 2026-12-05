@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { decodeEncryptionKey, productionSecurityProblem } from "./env-secrets";
 
 const bool = z
   .string()
@@ -90,14 +91,7 @@ export function mailFromAddress(from: string): string | null {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr) ? addr : null;
 }
 
-/** A 32-byte key given as 64 hex characters or base64(url), or null when it is anything else. */
-export function decodeEncryptionKey(raw: string): Buffer | null {
-  const value = raw.trim();
-  if (/^[0-9a-f]{64}$/i.test(value)) return Buffer.from(value, "hex");
-  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return null;
-  const buf = Buffer.from(value, "base64");
-  return buf.length === 32 ? buf : null;
-}
+export { decodeEncryptionKey };
 
 /** Parses and validates an environment (pure; `env()` applies it to `process.env`). */
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
@@ -112,15 +106,14 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
   }
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
+    // Missing https, placeholder or short secrets (src/server/env-secrets.ts; docs/PRODUCTION.md).
+    const security = productionSecurityProblem(source, data.APP_URL);
+    if (security) throw new Error(`Invalid environment configuration: ${security}`);
     if (data.STORAGE_DRIVER === "s3" && (!data.S3_BUCKET.trim() || !data.S3_REGION.trim())) {
       throw new Error("Invalid environment configuration: S3_BUCKET and S3_REGION must be set when STORAGE_DRIVER=s3");
     }
     if (!data.S3_ACCESS_KEY_ID.trim() !== !data.S3_SECRET_ACCESS_KEY.trim()) {
       throw new Error("Invalid environment configuration: set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither to use the default AWS credential chain");
-    }
-    // Without it, TOTP secrets would be encrypted with the public development key.
-    if (!data.TWO_FACTOR_ENCRYPTION_KEY.trim()) {
-      throw new Error("Invalid environment configuration: TWO_FACTOR_ENCRYPTION_KEY must be set in production (generate one with: openssl rand -base64 32)");
     }
     if (data.MAIL_STORE_BODIES) {
       throw new Error("Invalid environment configuration: MAIL_STORE_BODIES is for local development only; it stores live verification and reset links in the database");
