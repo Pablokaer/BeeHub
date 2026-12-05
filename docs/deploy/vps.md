@@ -271,6 +271,24 @@ IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.
 
 It prints `@<username> is now an ADMIN` and exits 0, or `Refused: ...` and exits 1. Sign in again, enrol two-factor authentication and appoint further staff on `/moderation/staff`. Never run `npm run db:seed` against production.
 
+### Operator commands in the worker image
+
+The other one-off commands production needs are bundled next to the bootstrap and run the same way, as a one-off container of the deployed worker image (`--no-deps` leaves the running services alone):
+
+| Bundle | Source (`npm run` name in development) | Runbook |
+|---|---|---|
+| `dist/admin-bootstrap.cjs` | `scripts/admin/bootstrap.ts` (`admin:bootstrap`) | [above](#9-create-the-first-admin) |
+| `dist/sign-out-everyone.cjs` | `scripts/security/sign-out-everyone.ts` (`security:sign-out-everyone`) | [incident response](../ops/incident-response.md#sign-out-everyone) |
+| `dist/reencrypt-two-factor.cjs` | `scripts/security/reencrypt-two-factor.ts` (`security:reencrypt-2fa`) | [Rotating `TWO_FACTOR_ENCRYPTION_KEY`](../PRODUCTION.md#rotating-two_factor_encryption_key) |
+
+```bash
+cd /opt/beehub
+IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+  run --rm --no-deps worker node --conditions=react-server dist/<script>.cjs <arguments>
+```
+
+Arguments go straight after the bundle, without the `--` that `npm run` needs.
+
 ## 10. Backups and the restore drill
 
 The targets and procedures are in the [backup and restore runbook](../ops/backup-restore-runbook.md). On a VPS:
