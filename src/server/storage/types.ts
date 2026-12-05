@@ -2,8 +2,8 @@
 export interface StoredObject {
   body: ReadableStream<Uint8Array>;
   /** Size in bytes, when the backend reports it. */
-  size?: number;
-  contentType?: string;
+  size?: number | undefined;
+  contentType?: string | undefined;
 }
 
 /**

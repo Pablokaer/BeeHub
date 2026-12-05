@@ -55,9 +55,9 @@ export class S3Storage implements Storage {
     this.bucket = options.bucket;
     this.client = new S3Client({
       region: options.region,
-      endpoint: options.endpoint || undefined,
+      ...(options.endpoint && { endpoint: options.endpoint }),
       forcePathStyle: options.forcePathStyle ?? false,
-      credentials: options.accessKeyId ? { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey ?? "" } : undefined,
+      ...(options.accessKeyId && { credentials: { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey ?? "" } }),
       // Newer SDKs add CRC checksums to every request by default, which several S3-compatible services
       // (R2, older MinIO, Ceph...) reject or do not return. Only send them when an operation requires it.
       requestChecksumCalculation: "WHEN_REQUIRED",
