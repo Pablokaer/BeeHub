@@ -174,8 +174,11 @@ jobs:
           export IMAGE_TAG=sha-0000000
           compose() { docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production "$@"; }
           compose config --quiet
-          COMPOSE_PROFILES=db compose --profile migrate config --quiet
-          echo "Services with every profile on: $(COMPOSE_PROFILES=db compose --profile migrate config --services | sort | tr '\n' ' ')"
+          # deploy.sh passes the profiles the same way (a --profile flag can replace COMPOSE_PROFILES).
+          COMPOSE_PROFILES=db,migrate compose config --quiet
+          services=$(COMPOSE_PROFILES=db,migrate compose config --services | sort | tr '\n' ' ')
+          echo "Services with every profile on: $services"
+          [ "$services" = "caddy db migrate web worker " ] || { echo "::error::Unexpected services: $services"; exit 1; }
           compose config --format json | jq -r '.services.caddy.image' > caddy-image.txt
       # Same Caddy image as the compose file; the log directory is a tmpfs because validate opens the log file.
       - name: caddy validate (Caddyfile)
@@ -187,7 +190,13 @@ jobs:
       - name: shellcheck (deploy scripts)
         run: |
           if ! command -v shellcheck > /dev/null; then
-            echo "::notice::shellcheck is not installed on this runner; skipping."
+            # Not preinstalled on every runner image; install it from Ubuntu's archive when possible.
+            sudo apt-get install -y -qq shellcheck > /dev/null 2>&1 \
+              || { sudo apt-get update -qq > /dev/null 2>&1 && sudo apt-get install -y -qq shellcheck > /dev/null 2>&1; } \
+              || true
+          fi
+          if ! command -v shellcheck > /dev/null; then
+            echo "::notice::shellcheck is not available on this runner; skipping."
             exit 0
           fi
           shellcheck --version | head -n 2

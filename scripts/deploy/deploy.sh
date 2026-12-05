@@ -93,6 +93,13 @@ compose_at() {
   IMAGE_TAG="$tag" docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
 }
 
+# The profiles from the env file (`db` for the bundled Postgres) plus `migrate`, for the pull and the migration.
+# Passed as COMPOSE_PROFILES, because a --profile flag replaces the env file's profiles instead of adding to
+# them on some Compose versions, which would leave the bundled Postgres out.
+BASE_PROFILES="${COMPOSE_PROFILES-$(sed -n 's/^COMPOSE_PROFILES=//p' "$ENV_FILE" | tail -n 1)}"
+MIGRATE_PROFILES="${BASE_PROFILES:+$BASE_PROFILES,}migrate"
+compose_migrate() { COMPOSE_PROFILES="$MIGRATE_PROFILES" compose_at "$@"; }
+
 record() { printf '%s %s %s (previous: %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "${3:-none}" >> "$STATE_DIR/deploy-history.log"; }
 
 # Readiness, from inside the new web container (works before DNS and TLS are in place). Exit codes:
@@ -159,17 +166,17 @@ if [[ -n "$TOKEN_STDIN" ]]; then
   printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG="$PULL_CONFIG" docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
   unset GHCR_TOKEN
   log "logged in to ghcr.io as $GHCR_USER for this pull"
-  DOCKER_CONFIG="$PULL_CONFIG" compose_at "$TAG" --profile migrate pull --quiet || die "pull of $TAG failed; nothing changed"
+  DOCKER_CONFIG="$PULL_CONFIG" compose_migrate "$TAG" pull --quiet || die "pull of $TAG failed; nothing changed"
   DOCKER_CONFIG="$PULL_CONFIG" docker logout ghcr.io >/dev/null 2>&1 || true
 else
-  compose_at "$TAG" --profile migrate pull --quiet || die "pull of $TAG failed; nothing changed"
+  compose_migrate "$TAG" pull --quiet || die "pull of $TAG failed; nothing changed"
 fi
 log "pulled $TAG"
 
 # 3. Migrate with the release's migrate image (starts the bundled Postgres first when the db profile is on).
 if [[ -z "$SKIP_MIGRATE" ]]; then
   log "running migrations"
-  if ! compose_at "$TAG" --profile migrate run --rm migrate; then
+  if ! compose_migrate "$TAG" run --rm migrate; then
     record migrate-failed "$TAG" "$CURRENT"
     die "migration failed; the running release ($CURRENT) is unchanged. A half-applied migration makes readiness report migrations: pending: fix forward (docs/deploy.md)"
   fi
