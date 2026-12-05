@@ -287,7 +287,8 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
 | `MAIL_TRANSPORT` | `log` records emails in the outbox without sending. The only way to run in production without SMTP; for test environments only |
 | `MAIL_STORE_BODIES` | `true` keeps sent email bodies, live links included, in the outbox for `/dev/mailbox`. Local development only: off by default, and production refuses to start with it |
-| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events`; empty disables the endpoint. In production, at least 32 characters and not a placeholder |
+| `EMAIL_WEBHOOK_SECRET` | Bearer token for `POST /api/webhooks/email-events` and basic-auth password for `/api/webhooks/email-events/postmark`; empty disables both. In production, at least 32 characters and not a placeholder |
+| `EMAIL_WEBHOOK_SIGNING_SECRET` | Provider signing secret (`whsec_...`, Standard Webhooks / Svix) for `POST /api/webhooks/email-events/resend`; empty disables it. A malformed value stops start-up |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | Where uploads are stored and their size limit (larger request bodies are rejected with 413 before they are parsed) |
 | `UPLOAD_QUOTA_MB` / `UPLOAD_QUOTA_FILES` | Image storage and number of images per member (defaults 200 MB and 1000; `0` disables either); see [Media storage](#media-storage) |
 | `STORAGE_DRIVER` / `S3_*` | `local` (default, files under `UPLOAD_DIR`) or `s3` (S3-compatible bucket); see [Media storage](#media-storage). In production, `S3_SECRET_ACCESS_KEY` must not be a placeholder such as `minioadmin` |
@@ -316,24 +317,40 @@ In production the app **refuses to start** unless `SMTP_URL` is set and `MAIL_FR
 2. Publish the provider's **SPF** and **DKIM** records and a **DMARC** record (start with `p=none` and read the reports, then tighten).
 3. Set `MAIL_FROM` to an address on the verified domain, for example `BeeHub <no-reply@mail.yourdomain.com>`.
 4. Set `SMTP_URL` to the provider's SMTP credentials: `smtps://USER:PASSWORD@host:465` (implicit TLS) or `smtp://USER:PASSWORD@host:587` (STARTTLS). URL-encode special characters.
-5. Set `EMAIL_WEBHOOK_SECRET` and configure the provider to report bounces and complaints (below).
+5. Configure the provider to report bounces and complaints (below).
 6. `MAIL_TRANSPORT=log` is **only for test environments** (the e2e suite and the local `docker compose` stack set it). It records mail in the outbox and sends nothing, so verification and reset links never reach members.
 
 Production outbox rows keep no email body. Emails are sent by the `send-email` background job, so the **worker (or the `run-jobs` cron) must run** in production, or verification and reset emails stay `QUEUED`. Watch for `FAILED` rows and `send-email` dead jobs on `/moderation?tab=jobs`: they mean the provider refused or was unreachable through every retry (up to about 1.5 hours).
 
 **Suppression list.** Addresses in `EmailSuppression` (reason `BOUNCE`, `COMPLAINT` or `MANUAL`) are never sent to. This includes transactional security mail (verification, password reset, failed-login alerts): mailing a hard-bounced or complaining address harms the domain's reputation, and the member cannot read it anyway. Skipped mail is recorded in `EmailOutbox` with status `SUPPRESSED`. To lift a suppression after the member fixes their mailbox, delete the row; to block an address by hand, insert it with reason `MANUAL`.
 
-**Bounce and complaint webhook.** `POST /api/webhooks/email-events` with `Authorization: Bearer $EMAIL_WEBHOOK_SECRET` (401 without a bearer token, 403 for a wrong one or when no secret is configured):
+**Bounce and complaint webhooks.** Every endpoint below suppresses permanent bounces and complaints, acknowledges soft bounces and other notifications (opens, deliveries, ...) with `200` without suppressing, and answers `401` without credentials, `403` for wrong ones or when its secret is not configured, `400` for a body it cannot read and `413` above 256 KB. Suppression is idempotent, so provider retries are harmless.
+
+*Generic endpoint (any provider, through a relay).* `POST /api/webhooks/email-events` with `Authorization: Bearer $EMAIL_WEBHOOK_SECRET`:
 
 ```json
 { "events": [ { "type": "bounce", "email": "a@b.com", "permanent": true }, { "type": "complaint", "email": "c@d.com" } ] }
 ```
 
-Only permanent bounces (`permanent: true`) and complaints suppress; soft bounces are acknowledged and ignored. The endpoint is provider-agnostic and there is no native adapter yet (follow-up work). Map provider payloads with a small relay or the provider's webhook transform:
+Only `permanent: true` bounces suppress. Use it for a provider without a native endpoint, for example **Amazon SES**: an SNS topic for bounce and complaint notifications subscribed to a small Lambda that maps `notificationType: "Bounce"` with `bounce.bounceType === "Permanent"` (never `Transient` or `Undetermined`) and each `bounce.bouncedRecipients[].emailAddress` to `bounce` events with `permanent: true`, and `notificationType: "Complaint"` with each `complaint.complainedRecipients[].emailAddress` to `complaint` events.
 
-- **Amazon SES**: SNS topic for bounce and complaint notifications, subscribed to a Lambda. For `notificationType: "Bounce"`, map only `bounce.bounceType === "Permanent"` (never `Transient` or `Undetermined`) and each `bounce.bouncedRecipients[].emailAddress` to `bounce` events with `permanent: true`; for `notificationType: "Complaint"`, map each `complaint.complainedRecipients[].emailAddress` to a `complaint` event.
-- **Postmark**: bounce webhook with `Type` `HardBounce` or `BadEmailAddress` maps to `bounce` with `permanent: true` (not `Blocked`, which usually means the receiving server rejected the sender, not that the address is dead); `Type` `SpamComplaint` (or the spam complaint webhook) maps to `complaint`; the address is in `Email`.
-- **Resend**: `email.bounced` with `data.bounce.type === "Permanent"` maps to a permanent bounce; `email.complained` maps to `complaint`; recipients are in `data.to[]`.
+*Native endpoints (no relay).* `POST /api/webhooks/email-events/<provider>` verifies the provider's own credentials and maps its payload; the mappings live in `src/server/mail/webhook-adapters.ts`, which needs no provider SDK. Adding a provider means adding one adapter there: a verifier (bearer, basic auth or Standard Webhooks signature are provided) and a mapping function, with fixture tests.
+
+- **Postmark** (`/api/webhooks/email-events/postmark`, HTTP basic auth):
+  1. Generate `EMAIL_WEBHOOK_SECRET` (`openssl rand -base64 32`), set it on the app and restart.
+  2. In Postmark, open the sending server, *Webhooks* > *Add webhook*, and enter `https://<your domain>/api/webhooks/email-events/postmark`.
+  3. Under *Basic auth credentials*, enter any username (for example `beehub`) and `EMAIL_WEBHOOK_SECRET` as the password.
+  4. Tick the *Bounce* and *Spam complaint* events (others are acknowledged and ignored) and save. *Send test* should get `200`.
+  
+  Mapping: `RecordType: "Bounce"` with `Type` `HardBounce` or `BadEmailAddress` is a permanent bounce (not `Blocked`, which usually means the receiving server refused the sender, not that the address is dead); `RecordType: "SpamComplaint"` is a complaint; the address is `Email`.
+- **Resend** (`/api/webhooks/email-events/resend`, Standard Webhooks / Svix signature):
+  1. In Resend, *Webhooks* > *Add endpoint*, enter `https://<your domain>/api/webhooks/email-events/resend` and select `email.bounced` and `email.complained`.
+  2. Copy the endpoint's *Signing secret* (`whsec_...`) into `EMAIL_WEBHOOK_SIGNING_SECRET` and restart the app.
+  3. The app checks the `svix-signature` (or `webhook-signature`) HMAC over the exact body and refuses timestamps more than 5 minutes from its clock, so keep the server clock synchronised (NTP).
+
+  Mapping: `email.bounced` with `data.bounce.type === "Permanent"` is a permanent bounce; `email.complained` is a complaint; recipients are in `data.to[]`.
+
+Another provider that signs with Standard Webhooks can reuse the `resend` verifier with its own mapping.
 
 ### Media storage
 
@@ -528,7 +545,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - `.github/workflows/nightly.yml` runs the full accessibility sweep and the performance baseline every night and on demand (report only; not a pull request check).
 - `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker images (web, worker, migrate) with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
 - CI and Security also run on `merge_group`, so a merge queue tests each pull request against the latest `main` before it lands. The checks to mark as required, and the intended branch protection, are listed in [CONTRIBUTING.md](CONTRIBUTING.md#required-checks).
-- `.github/workflows/deploy.yml` builds and pushes the images to GHCR after CI passes on `main`, then deploys them: over SSH to a VPS running Docker Compose (`deploy/docker-compose.prod.yml` with Caddy for HTTPS, `scripts/deploy/deploy.sh` migrates, health-checks and rolls back; [docs/deploy/vps.md](docs/deploy/vps.md)), and/or through a PaaS deploy hook. Its `deploy-blueprint` CI job renders the production compose file, validates the Caddyfile and runs shellcheck on the deploy scripts. See the [deploy and rollback runbook](docs/deploy.md).
+- `.github/workflows/deploy.yml` builds and pushes the images to GHCR after CI passes on `main`, then deploys them to the `staging` environment and, after a reviewer approves, to `production` (the reusable `deploy-environment.yml`, one job per GitHub environment with its own secrets; staging is never indexed and catches all e-mail in a sandbox): over SSH to a VPS running Docker Compose (`deploy/docker-compose.prod.yml` with Caddy for HTTPS, `scripts/deploy/deploy.sh` migrates, health-checks and rolls back; [docs/deploy/vps.md](docs/deploy/vps.md)), and/or through a PaaS deploy hook. Its `deploy-blueprint` CI job renders the production compose file and its staging variant, validates the Caddyfile, checks the staging noindex switch on a running Caddy and runs shellcheck on the deploy scripts. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
 
