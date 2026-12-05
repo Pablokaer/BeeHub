@@ -5,22 +5,31 @@ import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { env } from "../env";
 import { clientIpFrom } from "../security/client-ip";
-import { EmailNotVerifiedError, UnauthenticatedError } from "../errors";
-import { createSession, deleteSessionByToken, viewerFromSessionToken } from "./service";
+import { UnauthenticatedError } from "../errors";
+import { assertVerified } from "./verified";
+import { createSession, deleteSessionByToken, resolveSession } from "./service";
 import { hasRecentTwoFactor, isStaff, type RequestContext, type Viewer } from "./types";
 
 export const SESSION_COOKIE = "ch_session";
 /** Pending second sign-in step (see issueLoginChallenge). Not a session: it only lets its holder submit a code. */
 export const TWO_FACTOR_COOKIE = "ch_2fa";
 
-/** Current viewer for this request (deduplicated per render with React cache). */
-export const getViewer = cache(async (): Promise<Viewer | null> => {
+/** Current session and viewer for this request (deduplicated per render with React cache). */
+const getCurrentSession = cache(async () => {
   // Everything downstream of the viewer is per-request (personalized, time-dependent).
   await connection();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token || token.length > 100) return null;
-  return viewerFromSessionToken(token);
+  return resolveSession(token);
 });
+
+/** Current viewer for this request (deduplicated per render with React cache). */
+export const getViewer = cache(async (): Promise<Viewer | null> => (await getCurrentSession())?.viewer ?? null);
+
+/** Id of the session this request runs in (for "keep this session" when revoking the others). */
+export async function getSessionId(): Promise<string | null> {
+  return (await getCurrentSession())?.session.id ?? null;
+}
 
 /** For pages: redirects to login when signed out. */
 export async function requireViewerPage(next?: string): Promise<Viewer> {
@@ -55,9 +64,7 @@ export async function requireStaffPage(path: string): Promise<Viewer> {
   return viewer;
 }
 
-export function assertVerified(viewer: Pick<Viewer, "emailVerified">) {
-  if (env().REQUIRE_EMAIL_VERIFICATION && !viewer.emailVerified) throw new EmailNotVerifiedError();
-}
+export { assertVerified };
 
 export async function getRequestContext(): Promise<RequestContext> {
   const h = await headers();
@@ -71,15 +78,21 @@ export async function getSessionToken() {
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }
 
+/**
+ * Starts a fresh session after a password check (sign-in, sign-up, reset, or a credential change
+ * that rotates the current session). The session this browser carried before is deleted.
+ * `twoFactorVerified`: the sign-in included a second factor.
+ */
 export async function startSession(userId: string, opts: { twoFactorVerified?: boolean } = {}) {
   const ctx = await getRequestContext();
-  const { token, expiresAt } = await createSession(userId, ctx, opts);
-  (await cookies()).set(SESSION_COOKIE, token, {
+  const jar = await cookies();
+  const { token, cookieExpiresAt } = await createSession(userId, ctx, { ...opts, previousToken: jar.get(SESSION_COOKIE)?.value });
+  jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: env().NODE_ENV === "production",
     path: "/",
-    expires: expiresAt,
+    expires: cookieExpiresAt,
   });
 }
 

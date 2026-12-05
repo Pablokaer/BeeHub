@@ -104,13 +104,13 @@ Target is user T. Columns are the viewer.
 | PROF-05 | Connections list, `connectionsVisible=EVERYONE` | A | A | A | N | A | `profiles.ts:37`; `src/app/(app)/u/[username]/connections/page.tsx:17,32-36` |
 | PROF-06 | Connections list, `CONNECTIONS` | N | N (A if connected) | A | N | N | `profiles.ts:37` |
 | PROF-07 | Connections list, `ONLY_ME` | N | N | A | N | N | `profiles.ts:37` |
-| PROF-08 | Followers / following lists, `connectionsVisible=ONLY_ME` (same audience as connections) | N | N | A | N | N | `profiles.ts (getPublicProfile networkVisible)`; `connections/page.tsx` gates all three tabs (F-11 fixed, #53) |
+| PROF-08 | Followers / following lists, `connectionsVisible=ONLY_ME` (same audience as connections) | N | N | A | N | N | `graph.ts (canSeeNetwork)`; `profiles.ts (getPublicProfile networkVisible)` (F-11 fixed, #53) |
 | PROF-09 | Projects listed on profile | PUBLIC+ACTIVE only | PUBLIC+ACTIVE only | incl. PRIVATE | N | PUBLIC only | `profiles.ts:40-44` |
 | PROF-10 | Appear in people search | if `searchable` and PUBLIC | if `searchable` | if `searchable` | N | if `searchable` | `src/server/search.ts:74-78 (searchPeople)` |
 | PROF-11 | Appear in `/api/mentions` autocomplete | 401 | A (`searchable` only) | A | N | A | `src/app/api/mentions/route.ts:9-17` (filters blocked users and `searchable=false`; the F-09 gap here is fixed) |
 | PROF-12 | Appear in "Suggested people" on an opportunity (shown to MGR) | — | if `searchable` and PUBLIC and not UNAVAILABLE | — | N | — | `src/server/matching.ts (recommendCandidates, suggestCandidatesFor)`: the page excludes the viewer and users blocked either way (F-09, F-10 fixed, #53) |
 | PROF-13 | Appear in "People you may know" | — | if `searchable` | — | N | — | `matching.ts:172,207 (suggestPeople)` |
-| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, opportunity creators | R (placeholder "BeeHub member", no link; GH-20) | A | A | N (hidden from team lists, likers and posts; third parties' network lists excepted, see §20) | A | `redactPeople` in `src/server/person-visibility.ts`, applied by `hydratePosts`, `listComments`, `listLikers`, `getProjectPage`, `getOrganizationPage`, `getOpportunity`, `latestOpportunities`, `searchPeople`, `searchOpportunities`, `listConnections`, `listFollowers`, `listFollowing` — F-03 (fixed) |
+| PROF-14 | MEMBERS-only user's card (name, headline, avatar, availability, location if shown) in post cards, comments, likers, project/org member lists, other people's connection/follower lists, opportunity creators | R (placeholder "BeeHub member", no link; GH-20) | A | A | N (hidden from team lists, likers, network lists and posts, see §20) | A | `redactPeople` in `src/server/person-visibility.ts`, applied by `hydratePosts`, `listComments`, `listLikers`, `getProjectPage`, `getOrganizationPage`, `getOpportunity`, `latestOpportunities`, `searchPeople`, `searchOpportunities`, `listConnections`, `listFollowers`, `listFollowing` — F-03 (fixed) |
 
 ---
 
@@ -210,7 +210,7 @@ Target is user T. Columns are the viewer.
 | OPP-15 | Apply to DRAFT / REMOVED | N | N | N | N | N | N | `applications.ts:36` |
 | OPP-16 | Apply to opportunity of PRIVATE / non-ACTIVE project | N | N | N | N | N | N | `applications.ts:37` |
 | OPP-17 | Apply to CLOSED/FILLED/ARCHIVED or past deadline | 401 | D | D | D | D | D | `applications.ts:38`; `opportunity-visibility.ts:27` |
-| OPP-18 | Apply to org-owned opportunity of ARCHIVED org (after reopen) / personal opportunity of a SUSPENDED creator | 401 | A* | — | — | — | A* | `applications.ts:36-40` (no org/creator status check) — F-07 |
+| OPP-18 | Apply to org-owned opportunity of ARCHIVED org (after reopen) / personal opportunity of a SUSPENDED creator | 401 | N | — | — | — | N | `applyToOpportunity` in `applications.ts` checks org and personal creator status — F-07 resolved |
 | OPP-19 | Apply when blocked with a manager who is not the creator | 401 | — | N | — | — | — | `applications.ts (applyToOpportunity)`: creator and every current manager (F-09 fixed, #53) |
 | OPP-20 | List managed opportunities (`/opportunities/manage`) | 401 | own scope | — | none | A | own scope | `opportunities.ts:206-232 (listManagedOpportunities)` |
 | OPP-21 | Open edit page | 401 | N | — | N | A | N | `opportunities.ts:234-235`; `src/app/(app)/opportunities/[id]/edit/page.tsx:15` |
@@ -230,7 +230,7 @@ Target is user T. Columns are the viewer.
 | APP-04 | Re-apply after WITHDRAWN | 401 | A | — | — | — | — | `applications.ts:44-45` |
 | APP-05 | Withdraw (not ACCEPTED/REJECTED) | 401 | A | N | N | N | N | `actions/opportunities.ts:62`; `applications.ts:74-78` |
 | APP-06 | Change status (per `STATUS_FLOW`) | 401 | D | A | D | D | D | `actions/opportunities.ts:71`; `applications.ts:96-98` |
-| APP-07 | Change status on REMOVED opportunity / ARCHIVED or REMOVED project | 401 | D | A* | D | D | D | `applications.ts:91-96` (no state check) — F-22 |
+| APP-07 | Change status on REMOVED opportunity / ARCHIVED or REMOVED project | 401 | D | D | D | D | D | `updateApplicationStatus` in `applications.ts` rejects REMOVED opportunities and inactive project/org owners — F-22 resolved |
 | APP-08 | ACCEPTED adds applicant to project team as MEMBER | — | — | A (default `addToTeam`) | — | — | — | `applications.ts:104-111` (upsert never changes an existing role) |
 | APP-09 | View own sent applications (status timeline, no notes) | 401 | A | — | — | — | — | `applications.ts:135-145` (events select excludes `note`) |
 | APP-10 | View received applications incl. applicant card, message, portfolio, events with notes | 401 | N | A | N | N | N | `applications.ts:149-177`; page `src/app/(app)/applications/received/page.tsx:25` |
@@ -371,7 +371,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | ID | Action | ANON | MBR | MOD | ADM | Enforced at |
 | --- | --- | --- | --- | --- | --- | --- |
 | MOD-01 | File a report (any target type; MESSAGE only by participants; not on self) | 401 | A (UNV: A) | A | A | `actions/social.ts:213`; `moderation.ts:21-34` |
-| MOD-02 | Probe existence of any id via report | 401 | A* | A | A | `moderation.ts:9-23` — F-23 |
+| MOD-02 | Report a private project the reporter can't see (existence probe) | 401 | N (same error as a missing id) | A | A | `moderation.ts` `targetExists` — F-23 (fixed) |
 | MOD-03 | Open `/moderation`, list reports with previews | 401 | N | A | A | `src/app/(app)/moderation/page.tsx:19-20`; `moderation.ts:75-76` |
 | MOD-04 | Resolve report: dismiss / remove content / restore | 401 | D | A | A | `actions/social.ts:221`; `moderation.ts:92-96` |
 | MOD-05 | Action label matches what happens | — | — | A* (`suspend_user` on a POST removes the post; `restore` on ARCHIVED project activates it) | A* | `moderation.ts:96,104-130` — F-16 |
@@ -417,7 +417,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | --- | --- | --- |
 | X's profile page | Yes (404) | `profiles.ts:30` |
 | X's connection/follower/following lists | Yes (profile 404 first) | `connections/page.tsx:16-17` |
-| X shown inside **third parties'** connection/follower lists | **No** | `graph.ts:127-139,255-276` |
+| X shown inside **third parties'** connection/follower lists | Yes | `graph.ts (listConnections, listFollowers, listFollowing: notBlockedWith)` |
 | People search, tag-page people panel | Yes | `search.ts:73,78` |
 | "People you may know" | Yes | `matching.ts:172` |
 | "Suggested people" on V's opportunity | Yes | `matching.ts (suggestCandidatesFor)` (SEC-08) |
@@ -465,7 +465,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | Matching candidates for its opportunities | Page-level only (managers) | `opportunities/[id]/page.tsx:118,162` |
 | Follow | Denied | `graph.ts:198` |
 | Media files under `/api/media` | 404 unless the viewer can see what the image is attached to (or uploaded it) | `src/server/media-access.ts` |
-| Reports | Target id existence confirmed | `moderation.ts:14` (F-23) |
+| Reports | 404, same as a missing id (members can't probe for it) | `moderation.ts` `targetExists` (F-23, fixed) |
 
 ### 20c. Members-only profiles (visibility MEMBERS) for ANON
 
@@ -545,6 +545,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
   - `src/server/applications.ts:36-40`: applying doesn't check org status or the personal creator's status (OPP-18), so applications by id still work in those states.
   - `opportunities.ts:191-193`: a non-manager team member (P-MEM) gets 404 on the detail page of their own private project's opportunity, although `projects.ts:120` lists it for them (OPP-05).
 - Fix: one `opportunityOwnerActive(o)` predicate used by publish, reopen, apply and detail; close OPEN opportunities when a project goes PRIVATE; let any project role view the detail page.
+- **Resolved in #58** except the OPP-05 detail-page gap (checked by `tests/authz`, OPP-18, and `tests/integration/state-consistency.test.ts`): going PRIVATE or ARCHIVED closes OPEN opportunities and notifies pending applicants; publish and reopen require active owners and a public project; applying checks org and personal creator status.
 
 ### F-08 (P3) Org MEMBERs see the org's private projects
 - Status: **fixed** (SEC-08): private projects are listed only for org EDITOR+ or the project's own members.
@@ -552,7 +553,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: filter private projects by `hasRank(viewerRole, "EDITOR")` or by actual project role.
 
 ### F-09 (P3) Blocks are not applied on several surfaces (see §20a)
-- Status: **fixed** (SEC-08) on the surfaces listed here except third-party connection/follower lists (`graph.ts`, out of scope): likers (`listLikers(viewer, …)`), project/org member lists and opportunity-page suggestions (`suggestCandidatesFor`) drop users blocked either way; the received-applications list hides blocked applicants; applying is refused when blocked either way with the creator or any current manager (`opportunityManagers`); `addComment` refuses replies into a thread whose parent or top-level author is blocked either way; `requestPartnership` is refused when the requester is blocked either way with any OWNER/ADMIN of the target. The mentions API was fixed separately (PROF-11).
+- Status: **fixed** (SEC-08; third-party connection/follower lists filter blocked users in `graph.ts` since #61): likers (`listLikers(viewer, …)`), project/org member lists and opportunity-page suggestions (`suggestCandidatesFor`) drop users blocked either way; the received-applications list hides blocked applicants; applying is refused when blocked either way with the creator or any current manager (`opportunityManagers`); `addComment` refuses replies into a thread whose parent or top-level author is blocked either way; `requestPartnership` is refused when the requester is blocked either way with any OWNER/ADMIN of the target. The mentions API was fixed separately (PROF-11).
 - Location: ~~`src/app/api/mentions/route.ts:12-30` (also ignores `searchable=false`)~~ (resolved, PROF-11); `src/app/(app)/opportunities/[id]/page.tsx:225` → `src/server/matching.ts:120` (suggested people); `src/server/posts.ts:390-396` (likers); `src/server/social/graph.ts:127-139,255-276` (third-party lists); `src/server/projects.ts:103-109`, `src/server/organizations.ts:95-101` (member lists); `src/server/applications.ts:157-176` (received applications); `applications.ts:40` (apply when blocked with a non-creator manager); `src/server/posts.ts:296-300` (reply to a blocker's comment); `src/server/partnerships.ts:46-79` (no user-level check).
 - Scenario: V blocked X; V still gets X suggested as a candidate for V's opportunity, sees X in the mention picker, and X can reply under V's comments on a third party's post (V doesn't see it, but everyone else does). Notifications are suppressed centrally by `notify`.
 - Fix: pass `blockedUserIds(viewer)` into these queries; block-check the parent comment author in `addComment`.
@@ -564,7 +565,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: set `location: showLocation ? location : null` in `toPerson` for anyone other than the person themselves.
 
 ### F-11 (P3) Followers/following lists ignore the connections-audience setting
-- Status: **fixed** (SEC-08): `getPublicProfile` returns `networkVisible` (the `connectionsVisible` audience) and the page gates all three tabs on it.
+- Status: **fixed**: `listConnections`/`listFollowers`/`listFollowing` return `null` unless `canSeeNetwork` (`graph.ts`, #61) and the page renders "Network is private"; `getPublicProfile` also exposes the same audience as `networkVisible` (SEC-08).
 - Location: `src/app/(app)/u/[username]/connections/page.tsx:32-39` gates only the connections tab; `listFollowers`/`listFollowing` (`graph.ts:255-276`) have no audience check.
 - Fix: decide whether `connectionsVisible` covers follow lists (likely yes for ONLY_ME) and enforce it in the service.
 
@@ -626,14 +627,17 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 ### F-22 (P3) Application decisions ignore opportunity/project state
 - Location: `src/server/applications.ts:91-114` (no check of opportunity REMOVED, project ARCHIVED/REMOVED, applicant status or blocks before upserting a `ProjectMember`).
 - Fix: reuse `assertCanManageOpportunity` (rejects REMOVED) and refuse team insertion for inactive projects or blocked pairs.
+- **Partly resolved in #58** (checked by `tests/authz`, APP-07): decisions are refused on REMOVED opportunities and for ARCHIVED/REMOVED project or organization owners. Applicant status and blocks are still not checked.
 
 ### F-23 (P3) Report endpoint is an existence oracle
 - Location: `src/server/moderation.ts:9-23`: `NOT_FOUND` vs success reveals whether any id exists (private project, draft opportunity). IDs are cuids, so practical risk is low.
 - Fix: accept reports only for targets the reporter can view.
+- Status: fixed in #76 (SEC-19). `targetExists` applies the reporter's visibility (private/removed projects and orgs, hidden posts and comments, drafts, inactive users, messages outside the conversation) and answers exactly like a missing id. Staff can still report anything that exists, so removed content can be restored through a report. Covered by `tests/integration/moderation.test.ts`.
 
 ### F-24 (P3) Archived organizations still act as publishers in some paths
 - Location: `src/server/authz.ts:86-93` rejects only REMOVED, so `createProject` (`projects.ts:38`) and "apply on behalf of" (`applications.ts:41`) accept ARCHIVED orgs (posting/opportunities are protected by `resolveActingAs`'s ACTIVE check, `authz.ts:116`).
 - Fix: reject non-ACTIVE orgs for `publish`.
+- **Resolved in #58**: `assertActiveOrgPermission` rejects ARCHIVED orgs in `createProject`, moving a project and "apply on behalf of".
 
 ### Checked and found correct (no finding)
 - Admins cannot grant ADMIN/OWNER or touch peers via invite, role change or removal (`authz.ts:96-103`, `invitations.ts:21-24`, `projects.ts:205-208`, `organizations.ts:174-176`). Delegated org roles never exceed project ADMIN (`authz.ts:65`).

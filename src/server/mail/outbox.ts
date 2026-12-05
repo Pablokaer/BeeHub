@@ -18,6 +18,7 @@ import {
   notificationDigestTemplate,
   passwordChangedTemplate,
   resetPasswordTemplate,
+  signupAttemptTemplate,
   verifyEmailTemplate,
 } from "./templates";
 
@@ -45,6 +46,8 @@ export type EmailKind =
   | "password-reset"
   | "password-changed"
   | "failed-logins"
+  /** To the holder of a registered address someone tried to sign up with. */
+  | "signup-attempt"
   | "notification-digest"
   /** To the requested new address: the link that applies an email change. */
   | "email-change-confirm"
@@ -210,12 +213,16 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
     }
     case "password-changed":
     case "failed-logins":
+    case "signup-attempt":
     case "deletion-cancelled": {
       // Security alerts go to the address the account had when the event happened, even if it changed since.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED") return null;
       const name = nameOf(user);
-      return row.kind === "password-changed" ? passwordChangedTemplate(name) : row.kind === "failed-logins" ? failedLoginsTemplate(name) : deletionCancelledTemplate(name);
+      if (row.kind === "password-changed") return passwordChangedTemplate(name);
+      if (row.kind === "failed-logins") return failedLoginsTemplate(name);
+      if (row.kind === "signup-attempt") return signupAttemptTemplate(name);
+      return deletionCancelledTemplate(name);
     }
     case "notification-digest": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });

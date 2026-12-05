@@ -277,4 +277,50 @@ describe("notification digests", () => {
     expect(await db.notification.count({ where: { emailStatus: "SENT" } })).toBe(15);
     expect(await queueNotificationDigests()).toEqual({ users: 0, notifications: 0 });
   });
+
+  it("walks the queue in batches and still sends each member one digest", async () => {
+    const [a, b, c] = [await createUser(), await createUser(), await createUser()];
+    const gone = await createUser();
+    await db.user.update({ where: { id: gone.id }, data: { status: "SUSPENDED" } });
+    // Interleaved in time, so every member's notifications span several batches of 2.
+    const start = Date.now() - 60_000;
+    const order = [a, b, c, gone, a, b, c, gone, a, b, c];
+    await db.notification.createMany({
+      data: order.map((u, i) => ({ userId: u.id, type: "CONNECTION_REQUEST" as const, href: "/network/requests", text: `Update ${i}`, emailStatus: "QUEUED" as const, createdAt: new Date(start + i * 1000) })),
+    });
+
+    expect(await queueNotificationDigests({ batchSize: 2 })).toEqual({ users: 3, notifications: 9 });
+    const digests = await db.emailOutbox.findMany({ where: { kind: "notification-digest" } });
+    expect(digests.map((d) => d.userId).sort()).toEqual([a.id, b.id, c.id].sort());
+    for (const d of digests) expect(await db.notification.count({ where: { emailOutboxId: d.id } })).toBe(3);
+    // The ineligible member's notifications leave the queue without an email.
+    expect((await db.notification.findMany({ where: { userId: gone.id } })).map((n) => n.emailStatus)).toEqual([null, null]);
+  });
+
+  it("stops after maxBatches and leaves the rest for the next run", async () => {
+    const users = [await createUser(), await createUser(), await createUser()];
+    const start = Date.now() - 60_000;
+    await db.notification.createMany({
+      data: users.map((u, i) => ({ userId: u.id, type: "CONNECTION_REQUEST" as const, href: "/network/requests", text: `Update ${i}`, emailStatus: "QUEUED" as const, createdAt: new Date(start + i * 1000) })),
+    });
+    expect(await queueNotificationDigests({ batchSize: 1, maxBatches: 2 })).toEqual({ users: 2, notifications: 2 });
+    const left = await db.notification.findFirstOrThrow({ where: { emailOutboxId: null } });
+    expect(left.userId).toBe(users[2]!.id);
+    expect(await queueNotificationDigests({ batchSize: 1, maxBatches: 2 })).toEqual({ users: 1, notifications: 1 });
+  });
+
+  it("reads the queue through the partial index", async () => {
+    const b = await createUser();
+    await queueDigest(b, 3);
+    await db.$executeRawUnsafe(`ANALYZE "Notification"`);
+    const plan = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL enable_seqscan = off`);
+      return tx.$queryRawUnsafe<{ "QUERY PLAN": string }[]>(
+        `EXPLAIN SELECT id, "userId", "createdAt" FROM "Notification"
+         WHERE "emailStatus" = 'QUEUED' AND "emailOutboxId" IS NULL AND ("createdAt", id) > ('2000-01-01', '')
+         ORDER BY "createdAt", id LIMIT 500 FOR UPDATE SKIP LOCKED`,
+      );
+    });
+    expect(plan.map((r) => r["QUERY PLAN"]).join("\n")).toContain("Notification_email_queued_idx");
+  });
 });
