@@ -31,7 +31,7 @@ export function RichText({ text, mentions = [], className }: { text: string; men
         if (!m) return <span key={i}>{t.value}</span>;
         const href = m.userId ? `/u/${m.handle}` : m.organizationId ? `/o/${m.handle}` : `/p/${m.handle}`;
         return (
-          <Link key={i} href={href} className="font-medium text-accent hover:underline">
+          <Link key={i} href={href} className="link font-medium">
             {t.value}
           </Link>
         );

@@ -23,6 +23,7 @@ import { ButtonLink } from "@/components/ui/button";
 import { RichText } from "@/components/rich-text";
 import { MatchBadge, MatchExplainer } from "@/components/match";
 import { ownerOf } from "@/components/opportunity-card";
+import { MaybeLink } from "@/components/person-link";
 import { ReportButton } from "@/components/report-dialog";
 import { ApplyForm } from "./apply-form";
 
@@ -46,10 +47,10 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
       <article className="flex min-w-0 flex-col gap-4">
         <section className="panel p-5">
-          <Link href={owner.href} className="inline-flex items-center gap-2.5 text-sm font-medium hover:underline">
+          <MaybeLink href={owner.href} className="inline-flex items-center gap-2.5 text-sm font-medium hover:underline">
             {owner.logo}
             {owner.name}
-          </Link>
+          </MaybeLink>
           <p className="eyebrow mt-4 !normal-case !tracking-normal text-signal">
             Looking for
             {findPosition(o.position) && (
@@ -195,7 +196,7 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
                     Track applications
                   </ButtonLink>
                   {["RECEIVED", "IN_REVIEW", "CONTACTED"].includes(myApplication.status) && (
-                    <ActionButton action={withdrawApplicationAction} fields={{ applicationId: myApplication.id }} variant="ghost" confirm="Withdraw?">
+                    <ActionButton action={withdrawApplicationAction} fields={{ applicationId: myApplication.id }} variant="ghost" confirm="Withdraw?" swapFocus={`application:${o.id}`}>
                       Withdraw
                     </ActionButton>
                   )}

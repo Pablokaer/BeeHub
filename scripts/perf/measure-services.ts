@@ -19,7 +19,7 @@ import { listConnections } from "../../src/server/social/graph";
 import { messagesSince, unreadConversationCount, listConversations } from "../../src/server/messaging";
 import { unreadNotificationCount, listNotifications } from "../../src/server/notifications";
 import { recommendOpportunities, suggestPeople } from "../../src/server/matching";
-import { createPost } from "../../src/server/posts";
+import { createPost, listPostsFor } from "../../src/server/posts";
 import { createOpportunity } from "../../src/server/opportunities";
 import { opportunitySchema, postSchema } from "../../src/lib/validation";
 
@@ -50,7 +50,7 @@ async function measure(path: string, viewer: string, fn: () => Promise<unknown>,
 
 async function viewerFor(id: string): Promise<Viewer> {
   const u = await db.user.findUniqueOrThrow({ where: { id }, select: { id: true, email: true, username: true, role: true, status: true, profile: { select: { displayName: true, avatarKey: true, headline: true } } } });
-  return { id: u.id, email: u.email, username: u.username, role: u.role, status: u.status, emailVerified: true, displayName: u.profile?.displayName ?? u.username, avatarKey: null, avatarArt: null, headline: null };
+  return { id: u.id, email: u.email, username: u.username, role: u.role, status: u.status, emailVerified: true, displayName: u.profile?.displayName ?? u.username, avatarKey: null, avatarArt: null, headline: null, twoFactorEnabled: false };
 }
 
 async function graphSize(id: string) {
@@ -73,10 +73,14 @@ async function main() {
 
   // ── Feed ──
   for (let i = 0; i < viewers.length; i++) {
-    await measure("feed for-you p1", labels[i], () => getFeed(viewers[i], { mode: "for-you", page: 1 }));
-    await measure("feed latest p1", labels[i], () => getFeed(viewers[i], { mode: "latest", page: 1 }));
+    await measure("feed for-you p1", labels[i], () => getFeed(viewers[i], { mode: "for-you" }));
+    await measure("feed latest p1", labels[i], () => getFeed(viewers[i], { mode: "latest" }));
   }
-  await measure("feed latest p20 (offset)", "median", () => getFeed(viewers[2], { mode: "latest", page: 20 }));
+  let latestP20: string | undefined;
+  for (let p = 1; p < 20; p++) latestP20 = (await getFeed(viewers[2], { mode: "latest", cursor: latestP20 })).nextCursor ?? undefined;
+  await measure("feed latest p20 (cursor)", "median", () => getFeed(viewers[2], { mode: "latest", cursor: latestP20 }));
+  const forYouP2 = (await getFeed(viewers[0], { mode: "for-you" })).nextCursor ?? undefined;
+  await measure("feed for-you p2 (cursor)", "heavy", () => getFeed(viewers[0], { mode: "for-you", cursor: forYouP2 }));
 
   // ── Shell badges (rendered on every signed-in page) ──
   for (let i = 0; i < viewers.length; i++) {
@@ -96,12 +100,13 @@ async function main() {
   await measure("search opportunities sort=match", "median", () => searchOpportunities(v, { sort: "match" }));
   await measure("search posts q='react'", "median", () => searchPosts(v, { q: "react" }));
   await measure("search posts tag=react", "median", () => searchPosts(v, { tag: "react" }));
+  await measure("tag page posts tag=react", "median", () => listPostsFor(v, { tagSlug: "react" }, { take: 10 }));
   await measure("quick search q='react'", "median", () => quickSearch(v, "react"));
   await measure("search people q='react' (signed out)", "anon", () => searchPeople(null, { q: "react" }));
 
   // ── Network, messaging, notifications ──
   for (let i = 0; i < viewers.length; i++) {
-    await measure("listConnections p1", labels[i], () => listConnections(viewers[i].id, { viewerId: viewers[i].id }));
+    await measure("listConnections p1", labels[i], () => listConnections(viewers[i], viewers[i].id));
     await measure("listConversations", labels[i], () => listConversations(viewers[i]));
     await measure("listNotifications p1", labels[i], () => listNotifications(viewers[i]));
   }

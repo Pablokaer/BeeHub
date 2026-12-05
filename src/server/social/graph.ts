@@ -9,6 +9,7 @@ import { notify } from "../notifications";
 import { rateLimit } from "../security/rate-limit";
 import type { Actor } from "../auth/types";
 import { userCardSelect, type UserCardData } from "../selects";
+import { redactPeople } from "../person-visibility";
 
 export { userCardSelect };
 
@@ -204,19 +205,22 @@ function decodeCursor(cursor: string | undefined): [string, string] | null {
 export type ConnectionPage = { items: UserCardData[]; nextCursor: string | null };
 
 /**
- * One page of `ownerId`'s connections, ordered by display name, as seen by `viewerId`.
+ * One page of `ownerId`'s connections, ordered by display name, as seen by `viewer`.
  * Keyset-paginated in SQL, so the cost doesn't grow with the size of the network.
  * Returns null when the viewer may not see this member's network (see canSeeNetwork).
- * Viewers other than the owner never see members blocked either way with them.
+ * Viewers other than the owner never see members blocked either way with them, and
+ * members-only people are placeholders for signed-out viewers.
  */
 export async function listConnections(
+  viewer: Pick<Actor, "id"> | null,
   ownerId: string,
-  opts: { viewerId: string | null; after?: string; take?: number },
+  opts: { after?: string; take?: number } = {},
 ): Promise<ConnectionPage | null> {
-  if (!(await canSeeNetwork(opts.viewerId, ownerId))) return null;
+  const viewerIdOrNull = viewer?.id ?? null;
+  if (!(await canSeeNetwork(viewerIdOrNull, ownerId))) return null;
   const take = Math.min(Math.max(1, opts.take ?? 30), 100);
   const after = decodeCursor(opts.after);
-  const viewerId = opts.viewerId === ownerId ? null : opts.viewerId;
+  const viewerId = viewerIdOrNull === ownerId ? null : viewerIdOrNull;
   const rows = await db.$queryRaw<{ id: string; displayName: string }[]>`
     SELECT u.id, p."displayName"
     FROM (${connectedIdsSql(ownerId)}) c
@@ -230,7 +234,7 @@ export async function listConnections(
   const page = rows.slice(0, take);
   const last = page.at(-1);
   return {
-    items: await cardsInOrder(page.map((r) => r.id)),
+    items: redactPeople(viewer, await cardsInOrder(page.map((r) => r.id))),
     nextCursor: rows.length > take && last ? encodeCursor(last.displayName, last.id) : null,
   };
 }
@@ -354,29 +358,30 @@ export async function getFollowStatus(actorId: string | null | undefined, target
 }
 
 /**
- * Active followers of `ownerId`, newest first, as seen by `viewerId`. Returns null when the
- * viewer may not see this member's network; others never see members blocked either way with them.
+ * Active followers of `ownerId`, newest first, as seen by `viewer`. Returns null when the
+ * viewer may not see this member's network; others never see members blocked either way with
+ * them, and members-only people are placeholders for signed-out viewers.
  */
-export async function listFollowers(ownerId: string, opts: { viewerId: string | null; take?: number }) {
-  if (!(await canSeeNetwork(opts.viewerId, ownerId))) return null;
-  const viewerId = opts.viewerId === ownerId ? null : opts.viewerId;
+export async function listFollowers(viewer: Pick<Actor, "id"> | null, ownerId: string, opts: { take?: number } = {}) {
+  if (!(await canSeeNetwork(viewer?.id ?? null, ownerId))) return null;
+  const viewerId = !viewer || viewer.id === ownerId ? null : viewer.id;
   const rows = await db.follow.findMany({
     where: { userId: ownerId, status: "ACTIVE", follower: { status: "ACTIVE", ...(viewerId ? notBlockedWith(viewerId) : {}) } },
     orderBy: { createdAt: "desc" },
     take: opts.take ?? 50,
     select: { follower: { select: userCardSelect } },
   });
-  return rows.map((r) => r.follower);
+  return redactPeople(viewer, rows.map((r) => r.follower));
 }
 
 /**
- * What `ownerId` follows (people, organizations, projects), newest first, as seen by `viewerId`.
- * Same visibility and block rules as listFollowers.
+ * What `ownerId` follows (people, organizations, projects), newest first, as seen by `viewer`.
+ * Same visibility, block and redaction rules as listFollowers.
  */
-export async function listFollowing(ownerId: string, opts: { viewerId: string | null; take?: number }) {
-  if (!(await canSeeNetwork(opts.viewerId, ownerId))) return null;
-  const viewerId = opts.viewerId === ownerId ? null : opts.viewerId;
-  return db.follow.findMany({
+export async function listFollowing(viewer: Pick<Actor, "id"> | null, ownerId: string, opts: { take?: number } = {}) {
+  if (!(await canSeeNetwork(viewer?.id ?? null, ownerId))) return null;
+  const viewerId = !viewer || viewer.id === ownerId ? null : viewer.id;
+  const rows = await db.follow.findMany({
     where: {
       followerId: ownerId,
       status: "ACTIVE",
@@ -390,6 +395,7 @@ export async function listFollowing(ownerId: string, opts: { viewerId: string | 
       project: { select: { id: true, slug: true, name: true, logoKey: true, summary: true, status: true, visibility: true } },
     },
   });
+  return redactPeople(viewer, rows);
 }
 
 // ───────────── Blocks ─────────────

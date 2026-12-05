@@ -18,7 +18,7 @@ export default async function NetworkPage({ searchParams }: PageProps<"/network"
   const [viewer, sp] = await Promise.all([requireViewerPage("/network"), searchParams]);
   const after = typeof sp.after === "string" ? sp.after : undefined;
   const [page, total, suggestions, requests, followRequests, invitations] = await Promise.all([
-    listConnections(viewer.id, { viewerId: viewer.id, after, take: 100 }),
+    listConnections(viewer, viewer.id, { after, take: 100 }),
     connectionCount(viewer.id),
     suggestPeople(viewer.id, 8),
     listConnectionRequests(viewer),

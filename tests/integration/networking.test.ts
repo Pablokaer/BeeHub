@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
-import { canMessage, getConversation, listConversations, messagesSince, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { canMessage, getConversation, listConversations, messageNotificationText, messagesSince, otherMemberName, sendMessage, startConversation, unreadConversationCount } from "@/server/messaging";
+import { cancelAccountDeletion, deactivateAccount, requestAccountDeletion } from "@/server/auth/service";
 import { respondToConnectionRequest, sendConnectionRequest, blockUser } from "@/server/social/graph";
-import { listNotifications, markAllNotificationsRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
-import { deliverQueuedNotificationEmails } from "@/server/notification-email";
+import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount, updateNotificationPreferences } from "@/server/notifications";
+import { queueNotificationDigests } from "@/server/notification-email";
 import { createOrganization, removeOrgMember, updateOrgMemberRole } from "@/server/organizations";
-import { cancelInvitation, inviteToOrganization, respondToInvitation } from "@/server/invitations";
-import { createProject, removeProjectMember, transferProjectOwnership } from "@/server/projects";
+import { cancelInvitation, inviteToOrganization, inviteToProject, respondToInvitation } from "@/server/invitations";
+import { createProject, removeProjectMember, transferProjectOwnership, updateProjectMember } from "@/server/projects";
 import { createPost } from "@/server/posts";
 import { resolveActingAs } from "@/server/authz";
-import { createUser, resetDb } from "../helpers";
+import { createUser, deleteAccountNow, drainJobs, resetDb } from "../helpers";
 
 describe("messaging", () => {
   beforeEach(resetDb);
@@ -44,6 +45,98 @@ describe("messaging", () => {
     expect((await getConversation(a, conv)).canSend).toBe(false);
     expect((await listConversations(a))[0].id).toBe(conv);
   });
+
+  it("never copies the message into the notification or its email digest", async () => {
+    const a = await createUser({ username: "priv-a" });
+    const b = await createUser({ username: "priv-b" });
+    await updateNotificationPreferences(b, [{ type: "NEW_MESSAGE", inApp: true, email: true }]);
+    const conv = await startConversation(a, b.id);
+    await sendMessage(a, conv, "My private phone number is 555-0100");
+
+    const { items } = await listNotifications(b);
+    const name = (await db.profile.findUnique({ where: { userId: a.id } }))!.displayName;
+    expect(items[0]).toMatchObject({ type: "NEW_MESSAGE", text: messageNotificationText(name) });
+    expect(items[0].text).not.toContain("555-0100");
+
+    await queueNotificationDigests();
+    await drainJobs();
+    const email = await db.emailOutbox.findFirstOrThrow({ where: { to: b.email, kind: "notification-digest" } });
+    expect(email.status).toBe("LOGGED");
+    expect(email.text).toContain(messageNotificationText(name));
+    expect(email.text).not.toContain("555-0100");
+  });
+
+  it("keeps a conversation readable but closed after the other member deletes their account", async () => {
+    const a = await createUser({ username: "gone-a" });
+    const b = await createUser({ username: "gone-b" });
+    const conv = await startConversation(a, b.id);
+    await sendMessage(a, conv, "Are you still around?");
+    await sendMessage(b, conv, "Leaving soon");
+    await deleteAccountNow(b, "correct horse battery");
+
+    const view = await getConversation(a, conv);
+    expect(view.other).toBeNull();
+    expect(view.canSend).toBe(false);
+    expect(view.messages.map((m) => m.body)).toEqual(["Are you still around?"]);
+    expect(otherMemberName(view.other)).toBe("Deleted member");
+    const [item] = await listConversations(a);
+    expect(item.id).toBe(conv);
+    expect(otherMemberName(item.other)).toBe("Deleted member");
+    expect(await messagesSince(a, conv, new Date(0))).toHaveLength(1);
+    await expect(sendMessage(a, conv, "hello?")).rejects.toMatchObject({ code: "VALIDATION", message: "This account has been deleted." });
+  });
+
+  it("labels a tombstoned or deactivated member and disables sending", async () => {
+    const a = await createUser({ username: "tomb-a" });
+    const b = await createUser({ username: "tomb-b" });
+    const c = await createUser({ username: "tomb-c" });
+    const withB = await startConversation(a, b.id);
+    const withC = await startConversation(a, c.id);
+    // A deleted user whose participant row survives (the user row is a tombstone without a profile).
+    await db.profile.delete({ where: { userId: b.id } });
+    await db.user.update({ where: { id: b.id }, data: { status: "DELETED", username: `deleted-${b.id}` } });
+    await db.profile.update({ where: { userId: c.id }, data: { avatarKey: "avatars/tomb-c.webp" } });
+    await deactivateAccount(c, "correct horse battery");
+
+    const viewB = await getConversation(a, withB);
+    expect(viewB.canSend).toBe(false);
+    expect(otherMemberName(viewB.other)).toBe("Deleted member");
+    await expect(sendMessage(a, withB, "hi")).rejects.toMatchObject({ code: "VALIDATION" });
+
+    const viewC = await getConversation(a, withC);
+    expect(viewC.canSend).toBe(false);
+    expect(otherMemberName(viewC.other)).toBe("Unavailable member");
+    // Profile data of an inactive member never leaves the server.
+    const listedC = (await listConversations(a)).find((i) => i.id === withC);
+    expect(listedC?.other).toMatchObject({ status: "DEACTIVATED", username: null, profile: null });
+    expect(JSON.stringify(listedC)).not.toContain("avatars/tomb-c.webp");
+    await expect(sendMessage(a, withC, "hi")).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("closes a conversation while the other member's deletion is pending, and reopens it if they restore the account", async () => {
+    const a = await createUser({ username: "grace-a" });
+    const b = await createUser({ username: "grace-b" });
+    const conv = await startConversation(a, b.id);
+    await sendMessage(b, conv, "Thinking of leaving");
+    await requestAccountDeletion(b, "correct horse battery");
+
+    // During the grace period nothing is erased yet: the thread is intact but closed.
+    const pending = await getConversation(a, conv);
+    expect(pending.canSend).toBe(false);
+    expect(pending.other).toMatchObject({ status: "DEACTIVATED", username: null, profile: null });
+    expect(otherMemberName(pending.other)).toBe("Unavailable member");
+    expect(pending.messages.map((m) => m.body)).toEqual(["Thinking of leaving"]);
+    await expect(sendMessage(a, conv, "wait!")).rejects.toMatchObject({ code: "VALIDATION" });
+
+    await drainJobs();
+    const mail = await db.emailOutbox.findFirstOrThrow({ where: { userId: b.id, kind: "account-deletion" } });
+    const token = decodeURIComponent(mail.text.match(/\/restore-account\?token=([A-Za-z0-9_-]+)/)![1]!);
+    await cancelAccountDeletion(token);
+    const restored = await getConversation(a, conv);
+    expect(restored.canSend).toBe(true);
+    expect(otherMemberName(restored.other)).not.toBe("Unavailable member");
+    await sendMessage(a, conv, "Welcome back");
+  });
 });
 
 describe("notifications", () => {
@@ -62,10 +155,12 @@ describe("notifications", () => {
     expect(items[0]).toMatchObject({ type: "CONNECTION_REQUEST", href: "/network/requests" });
     expect(await db.notification.count({ where: { userId: b.id, emailStatus: "QUEUED" } })).toBe(1);
 
-    const r = await deliverQueuedNotificationEmails();
+    const r = await queueNotificationDigests();
     expect(r.users).toBe(1);
     expect(await db.emailOutbox.count({ where: { to: b.email, kind: "notification-digest" } })).toBe(1);
+    await drainJobs(); // the send-email job delivers the digest
     expect(await db.notification.count({ where: { userId: b.id, emailStatus: "QUEUED" } })).toBe(0);
+    expect(await db.notification.count({ where: { userId: b.id, emailStatus: "LOGGED" } })).toBe(1);
 
     await markAllNotificationsRead(b);
     expect(await unreadNotificationCount(b.id)).toBe(0);
@@ -73,6 +168,26 @@ describe("notifications", () => {
     await updateNotificationPreferences(a, [{ type: "CONNECTION_ACCEPTED", inApp: false, email: false }]);
     await respondToConnectionRequest(b, a.id, true);
     expect(await db.notification.count({ where: { userId: a.id, type: "CONNECTION_ACCEPTED" } })).toBe(0);
+  });
+
+  it("marks one notification read and returns only its stored same-origin target", async () => {
+    const a = await createUser();
+    const b = await createUser();
+    await sendConnectionRequest(a, b.id);
+    const row = await db.notification.findFirstOrThrow({ where: { userId: b.id } });
+    // Another user cannot read or mark someone else's notification.
+    expect(await markNotificationRead(a, row.id)).toBeNull();
+    expect(await unreadNotificationCount(b.id)).toBe(1);
+    expect(await markNotificationRead(b, row.id)).toBe("/network/requests");
+    expect(await unreadNotificationCount(b.id)).toBe(0);
+    // Already read: still navigates to the stored target.
+    expect(await markNotificationRead(b, row.id)).toBe("/network/requests");
+    expect(await markNotificationRead(b, "missing")).toBeNull();
+    // A stored href that would leave the site falls back to the notifications page.
+    for (const href of ["/\\evil.example", "//evil.example", "/\t/evil.example", "/\n/evil.example", "/\r/evil.example", "https://evil.example"]) {
+      await db.notification.update({ where: { id: row.id }, data: { href } });
+      expect(await markNotificationRead(b, row.id)).toBe("/notifications");
+    }
   });
 });
 
@@ -117,5 +232,65 @@ describe("organizations, roles and invitations", () => {
     await expect(transferProjectOwnership(orgAdmin, p.id, member.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
     await transferProjectOwnership(owner, p.id, member.id);
     await expect(removeProjectMember(owner, p.id, member.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("voids an invitation whose inviter was removed before it was accepted", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "inv-admin" });
+    const invitee = await createUser({ username: "inv-invitee" });
+    const org = await createOrganization(owner, { name: "Delta", slug: "delta-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: "inv-admin", role: "ADMIN" })).id, true);
+    const inv = await inviteToOrganization(admin, org.id, { username: "inv-invitee", role: "EDITOR" });
+    await removeOrgMember(owner, org.id, admin.id);
+
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
+    expect(await db.organizationMember.count({ where: { organizationId: org.id, userId: invitee.id } })).toBe(0);
+    // Voided for good: a retry finds nothing to accept.
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("voids an invitation whose inviter was demoted below the invited role", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "pinv-admin" });
+    const invitee = await createUser({ username: "pinv-invitee" });
+    const p = await createProject(owner, { name: "Epsilon", slug: "epsilon-p", summary: "A project to test invitations", category: "WEB", stage: "IDEA", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    await db.projectMember.create({ data: { projectId: p.id, userId: admin.id, role: "ADMIN" } });
+    const inv = await inviteToProject(admin, p.id, { username: "pinv-invitee", role: "EDITOR" });
+    await updateProjectMember(owner, p.id, admin.id, { role: "EDITOR" });
+
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
+    expect(await db.projectMember.count({ where: { projectId: p.id, userId: invitee.id } })).toBe(0);
+  });
+
+  it("voids an invitation whose inviter was suspended", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "sinv-admin" });
+    const invitee = await createUser({ username: "sinv-invitee" });
+    const org = await createOrganization(owner, { name: "Eta", slug: "eta-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: "sinv-admin", role: "ADMIN" })).id, true);
+    const inv = await inviteToOrganization(admin, org.id, { username: "sinv-invitee", role: "MEMBER" });
+    await db.user.update({ where: { id: admin.id }, data: { status: "SUSPENDED" } });
+
+    await expect(respondToInvitation(invitee, inv.id, true)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
+    expect(await db.organizationMember.count({ where: { organizationId: org.id, userId: invitee.id } })).toBe(0);
+  });
+
+  it("still lets the invitee decline, and accepts while the inviter keeps the right", async () => {
+    const owner = await createUser();
+    const admin = await createUser({ username: "kinv-admin" });
+    const a = await createUser({ username: "kinv-a" });
+    const b = await createUser({ username: "kinv-b" });
+    const org = await createOrganization(owner, { name: "Zeta", slug: "zeta-co", type: "COMPANY", tags: [] });
+    await respondToInvitation(admin, (await inviteToOrganization(owner, org.id, { username: "kinv-admin", role: "ADMIN" })).id, true);
+    const invA = await inviteToOrganization(admin, org.id, { username: "kinv-a", role: "MEMBER" });
+    const invB = await inviteToOrganization(admin, org.id, { username: "kinv-b", role: "EDITOR" });
+    await respondToInvitation(a, invA.id, true);
+    expect((await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: org.id, userId: a.id } } }))?.role).toBe("MEMBER");
+    await removeOrgMember(owner, org.id, admin.id);
+    await respondToInvitation(b, invB.id, false);
+    expect((await db.invitation.findUnique({ where: { id: invB.id } }))?.status).toBe("DECLINED");
   });
 });
