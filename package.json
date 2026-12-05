@@ -28,7 +28,10 @@
     "postinstall": "prisma generate",
     "perf:seed": "tsx scripts/perf/seed-large.ts",
     "perf:services": "tsx --conditions=react-server scripts/perf/measure-services.ts",
-    "perf:http": "tsx scripts/perf/measure-http.ts"
+    "perf:http": "tsx scripts/perf/measure-http.ts",
+    "perf:summary": "node scripts/perf/summarize.mjs",
+    "a11y:audit": "playwright test -c docs/audit/a11y/playwright.a11y.config.ts",
+    "a11y:summary": "node docs/audit/a11y/summarize.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1184.0",
