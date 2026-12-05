@@ -527,6 +527,7 @@ docs/                   architecture, phases, audit, security, operations and de
 - GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, unit and integration tests (including the storage contract tests against a MinIO container), the production build and the end-to-end suite on every push to `main` and on pull requests. Its `worker-image` job builds the worker and migrate images, migrates a throwaway Postgres with one and starts the other.
 - `.github/workflows/nightly.yml` runs the full accessibility sweep and the performance baseline every night and on demand (report only; not a pull request check).
 - `.github/workflows/security.yml` gates high and critical npm advisories (with a time-boxed allowlist), reviews new dependencies on pull requests, scans commits for secrets (gitleaks), runs CodeQL, scans the Docker images (web, worker, migrate) with Trivy and attaches SBOMs to each release. Dependabot opens weekly update PRs. Policy, allowlist and the install-scripts decision: [docs/security/supply-chain.md](docs/security/supply-chain.md).
+- CI and Security also run on `merge_group`, so a merge queue tests each pull request against the latest `main` before it lands. The checks to mark as required, and the intended branch protection, are listed in [CONTRIBUTING.md](CONTRIBUTING.md#required-checks).
 - `.github/workflows/deploy.yml` builds and pushes the images to GHCR after CI passes on `main`, then deploys them: over SSH to a VPS running Docker Compose (`deploy/docker-compose.prod.yml` with Caddy for HTTPS, `scripts/deploy/deploy.sh` migrates, health-checks and rolls back; [docs/deploy/vps.md](docs/deploy/vps.md)), and/or through a PaaS deploy hook. Its `deploy-blueprint` CI job renders the production compose file, validates the Caddyfile and runs shellcheck on the deploy scripts. See the [deploy and rollback runbook](docs/deploy.md).
 
 ---
@@ -535,6 +536,7 @@ docs/                   architecture, phases, audit, security, operations and de
 
 | Document | Contents |
 | --- | --- |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Setup, test databases, migration rules, pull request checklist, required checks |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design decisions |
 | [docs/deploy.md](docs/deploy.md) | Deploy pipeline, secrets, rollback and human checklist |
 | [docs/deploy/vps.md](docs/deploy/vps.md) | VPS with Docker Compose: provisioning Ubuntu 24.04, first deploy, backups, log retention, rollback |
