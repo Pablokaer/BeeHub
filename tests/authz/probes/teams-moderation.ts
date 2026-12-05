@@ -175,7 +175,9 @@ const invitations: ProbeTable = {
       // The inviting ADMIN is demoted before the invitee accepts.
       await db.organizationMember.update({ where: { organizationId_userId: { organizationId: L.org.id, userId: L.ADM.id } }, data: { role: "MEMBER" } });
       const outcome = await act(() => respondToInvitation(a, inv.id, true));
-      expect((await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: L.org.id, userId: a.id } } }))?.role).toBe("EDITOR");
+      // Refused and voided (F-02, #52): no membership is granted and the invitation can't be retried.
+      expect(await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: L.org.id, userId: a.id } } })).toBeNull();
+      expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
       return outcome;
     }),
   },
@@ -201,8 +203,9 @@ const invitations: ProbeTable = {
 
 const staffOrMember = (k: string) => who({}, k === "ADM" ? "ADMIN" : k);
 
-async function openReport(targetType: "POST" | "USER" | "PROJECT", targetId: string) {
-  const reporter = await mkUser();
+/** Files a report as a fresh member, or as a moderator for items members can't see (SEC-19). */
+async function openReport(targetType: "POST" | "USER" | "PROJECT", targetId: string, asStaff = false) {
+  const reporter = await mkUser(asStaff ? { role: "MODERATOR" } : {});
   return fileReport(reporter, { targetType, targetId, reason: "SPAM" });
 }
 
@@ -217,7 +220,7 @@ const moderation: ProbeTable = {
   },
   "MOD-02": {
     gate: { action: reportAction },
-    // Reporting the id of a private project the reporter can't see succeeds (existence oracle).
+    // Reporting the id of a private project the reporter can't see looks like a missing id (F-23, fixed).
     run: async (k) => {
       const a = await staffOrMember(k);
       const L = await mkProject({ visibility: "PRIVATE" });
@@ -248,7 +251,7 @@ const moderation: ProbeTable = {
       const postRemoved = (await db.post.findUniqueOrThrow({ where: { id: p.id } })).status === "REMOVED";
       const authorActive = (await db.user.findUniqueOrThrow({ where: { id: author.id } })).status === "ACTIVE";
       const L = await mkProject({ status: "ARCHIVED" });
-      await resolveReport(a, (await openReport("PROJECT", L.project.id)).id, "restore");
+      await resolveReport(a, (await openReport("PROJECT", L.project.id, true)).id, "restore");
       const reactivated = (await db.project.findUniqueOrThrow({ where: { id: L.project.id } })).status === "ACTIVE";
       return postRemoved && authorActive && reactivated ? "A" : "N";
     },
@@ -305,7 +308,9 @@ const uploadRequest = async () => {
   const form = new FormData();
   form.set("purpose", "post");
   form.set("file", await png());
-  return uploadRoute(new NextRequest("http://localhost/api/uploads", { method: "POST", body: form, headers: { origin: "http://localhost", host: "localhost" } }));
+  // assertSameOrigin accepts only the APP_URL origin (SEC-15).
+  const origin = new URL(env().APP_URL).origin;
+  return uploadRoute(new NextRequest(`${origin}/api/uploads`, { method: "POST", body: form, headers: { origin, host: new URL(origin).host } }));
 };
 
 const media: ProbeTable = {
