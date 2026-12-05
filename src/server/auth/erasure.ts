@@ -113,6 +113,10 @@ export async function eraseTraces(tx: Tx, user: { id: string; email: string }) {
   await tx.$executeRaw`
     UPDATE "Report" SET evidence = NULL
     WHERE evidence IS NOT NULL AND (evidence->>'authorId' = ${userId} OR ("targetType" = 'USER' AND "targetId" = ${userId}))`;
+  // A private message they received keeps its evidence (it is the sender's content) but no longer names them.
+  await tx.$executeRaw`
+    UPDATE "Report" SET evidence = evidence - 'recipientId' - 'recipientUsername'
+    WHERE evidence IS NOT NULL AND evidence->>'recipientId' = ${userId}`;
 
   // Exact keys only: a substring match would also reset the counters of other accounts
   // (deleting b@x.test must not touch ab@x.test).

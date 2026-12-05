@@ -3,7 +3,7 @@ import type { ReportReason, ReportStatus, ReportTarget, SiteRole } from "@/gener
 import { reportReasonLabels } from "@/lib/constants";
 import { db } from "./db";
 import { audit } from "./audit";
-import { captureEvidence, captureMissingEvidence, readEvidence } from "./moderation-evidence";
+import { captureEvidence, captureMissingEvidence, privateMessageTitle, readEvidence } from "./moderation-evidence";
 import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
 import { hasRecentTwoFactor, isStaff, type Actor, type RequestContext } from "./auth/types";
@@ -63,10 +63,16 @@ async function targetExists(actor: Actor, type: ReportTarget, id: string) {
   }
 }
 
+/** A participant may report the messages they received, not their own (checked once existence is settled). */
+async function isOwnMessage(actor: Actor, id: string) {
+  return (await db.message.count({ where: { id, senderId: actor.id } })) > 0;
+}
+
 export async function fileReport(actor: Actor, input: { targetType: ReportTarget; targetId: string; reason: ReportReason; details?: string }) {
   await rateLimit("report", actor.id);
   if (!(await targetExists(actor, input.targetType, input.targetId))) throw new NotFoundError("We couldn't find what you're reporting.");
   if (input.targetType === "USER" && input.targetId === actor.id) throw new ValidationError("You can't report yourself.");
+  if (input.targetType === "MESSAGE" && (await isOwnMessage(actor, input.targetId))) throw new ValidationError("You can't report your own message.");
   const open = await db.report.findFirst({ where: { reporterId: actor.id, targetType: input.targetType, targetId: input.targetId, status: "OPEN" } });
   if (open) throw new ConflictError("You've already reported this. Our moderators will review it.");
   // Staff-only copy of the content as reported, kept as evidence after it changes or is removed (MOD-02).
@@ -119,8 +125,21 @@ async function previews(type: ReportTarget, ids: string[]): Promise<Map<string, 
       return byId(ids, rows, (o, id) => ({ title: o?.title ?? "Deleted opportunity", body: o?.description?.slice(0, 400) ?? null, href: `/opportunities/${id}`, status: o?.status ?? "DELETED" }));
     }
     case "MESSAGE": {
-      const rows = await db.message.findMany({ where, select: { id: true, body: true, sender: { select: { username: true } } } });
-      return byId(ids, rows, (m) => ({ title: `Message from @${m?.sender.username ?? "unknown"}`, body: m?.body ?? null, href: null, status: m ? "PUBLISHED" : "DELETED" }));
+      // Private messages have no page a moderator could open: the preview carries the context instead
+      // (who wrote to whom, and when). A removed message is shown from the report's evidence (MOD-02).
+      const rows = await db.message.findMany({
+        where,
+        select: {
+          id: true, body: true, createdAt: true, senderId: true,
+          sender: { select: { username: true } },
+          conversation: { select: { participants: { select: { userId: true, user: { select: { username: true } } } } } },
+        },
+      });
+      return byId(ids, rows, (m) => {
+        if (!m) return { title: "Deleted message", body: null, href: null, status: "DELETED" };
+        const to = m.conversation.participants.find((p) => p.userId !== m.senderId)?.user.username;
+        return { title: privateMessageTitle(m.sender.username, to, m.createdAt), body: m.body, href: null, status: "PUBLISHED" };
+      });
     }
   }
 }
@@ -147,7 +166,10 @@ export async function listReports(actor: Actor, status: ReportStatus = "OPEN") {
     const target = loaded.get(r.targetType)!.get(r.targetId)!;
     const evidence = readEvidence(r.evidence);
     // Content that is gone (deleted, erased or a removed message) is shown from the report's evidence.
-    if (target.status === "DELETED" && evidence) return { ...r, evidence, target: { ...target, title: evidence.title ?? target.title, body: evidence.body, fromEvidence: true } };
+    if (target.status === "DELETED" && evidence) {
+      const title = r.targetType === "MESSAGE" ? privateMessageTitle(evidence.authorUsername, evidence.recipientUsername, evidence.contentCreatedAt) : evidence.title ?? target.title;
+      return { ...r, evidence, target: { ...target, title, body: evidence.body, fromEvidence: true } };
+    }
     return { ...r, evidence, target: { ...target, fromEvidence: false } };
   });
 }

@@ -65,6 +65,26 @@ describe("moderation evidence (MOD-02)", () => {
     expect(rows).toEqual([{ evidence: null }, { evidence: null }]);
   });
 
+  it("keeps a reported message's evidence when its recipient is erased, without naming them", async () => {
+    const sender = await createUser();
+    const reporter = await createUser();
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
+    const conv = await startConversation(sender, reporter.id);
+    const msg = await sendMessage(sender, conv, "unsolicited ad");
+    const r = await fileReport(reporter, { targetType: "MESSAGE", targetId: msg.id, reason: "SPAM" });
+    expect(readEvidence(r.evidence)).toMatchObject({ recipientId: reporter.id, recipientUsername: reporter.username });
+    await resolveReport(mod, r.id, "remove_content");
+
+    const { scheduledFor } = await requestAccountDeletion(reporter, "correct horse battery");
+    expect(await eraseDueAccounts(new Date(scheduledFor.getTime() + 1))).toEqual({ erased: 1 });
+    const kept = readEvidence((await db.report.findUniqueOrThrow({ where: { id: r.id } })).evidence);
+    expect(kept).toMatchObject({ authorId: sender.id, body: "unsolicited ad" });
+    expect(kept).not.toHaveProperty("recipientId");
+    expect(kept).not.toHaveProperty("recipientUsername");
+    const [resolved] = await listReports(mod, "ACTIONED");
+    expect(resolved!.target.title).toMatch(new RegExp(`^Private message from @${sender.username} to a deleted member, sent `));
+  });
+
   it("shows live content while it exists, and caps long bodies", async () => {
     const author = await createUser();
     const reporter = await createUser();
