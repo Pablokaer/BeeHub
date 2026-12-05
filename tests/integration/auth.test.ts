@@ -41,7 +41,7 @@ describe("authentication", () => {
   beforeEach(resetDb);
 
   it("signs up with a profile, a handle and a verification email", async () => {
-    const u = await signup({ displayName: "Ana Silva", username: "ana", email: "Ana@Example.test", password: "correct horse battery" });
+    const u = (await signup({ displayName: "Ana Silva", username: "ana", email: "Ana@Example.test", password: "correct horse battery" }))!;
     const profile = await db.profile.findUnique({ where: { userId: u.id } });
     expect(profile?.displayName).toBe("Ana Silva");
     expect(await db.handle.findUnique({ where: { handle: "ana" } })).toMatchObject({ userId: u.id });
@@ -57,9 +57,9 @@ describe("authentication", () => {
   });
 
   it("generates a unique username from the name when none is chosen", async () => {
-    const a = await signup({ displayName: "Ana Silva", email: "ana1@example.test", password: "correct horse battery" });
-    const b = await signup({ displayName: "Ana Silva", email: "ana2@example.test", password: "correct horse battery" });
-    const c = await signup({ displayName: "李明", email: "li@example.test", password: "correct horse battery" });
+    const a = (await signup({ displayName: "Ana Silva", email: "ana1@example.test", password: "correct horse battery" }))!;
+    const b = (await signup({ displayName: "Ana Silva", email: "ana2@example.test", password: "correct horse battery" }))!;
+    const c = (await signup({ displayName: "李明", email: "li@example.test", password: "correct horse battery" }))!;
     expect(a.username).toBe("ana-silva");
     expect(b.username).toMatch(/^ana-silva-\d{4}$/);
     expect(c.username).toMatch(/^member-\d{4}$/);
@@ -68,10 +68,37 @@ describe("authentication", () => {
     expect(c.username).not.toContain("li");
   });
 
-  it("rejects duplicate emails (case-insensitive) and taken handles", async () => {
+  it("rejects taken handles", async () => {
     await signup({ displayName: "Ana", username: "ana", email: "ana@example.test", password: "correct horse battery" });
-    await expect(signup({ displayName: "Ana 2", username: "ana2", email: "ANA@example.test", password: "correct horse battery" })).rejects.toMatchObject({ fieldErrors: { email: expect.any(String) } });
     await expect(signup({ displayName: "Ana 3", username: "ana", email: "ana3@example.test", password: "correct horse battery" })).rejects.toMatchObject({ fieldErrors: { username: expect.any(String) } });
+  });
+
+  it("never reveals a registered email at signup and tells its holder instead", async () => {
+    const ana = (await signup({ displayName: "Ana", username: "ana", email: "ana@example.test", password: "correct horse battery" }))!;
+    // Same outcome as a new address (no error), but no account is created and nothing changes.
+    await expect(signup({ displayName: "Mallory", email: "ANA@example.test", password: "another password!!" }, { ip: "2.2.2.2" })).resolves.toBeNull();
+    expect(await db.user.count()).toBe(1);
+    expect(await db.user.findUniqueOrThrow({ where: { id: ana.id } })).toMatchObject({ passwordHash: ana.passwordHash, emailVerifiedAt: null });
+    expect(await db.emailOutbox.count({ where: { to: "ana@example.test", kind: "verify-email" } })).toBe(1);
+
+    const notice = await sentMail({ where: { to: "ana@example.test", kind: "signup-attempt" } });
+    expect(notice).toMatchObject({ userId: ana.id, status: "LOGGED" });
+    expect(notice.subject).toMatch(/tried to sign up/);
+    expect(notice.text).toContain("Hi Ana,");
+    expect(notice.text).toContain("/forgot-password");
+    expect(notice.text).not.toMatch(/token=/);
+    expect(await db.auditLog.findFirst({ where: { action: "auth.signup_existing_email", entityId: ana.id } })).toMatchObject({ actorId: null, ip: "2.2.2.2" });
+  });
+
+  it("sends the signup-attempt notice at most once an hour", async () => {
+    const u = await createUser();
+    for (let i = 0; i < 3; i++) await expect(signup({ displayName: "Again", email: u.email, password: "correct horse battery" }, { ip: `3.3.3.${i}` })).resolves.toBeNull();
+    await drainJobs();
+    expect(await db.emailOutbox.count({ where: { to: u.email, kind: "signup-attempt" } })).toBe(1);
+    // After the window, a new attempt is reported again.
+    await db.emailOutbox.updateMany({ where: { kind: "signup-attempt" }, data: { createdAt: new Date(Date.now() - 2 * 3600 * 1000) } });
+    await signup({ displayName: "Again", email: u.email, password: "correct horse battery" }, { ip: "3.3.3.9" });
+    expect(await db.emailOutbox.count({ where: { to: u.email, kind: "signup-attempt" } })).toBe(2);
   });
 
   it("logs in, resolves sessions and rejects wrong passwords", async () => {
@@ -460,8 +487,8 @@ describe("email change (SEC-11)", () => {
     const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
     await confirmEmailChange(tokenFrom(confirm.text));
     // The hijacker tries to take the old address: signup answers as for any registered address.
-    const err = await signup({ displayName: "Squatter", username: "squatter", email: u.email, password: PASSWORD }, { ip: "10.8.8.8" }).catch((e: unknown) => e);
-    expect(err).toMatchObject({ message: "Please check the highlighted fields.", fieldErrors: { email: "An account with this email already exists" } });
+    await expect(signup({ displayName: "Squatter", username: "squatter", email: u.email, password: PASSWORD }, { ip: "10.8.8.8" })).resolves.toBeNull();
+    expect(await db.user.count({ where: { email: u.email } })).toBe(0);
     // Nor can another account move to it.
     await changeEmail(bystander, u.email, PASSWORD);
     await drainJobs();

@@ -9,6 +9,7 @@ With `NODE_ENV=production` (the Docker image sets it), the app server and the wo
 | Check | Rule |
 | --- | --- |
 | `APP_URL` | Must be `https://`. Plain `http://` is accepted only for `localhost`, `127.0.0.1` and `[::1]` (the local Compose stack and the e2e suite). Session cookies are `Secure` in production and links in emails must not travel in clear. |
+| `ALLOWED_ORIGINS` | Optional extra origins for the CSRF origin check (preview deployments). Each must be `https://`, with the same loopback exception as `APP_URL`. |
 | `CRON_SECRET`, `EMAIL_WEBHOOK_SECRET`, `METRICS_TOKEN` | Optional: empty disables the endpoint. When set: at least 32 characters, and not a placeholder (`change-me`, `your-...`, `example`, `secret`, a repeated character, ...). |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Optional. When set: base64 for a 16, 24 or 32-byte AES key, not a placeholder. |
 | `TWO_FACTOR_ENCRYPTION_KEY` | **Required.** 32 bytes as base64 or 64 hex characters (`openssl rand -base64 32`), not a placeholder: a repeated value or base64 of readable text is refused. Keep it stable: changing it makes existing two-factor enrolments unreadable. |

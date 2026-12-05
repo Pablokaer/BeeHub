@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { account, newUserPage, signUpAndVerify, uid, L, T } from "./helpers";
+import { account, newUserPage, query, signUpAndVerify, submitSignup, uid, L, T } from "./helpers";
 
 test("signed-out visitors are sent to sign in for member pages", async ({ page }) => {
   await page.goto("/feed");
@@ -35,6 +35,23 @@ test("public pages work signed out and private projects stay private", async ({ 
   await page.goto(`/projects/${slug}/manage`);
   await expect(page.getByRole("heading", { name: "This page isn't available" })).toBeVisible();
   expect(await page.content()).not.toContain("never leak publicly");
+});
+
+test("signup does not reveal whether an email is registered", async ({ page, browser }) => {
+  const holder = account("enum", "Erin Enum");
+  await signUpAndVerify(await newUserPage(browser), holder);
+  const fresh = account("enumnew", "Nico New");
+  await submitSignup(page, fresh);
+  const newAnswer = await page.getByRole("status").filter({ hasText: "Check your inbox" }).innerText();
+  await submitSignup(page, { name: "Someone Else", email: holder.email, password: "another long password" });
+  const takenAnswer = await page.getByRole("status").filter({ hasText: "Check your inbox" }).innerText();
+  expect(takenAnswer.replace(holder.email, "<email>")).toBe(newAnswer.replace(fresh.email, "<email>"));
+  await expect(T(page, /already exists|already in use/)).toBeHidden();
+  // Neither signup signed anyone in, and the holder got an email instead of a second account.
+  await page.goto("/feed");
+  await expect(page).toHaveURL(/\/login/);
+  expect(await query(`SELECT 1 FROM "User" WHERE email = $1`, [holder.email])).toHaveLength(1);
+  expect(await query(`SELECT 1 FROM "EmailOutbox" WHERE "to" = $1 AND kind = 'signup-attempt'`, [holder.email])).toHaveLength(1);
 });
 
 test("cross-site uploads are rejected", async ({ request }) => {

@@ -73,6 +73,12 @@ function usernameCandidate(base: string, attempt: number) {
   return bare ? base : `${base}-${randomInt(1000, 10000)}`;
 }
 
+/**
+ * Creates the account and queues its verification email, and returns the user. Never reveals whether
+ * the address is registered: for a taken address it returns null after emailing the account holder
+ * instead, so callers must give the same response either way. Both paths hash the password and write
+ * an outbox email, so their timing stays alike.
+ */
 export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
   // Without a trusted client address, fall back to a much larger site-wide budget.
   if (ctx.ip) await rateLimit("signup", ctx.ip);
@@ -81,12 +87,14 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
   await assertPasswordNotBreached(raw.password);
   const email = raw.email.trim().toLowerCase();
   const chosen = raw.username?.trim().toLowerCase();
+  const passwordHash = await hashPassword(raw.password);
   const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
-  // A reserved address gets the same answer as a registered one.
-  if (existing || (await isEmailReserved(db, email))) throw new ValidationError("Please check the highlighted fields.", { email: "An account with this email already exists" });
+  if (existing) return notifySignupAttempt(existing.id, email, ctx);
+  // A reserved address (an account's previous email, still revertible) gets the same answer. Its former
+  // holder already has the revert link, so no further email is sent.
+  if (await isEmailReserved(db, email)) return null;
   if (chosen) await assertHandleAvailable(chosen, "username");
 
-  const passwordHash = await hashPassword(raw.password);
   const base = usernameBase(raw.displayName);
   for (let attempt = 0; attempt < (chosen ? 1 : USERNAME_ATTEMPTS); attempt++) {
     const username = chosen ?? usernameCandidate(base, attempt);
@@ -117,14 +125,39 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
       return user;
     } catch (e) {
       if (!isUniqueViolation(e)) throw e;
-      // Lost a race: on the email, report it; on the handle, try the next candidate.
-      if (await db.user.findUnique({ where: { email }, select: { id: true } })) {
-        throw new ValidationError("Please check the highlighted fields.", { email: "An account with this email already exists" });
-      }
+      // Lost a race: on the email, treat it as a taken address; on the handle, try the next candidate.
+      const taken = await db.user.findUnique({ where: { email }, select: { id: true } });
+      if (taken) return notifySignupAttempt(taken.id, email, ctx);
       if (chosen) throw new ValidationError("Please check the highlighted fields.", { username: "That username is taken" });
     }
   }
   throw new ConflictError("We couldn't create your account right now. Please try again.");
+}
+
+/** At most one "someone tried to sign up with your address" email per account in this window. */
+const SIGNUP_ATTEMPT_NOTICE_MS = 60 * 60 * 1000;
+
+/** Emails the holder of a taken address that someone tried to sign up with it. Returns null for signup(). */
+async function notifySignupAttempt(userId: string, email: string, ctx: RequestContext): Promise<null> {
+  const queued = await db.$transaction(async (tx) => {
+    await lockCredentials(tx, userId);
+    const recent = await tx.emailOutbox.findFirst({
+      where: { userId, kind: "signup-attempt", createdAt: { gt: new Date(Date.now() - SIGNUP_ATTEMPT_NOTICE_MS) } },
+      select: { id: true },
+    });
+    if (recent) return false;
+    await queueEmail(tx, { kind: "signup-attempt", to: email, userId });
+    return true;
+  });
+  await audit({ action: "auth.signup_existing_email", entityType: "User", entityId: userId, metadata: { emailHash: sha256(email) }, ip: ctx.ip });
+  if (queued) await flushInlineJobs();
+  return null;
+}
+
+/** Whether the account has never signed in, i.e. it is confirming the address it signed up with. */
+export async function isNewAccount(userId: string) {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { lastLoginAt: true } });
+  return !!user && !user.lastLoginAt;
 }
 
 // ───────────── Login / sessions ─────────────

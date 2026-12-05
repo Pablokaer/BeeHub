@@ -101,6 +101,17 @@ export function appUrlProblem(appUrl: string): string | null {
   return `APP_URL must use https in production (got ${url.origin}); session cookies are Secure and links in emails must not be sent in clear`;
 }
 
+/** Why an ALLOWED_ORIGINS entry is unsafe in production, or null: like APP_URL, https only (http on loopback). */
+export function allowedOriginsProblem(origins: readonly string[]): string | null {
+  for (const origin of origins) {
+    const url = new URL(origin);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))) {
+      return `ALLOWED_ORIGINS must use https in production (got ${url.origin}); the CSRF check would trust a page served in clear`;
+    }
+  }
+  return null;
+}
+
 /** The first production problem with the public URL, the secrets and the security switches in `source`, or null. */
 export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: string): string | null {
   return (

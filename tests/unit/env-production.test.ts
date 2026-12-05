@@ -45,6 +45,14 @@ describe("production configuration", () => {
     expect(() => parseEnv(make({ APP_URL: undefined }))).not.toThrow(); // default http://localhost:3000 is loopback
   });
 
+  it("refuses an http ALLOWED_ORIGINS entry but accepts https and loopback", () => {
+    expect(() => parseEnv(make({ ALLOWED_ORIGINS: "https://pr-7.preview.beehub.app,http://pr-8.preview.beehub.app" }))).toThrow(/ALLOWED_ORIGINS must use https/);
+    expect(parseEnv(make({ ALLOWED_ORIGINS: "https://pr-7.preview.beehub.app,http://localhost:3001" })).ALLOWED_ORIGINS).toEqual([
+      "https://pr-7.preview.beehub.app",
+      "http://localhost:3001",
+    ]);
+  });
+
   it.each(["http://localhost:3000", "http://127.0.0.1:3100", "http://[::1]:3000", "https://beehub.app"])("allows %s", (url) => {
     expect(appUrlProblem(url)).toBeNull();
   });
