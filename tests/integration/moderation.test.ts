@@ -19,7 +19,7 @@ import { fileAppeal, fileSuspensionAppeal, isAppealTokenValid, listAppeals, reso
 import { configurableNotificationTypes } from "@/lib/constants";
 import type { ReportTarget } from "@/generated/prisma/enums";
 import type { Actor } from "@/server/auth/types";
-import { createUser, resetDb, viewerOf, withRecentTwoFactor, type TestUser } from "../helpers";
+import { createUser, drainJobs, resetDb, viewerOf, withRecentTwoFactor, type TestUser } from "../helpers";
 
 const post = (body: string) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [] });
 
@@ -176,10 +176,13 @@ async function reportedUser(target: TestUser, reporter: TestUser) {
   return fileReport(reporter, { targetType: "USER", targetId: target.id, reason: "HARASSMENT" });
 }
 
-/** The appeal token travels only in the suspension email (bodies are kept outside production). */
+/** The appeal token travels only in the suspension email, rendered by the `send-email` job (bodies are kept outside production). */
 async function appealTokenFor(user: TestUser) {
+  await drainJobs();
   const mail = await db.emailOutbox.findFirstOrThrow({ where: { to: user.email, kind: "suspension-notice" }, orderBy: { createdAt: "desc" } });
-  return /\/appeal\?token=([^\s]+)/.exec(mail.text)![1];
+  const m = /\/appeal\?token=([^\s]+)/.exec(mail.text);
+  if (!m) throw new Error("no appeal link in the suspension email");
+  return decodeURIComponent(m[1]!);
 }
 
 describe("MOD-01: moderation actions match the target", () => {
