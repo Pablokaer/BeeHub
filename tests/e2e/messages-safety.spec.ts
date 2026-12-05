@@ -19,7 +19,7 @@ test("a member reports a message and blocks the sender from the thread; a modera
   await page.waitForURL(/\/messages\/[a-z0-9]+$/);
   const thread = new URL(page.url()).pathname;
   await L(page, "Message", { exact: true }).fill(spam);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(T(page, spam)).toBeVisible();
   // The sender gets no report button on their own message.
   await expect(page.getByRole("button", { name: /^Report message from/ })).toHaveCount(0);
