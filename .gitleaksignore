@@ -1,3 +1,4 @@
 30b078631c67c4ef9fb399d199cad892bd1cefe1:docker-compose.yml:generic-api-key:18
 30b078631c67c4ef9fb399d199cad892bd1cefe1:playwright.config.ts:generic-api-key:38
 5fd4f07fff5a70db09c58a9d086116a6e32969f3:tests/unit/storage-local.test.ts:generic-api-key:127
+baeb254ffaf97109bab5022c0b743b6124db3f1a:tests/unit/contact.test.ts:generic-api-key:12

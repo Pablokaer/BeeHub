@@ -16,8 +16,8 @@ describe("authorization matrix data", () => {
   it("has every row of §1–§19 with unique ids", () => {
     const ids = MATRIX.map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(214);
-    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBe(1219);
+    expect(ids.length).toBe(220);
+    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBe(1241);
   });
 
   it("links every referenced finding to a tracking issue", () => {

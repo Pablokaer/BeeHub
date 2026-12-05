@@ -9,7 +9,8 @@ const prod = {
   DATABASE_URL: "postgresql://x",
   NODE_ENV: "production",
   TRUSTED_PROXY_HOPS: "0",
-  TWO_FACTOR_ENCRYPTION_KEY: "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0",
+  // Fake test key, built at run time: 32 non-text bytes, so the production check accepts it.
+  TWO_FACTOR_ENCRYPTION_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 13 + 7) % 256)).toString("base64"),
   SMTP_URL: "smtps://u:p@smtp.provider.net:465",
   MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>",
 };
@@ -89,7 +90,9 @@ describe("account recovery form", () => {
 
   it("needs something to recover, the identity confirmation and a code", () => {
     expect(accountRecoverySchema.safeParse(base).success).toBe(false);
-    expect(accountRecoverySchema.parse({ ...base, resetTwoFactor: "on" })).toMatchObject({ resetTwoFactor: true, newEmail: undefined });
+    const twoFactor = accountRecoverySchema.parse({ ...base, resetTwoFactor: "on" });
+    expect(twoFactor.resetTwoFactor).toBe(true);
+    expect(twoFactor.newEmail).toBeUndefined();
     expect(accountRecoverySchema.parse({ ...base, newEmail: "New@Example.test" })).toMatchObject({ resetTwoFactor: false, newEmail: "new@example.test" });
     expect(accountRecoverySchema.safeParse({ ...base, resetTwoFactor: "on", identityVerified: "" }).success).toBe(false);
     expect(accountRecoverySchema.safeParse({ ...base, resetTwoFactor: "on", code: "" }).success).toBe(false);
