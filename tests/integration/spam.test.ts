@@ -8,7 +8,7 @@ import {
   AUTO_REPORT_PREFIX, CONTENT_CAPS, SPAM_REPORT_THRESHOLD, accountTrust, contentHash, contentSignals, spamScore,
 } from "@/server/security/spam";
 import { RATE_RULES } from "@/server/security/rate-limit";
-import { createUser, resetDb, type TestUser } from "../helpers";
+import { createUser, resetDb, withRecentTwoFactor, type TestUser } from "../helpers";
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
 const links = (n: number) => Array.from({ length: n }, (_, i) => `https://example.com/page-${i}`).join(" ");
@@ -159,7 +159,7 @@ describe("spam score and automatic reports", () => {
 
   it("files one automatic SPAM report for a suspicious post and leaves ordinary posts alone", async () => {
     const author = await established(await createUser());
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     await createPost(author, post("Just a normal update about my week"));
     expect(await db.report.count()).toBe(0);
 
