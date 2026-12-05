@@ -15,7 +15,7 @@ import { AUDIT_LOG_IP_RETENTION_DAYS, RESOLVED_REPORT_RETENTION_DAYS, clearAudit
 import { purgeExpiredAuth } from "@/server/auth/purge";
 import { getPublicProfile } from "@/server/profiles";
 import { setUserSuspended } from "@/server/moderation";
-import { PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal";
+import { MINIMUM_AGE, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal";
 import { createUser, drainJobs, resetDb, withRecentTwoFactor } from "../helpers";
 
 const DAY = 86_400_000;
@@ -40,6 +40,9 @@ describe("terms acceptance records", () => {
     expect(row).toMatchObject({ termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION });
     expect(row.termsAcceptedAt!.getTime()).toBeGreaterThanOrEqual(before - 1000);
     expect(row.privacyAcceptedAt!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    // The age attestation is recorded with the acceptance, with the minimum age it was given for.
+    expect(row.ageConfirmedAt).toEqual(row.termsAcceptedAt);
+    expect(row.ageConfirmedMinimum).toBe(MINIMUM_AGE);
     expect(await needsTermsAcceptance(u.id)).toBe(false);
   });
 
@@ -130,7 +133,7 @@ describe("account deletion grace period", () => {
     expect(await eraseDueAccounts(new Date(scheduledFor.getTime() + 1))).toEqual({ erased: 1 });
 
     const row = await db.user.findUniqueOrThrow({ where: { id: u.id }, include: { profile: true } });
-    expect(row).toMatchObject({ status: "DELETED", passwordHash: null, deletionScheduledFor: null, termsVersion: null, privacyVersion: null, profile: null });
+    expect(row).toMatchObject({ status: "DELETED", passwordHash: null, deletionScheduledFor: null, termsVersion: null, privacyVersion: null, ageConfirmedAt: null, ageConfirmedMinimum: null, profile: null });
     expect(row.email).not.toContain("ines");
     expect(await db.post.count({ where: { authorId: u.id } })).toBe(0);
     expect(await db.handle.findUnique({ where: { handle: "ines" } })).toBeNull();

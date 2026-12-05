@@ -344,12 +344,12 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | PSH-01 | Request (target ACTIVE and PUBLIC) | 401 | D | A (UNV: V) | D | — | — | `actions/teams.ts:220`; `src/server/partnerships.ts:46-51` |
 | PSH-02 | Request targeting a PRIVATE / ARCHIVED / REMOVED entity | 401 | D | N | D | — | — | `partnerships.ts:51` |
-| PSH-03 | Request **from** a PRIVATE project | 401 | N | A* (name sent to B admins) | D | — | — | `partnerships.ts:49-51,88-90` — F-18 |
+| PSH-03 | Request **from** a PRIVATE project (refused, no notification) | 401 | N | D | D | — | — | `partnerships.ts (requestPartnership)` — F-18 resolved |
 | PSH-04 | Mirror request while one is pending (auto-accept) | — | — | — | — | A | D | `partnerships.ts:57-62` |
 | PSH-05 | Accept / decline | 401 | D | D | D | A (UNV: A) | D | `actions/teams.ts:232`; `partnerships.ts:103-107` |
 | PSH-06 | Cancel pending request | 401 | D | A | D | D | D | `partnerships.ts:124-127` |
 | PSH-07 | End active partnership | 401 | N | A | N | A | N | `partnerships.ts:131-137` |
-| PSH-08 | Re-request after decline (no cooldown, no rate limit) | — | — | A* | — | — | — | `partnerships.ts:64-77` — F-18 |
+| PSH-08 | Re-request within 14 days of a decline (cooldown; requests also limited to 20/day per member) | — | — | D | — | — | — | `partnerships.ts (requestPartnership, PARTNERSHIP_RE_REQUEST_COOLDOWN_DAYS)`, `security/rate-limit.ts (partnershipRequest)` — F-18 resolved |
 | PSH-09 | Public partner lists hide private/inactive other side | A | A | A | A | A | A | `partnerships.ts:171-176` |
 
 ## 15. Invitation (`INV`)
@@ -382,6 +382,9 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | MOD-10 | Restore a DEACTIVATED (self-deactivated) user | — | — | A* | A* | `moderation.ts:138` — F-16 |
 | MOD-11 | View audit log (all actors, IPs, metadata) | 401 | D / N | A | A | `moderation.ts:144-146`; `moderation/page.tsx:34` — F-16 (confirm intent) |
 | MOD-12 | Staff see REMOVED posts, private projects, drafts | — | — | A | A | `posts.ts:236`; `projects.ts:114`; `opportunities.ts:191`; `authz.ts:76` |
+| MOD-13 | Open `/moderation/staff`, list moderators and admins | 401 | N | N | A | `src/app/(app)/moderation/staff/page.tsx` (`requireStaffPage`, then ADMIN only); `staff.ts (listStaff)` |
+| MOD-14 | Grant or withdraw MODERATOR / ADMIN by username (not one's own role; appointees must be ACTIVE and verified) | 401 | D | D | A | `actions/staff.ts (changeStaffRoleAction)`; `staff.ts (changeStaffRole)` → `moderation.ts (setSiteRole)`: audited, revokes the member's sessions |
+| MOD-15 | Bootstrap the first ADMIN (`npm run admin:bootstrap -- <email>`; CLI only, refused once any ADMIN exists) | — | — | — | — | `scripts/admin/bootstrap.ts`; `staff.ts (bootstrapFirstAdmin)`; covered by `tests/integration/staff.test.ts` |
 
 ## 17. MediaAsset (`MED`)
 
@@ -455,7 +458,7 @@ Side A = requester entity, side B = target entity. `x-ADM` = ADMIN+ of that side
 | Feed | Excluded | `feed.ts` via `visiblePostWhere` |
 | Mentions autocomplete / mention resolution | Excluded | `api/mentions/route.ts:26`; `handles.ts:37` |
 | Notifications | No ENTITY_UPDATE to followers; MENTION notifications carry no excerpt | `posts.ts (createPost)` (F-20 fixed, SEC-08) |
-| Partnership request from a private project | **Leak**: name in notification | `partnerships.ts:88-90` (F-18) |
+| Partnership request from a private project | Refused before any notification | `partnerships.ts (requestPartnership)` (F-18 resolved) |
 | Opportunity detail | 404 | `opportunities.ts:193` |
 | Opportunity listings, search, recommendations | Excluded | `opportunity-visibility.ts:13` |
 | Apply | 404 | `applications.ts:37` |
@@ -607,6 +610,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: reuse `safeNext`, or look up `href` from the notification row instead of the form.
 
 ### F-18 (P3) Partnership requests: private sender leaks, no throttling
+- **Resolved** (#174, checked by `tests/authz` PSH-03/PSH-08 and `tests/integration/rate-limits.test.ts`): a PRIVATE project can no longer ask for a partnership (`ValidationError`, nothing is sent); a side whose request was declined waits 14 days before asking the same team again (`PARTNERSHIP_RE_REQUEST_COOLDOWN_DAYS`, as for connections); requests are limited to 20 a day per member (`partnershipRequest`). Canceled and ended partnerships have no cooldown (the requester canceled, or either side ended it), but stay under the daily limit.
 - Location: `src/server/partnerships.ts:49-51` validates only the target's visibility; the sender's name goes into the notification text at `:88-90` even when the sender is a PRIVATE project (the receiving manage page then hides the row, `:171-176`, so it can't be answered). There is no `rateLimit` and no cooldown after DECLINED/CANCELED/ENDED (`:64-77`, unlike connections `graph.ts:65-69`).
 - Fix: require the sender to be PUBLIC (or hide its name); add a rate limit and cooldown.
 

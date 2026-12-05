@@ -18,6 +18,7 @@ import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-v
 import { notify } from "./notifications";
 import { assertVerified } from "./auth/verified";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
+import { rateLimit } from "./security/rate-limit";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -139,6 +140,7 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
       { projectId: owner.kind === "project" ? owner.projectId : null, organizationId: owner.kind === "org" ? owner.organizationId : null },
       ", or save this as a draft",
     );
+    await rateLimit("opportunityPublish", actor.id);
   }
   if (input.deadline && input.deadline < new Date(Date.now() - 86400000)) throw new ValidationError(undefined, { deadline: "The deadline must be in the future" });
 
@@ -196,6 +198,7 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
   if (publishNow) {
     assertVerified(actor);
     await assertOwnersCanPublish(o);
+    await rateLimit("opportunityPublish", actor.id);
   }
   const tagUsage = new TagUsageChanges();
   await db.$transaction(async (tx) => {
@@ -231,6 +234,7 @@ export async function setOpportunityStatus(actor: Actor, opportunityId: string, 
     await assertOwnersCanPublish(o);
   }
   const firstPublish = o.status === "DRAFT" && status === "OPEN";
+  if (firstPublish) await rateLimit("opportunityPublish", actor.id);
   await db.$transaction(async (tx) => {
     await tx.opportunity.update({
       where: { id: opportunityId },

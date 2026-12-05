@@ -4,7 +4,7 @@ import { createProject, getProjectPage, updateProject, suggestComplementaryProje
 import { createOrganization } from "@/server/organizations";
 import { createOpportunity, getOpportunity, setOpportunityStatus } from "@/server/opportunities";
 import { applyToOpportunity, listReceivedApplications, listSentApplications, updateApplicationStatus, withdrawApplication } from "@/server/applications";
-import { quickSearch, searchOpportunities, searchOrganizations, searchPeople, searchProjects } from "@/server/search";
+import { quickSearch, searchOpportunities, searchOrganizations, searchPeople, searchPosts, searchProjects } from "@/server/search";
 import { PAGE_SIZE } from "@/lib/constants";
 import { recommendCandidates, recommendOpportunities } from "@/server/matching";
 import { inviteToProject, respondToInvitation } from "@/server/invitations";
@@ -266,9 +266,12 @@ describe("search pagination without COUNT", () => {
     expect(first).not.toHaveProperty("total");
     expect(first.items).toHaveLength(PAGE_SIZE);
     expect(first.hasMore).toBe(true);
-    const second = await searchOrganizations({ q: "paged", page: 2 });
+    expect(first.nextCursor).toEqual(expect.any(String));
+    const second = await searchOrganizations({ q: "paged", cursor: first.nextCursor! });
     expect(second.items.map((o) => o.slug)).toEqual(["paged-org-0"]);
+    expect(second.page).toBe(2);
     expect(second.hasMore).toBe(false);
+    expect(second.nextCursor).toBeNull();
     // An exactly full last page has no next page.
     await db.organization.delete({ where: { slug: "paged-org-0" } });
     expect((await searchOrganizations({ q: "paged" })).hasMore).toBe(false);
@@ -289,5 +292,127 @@ describe("search pagination without COUNT", () => {
     await quickSearch(null, "anything");
     expect([spy, users, projects, opps, posts].map((s) => s.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
     vi.restoreAllMocks();
+  });
+});
+
+describe("keyset cursors on search", () => {
+  beforeEach(resetDb);
+
+  /** Follows nextCursor from the first page to the last and returns every page. */
+  async function allPages<T extends { hasMore: boolean; nextCursor?: string | null }>(fetch: (cursor?: string) => Promise<T>) {
+    const pages: T[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 20; i++) {
+      const p = await fetch(cursor);
+      pages.push(p);
+      if (!p.nextCursor) break;
+      cursor = p.nextCursor;
+    }
+    return pages;
+  }
+  const byIdDesc = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+
+  it("pages stably when rows share the same timestamp or name", async () => {
+    const same = new Date("2026-02-02T10:00:00.000Z");
+    const n = PAGE_SIZE * 2 + 5;
+    await db.organization.createMany({ data: Array.from({ length: n }, (_, i) => ({ slug: `tie-org-${i}`, name: `Tie Org ${i}`, updatedAt: same })) });
+    const orgPages = await allPages((cursor) => searchOrganizations({ q: "tie", cursor }));
+    expect(orgPages.map((p) => [p.page, p.items.length, p.hasMore])).toEqual([[1, PAGE_SIZE, true], [2, PAGE_SIZE, true], [3, 5, false]]);
+    const orgIds = orgPages.flatMap((p) => p.items.map((o) => o.id));
+    expect(new Set(orgIds).size).toBe(n);
+    expect(orgIds).toEqual([...orgIds].sort(byIdDesc));
+
+    await db.project.createMany({
+      data: Array.from({ length: n }, (_, i) => ({ slug: `tie-proj-${i}`, name: "Tie project", summary: "Same name, same time.", createdAt: same, updatedAt: same })),
+    });
+    for (const sort of ["recent", "new", "name"] as const) {
+      const ids = (await allPages((cursor) => searchProjects(null, { q: "tie", sort, cursor }))).flatMap((p) => p.items.map((x) => x.id));
+      expect(new Set(ids).size).toBe(n);
+      expect(ids).toEqual(sort === "name" ? [...ids].sort() : [...ids].sort(byIdDesc));
+    }
+
+    const author = await createUser({ username: "tieposter" });
+    await db.post.createMany({ data: Array.from({ length: n }, (_, i) => ({ authorId: author.id, body: `tiepost number ${i}`, createdAt: same })) });
+    const postIds = (await allPages((cursor) => searchPosts(null, { q: "tiepost", cursor }))).flatMap((p) => p.items.map((x) => x.id));
+    expect(new Set(postIds).size).toBe(n);
+  });
+
+  it("does not shift when a newer row arrives between pages", async () => {
+    const base = new Date("2026-01-01T00:00:00Z").getTime();
+    await db.organization.createMany({ data: Array.from({ length: PAGE_SIZE + 3 }, (_, i) => ({ slug: `shift-${i}`, name: `Shift ${i}`, updatedAt: new Date(base + i * 1000) })) });
+    const first = await searchOrganizations({ q: "shift" });
+    await db.organization.create({ data: { slug: "shift-new", name: "Shift new", updatedAt: new Date(base + 1e9) } });
+    const second = await searchOrganizations({ q: "shift", cursor: first.nextCursor! });
+    expect(second.items.map((o) => o.slug)).toEqual(["shift-2", "shift-1", "shift-0"]);
+  });
+
+  it("sorts null deadlines last and pages through them", async () => {
+    const owner = await createUser({ username: "deadlines" });
+    const soon = new Date(Date.now() + 5 * 86_400_000);
+    const later = new Date(Date.now() + 9 * 86_400_000);
+    const published = new Date("2026-06-01T00:00:00.000Z");
+    const row = (i: number, deadline: Date | null, publishedAt: Date | null = published) => ({
+      title: `Deadline role ${i}`, description: "Help.", category: "ENGINEERING" as const, collaborationType: "VOLUNTEER" as const,
+      status: "OPEN" as const, createdById: owner.id, deadline, publishedAt,
+    });
+    // Laid out so page boundaries land on awkward rows (PAGE_SIZE = 20; unpublished rows lead their deadline group):
+    //   0-18  soon:  1 unpublished, 18 published
+    //   19-38 later: 1 unpublished (last row of page 1), 19 published
+    //   39-45 none:  1 unpublished (last row of page 2: null deadline and null publishedAt), 6 published
+    await db.opportunity.createMany({
+      data: [
+        row(0, soon, null),
+        ...Array.from({ length: 18 }, (_, i) => row(1 + i, soon)),
+        row(100, later, null),
+        ...Array.from({ length: 19 }, (_, i) => row(101 + i, later)),
+        row(200, null, null),
+        ...Array.from({ length: 6 }, (_, i) => row(201 + i, null)),
+      ],
+    });
+    const all = (await db.opportunity.findMany({ select: { id: true } })).map((o) => o.id).sort();
+    expect(all).toHaveLength(46);
+
+    const pages = await allPages((cursor) => searchOpportunities(null, { q: "deadline", sort: "deadline", cursor }));
+    expect(pages.map((p) => p.items.length)).toEqual([PAGE_SIZE, PAGE_SIZE, 6]);
+    const items = pages.flatMap((p) => p.items);
+    // No duplicates and no skips across the boundaries.
+    expect(items.map((o) => o.id).sort()).toEqual(all);
+    const rank = (d: Date | null) => (d === null ? 2 : d.getTime() === soon.getTime() ? 0 : 1);
+    expect(items.map((o) => rank(o.deadline))).toEqual([...Array(19).fill(0), ...Array(20).fill(1), ...Array(7).fill(2)]);
+    // The cursor rows: a dated row with no publishedAt, then a row with neither.
+    expect([items[19].title, items[19].publishedAt]).toEqual(["Deadline role 100", null]);
+    expect([items[39].title, items[39].deadline, items[39].publishedAt]).toEqual(["Deadline role 200", null, null]);
+    expect(items[0].publishedAt).toBeNull();
+
+    // "recent" puts the three unpublished rows first, so its first boundary also falls among tied publishedAt values.
+    const recent = (await allPages((cursor) => searchOpportunities(null, { q: "deadline", cursor }))).flatMap((p) => p.items);
+    expect(recent.map((o) => o.id).sort()).toEqual(all);
+    expect(recent.slice(0, 3).map((o) => o.publishedAt)).toEqual([null, null, null]);
+  });
+
+  it("ignores cursors from another sort, tampered cursors and old page numbers", async () => {
+    await db.project.createMany({
+      data: Array.from({ length: PAGE_SIZE + 2 }, (_, i) => ({ slug: `cross-${i}`, name: `Cross ${String.fromCharCode(97 + i)}`, summary: "Cross sort." })),
+    });
+    const recentFirst = await searchProjects(null, { q: "cross", sort: "recent" });
+    const nameFirst = await searchProjects(null, { q: "cross", sort: "name" });
+    const foreign = await searchProjects(null, { q: "cross", sort: "name", cursor: recentFirst.nextCursor! });
+    expect(foreign.page).toBe(1);
+    expect(foreign.items.map((p) => p.id)).toEqual(nameFirst.items.map((p) => p.id));
+
+    for (const cursor of ["garbage", Buffer.from('{"s":"project:name","p":2,"k":[1,2]}').toString("base64url"), "%%%"]) {
+      const r = await searchProjects(null, { q: "cross", sort: "name", cursor });
+      expect(r.page).toBe(1);
+      expect(r.items.map((p) => p.id)).toEqual(nameFirst.items.map((p) => p.id));
+    }
+
+    // A ?page= link from before cursors lands on the first page of a keyset sort.
+    const owner = await createUser({ username: "oldpage" });
+    await db.opportunity.createMany({
+      data: Array.from({ length: PAGE_SIZE + 1 }, (_, i) => ({ title: `Old page ${i}`, description: "x", category: "ENGINEERING" as const, collaborationType: "VOLUNTEER" as const, status: "OPEN" as const, createdById: owner.id, publishedAt: new Date() })),
+    });
+    const legacy = await searchOpportunities(null, { q: "old", page: 2 });
+    expect(legacy.page).toBe(1);
+    expect(legacy.items).toHaveLength(PAGE_SIZE);
   });
 });

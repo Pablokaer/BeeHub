@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { MailCheck } from "lucide-react";
-import { ActionForm, Field, Input, SubmitButton } from "@/components/ui/form";
+import { ActionForm, Checkbox, Field, Input, SubmitButton } from "@/components/ui/form";
 import { signupAction } from "@/app/actions/auth";
+import { MINIMUM_AGE } from "@/lib/legal";
 
 /**
  * Core credentials only; links and other details are added on the profile setup page. The answer is
@@ -46,6 +47,8 @@ export function SignupForm() {
       <Field label="Password" name="password" hint="At least 10 characters. A short sentence works well.">
         <Input name="password" type="password" autoComplete="new-password" required minLength={10} />
       </Field>
+      {/* Age attestation (LAUNCH-11): required, checked again by signupSchema and signup(). */}
+      <Checkbox name="ageConfirmed" label={`I am at least ${MINIMUM_AGE} years old`} required />
       <SubmitButton pendingLabel="Creating account…">Create account</SubmitButton>
       <p className="text-center text-xs text-muted">
         By creating an account you agree to the{" "}

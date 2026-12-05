@@ -21,7 +21,7 @@ Placeholders render highlighted on both pages so reviewers can spot them. `tests
 - `[DPO NAME]`, `[DPO EMAIL]` — encarregado (LGPD art. 41)
 - `[MODERATION / APPEALS EMAIL]` — where users contest moderation decisions
 - `[FORUM CITY/STATE]` — court venue in the Terms
-- `[MINIMUM AGE, e.g. 18]` — 18 is recommended (paid work opportunities; avoids LGPD art. 14 parental-consent rules)
+- **Minimum age** — `MINIMUM_AGE` (default `18`) with `MINIMUM_AGE_CONFIRMED = false`. 18 is recommended (paid work opportunities; avoids LGPD art. 14 parental-consent rules). Until counsel confirms the age and `MINIMUM_AGE_CONFIRMED` is set to `true`, the pages show `[MINIMUM AGE: 18 — pending counsel review]` and it counts as an unfilled placeholder. The signup checkbox uses `MINIMUM_AGE` either way.
 
 **Processors (`PROCESSORS`)** — none chosen yet
 
@@ -57,7 +57,7 @@ The draft describes the product as it is, but some sentences only stay true if t
 - **MOD-01** — the Terms promise that users can contest moderation decisions by email. There is no in-product appeal or author notification yet; make sure someone answers that mailbox.
 - **Location in matching** — `src/server/matching.ts` uses the profile location for match scores even when *Show my location* is off, and the match reason ("Based near …") can reveal it to the opportunity's managers. The policy discloses this; consider changing the code instead and then removing that sentence.
 - **Reporting private messages** — the backend accepts `MESSAGE` reports (`src/server/moderation.ts`), but there is no report button on messages. The Terms describe message reporting as planned; once the UI exists, add "private message" to the reportable items (Terms, "Reporting and moderation").
-- **Minimum age** — signup does not ask for age confirmation. Add an age checkbox (or date of birth) once the minimum age is decided.
+- **Minimum age** (LAUNCH-11, #177) — signup requires a checkbox "I am at least `MINIMUM_AGE` years old" (no date of birth is collected), checked by `signupSchema` and again in `signup()`. The time and the age confirmed are stored on the User row (`ageConfirmedAt`, `ageConfirmedMinimum`), included in the data export and erased with the account. Counsel should confirm: the age itself; whether a checkbox is enough or a date of birth is needed; and what to do with accounts created before the checkbox existed (their `ageConfirmedAt` is null; nobody is asked to confirm after the fact today). The Terms "Eligibility" and Privacy "Minimum age" sections are marked `COUNSEL REVIEW (LAUNCH-11)` in the source.
 - **Cookie notice** — only strictly necessary storage is used today (`ch_session`, `ch_flash`, `ch-theme`). Introducing any non-essential cookie requires a consent notice and an update to the cookie table.
 
 ## Human steps before launch
