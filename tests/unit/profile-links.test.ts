@@ -18,7 +18,7 @@ describe("platform profile links", () => {
   });
   it("carries normalized optional links through the signup form contract", () => {
     const fd = new FormData();
-    fd.set("displayName", "Ana Ribeiro"); fd.set("email", "ana@example.com"); fd.set("password", "correct horse battery");
+    fd.set("displayName", "Ana Ribeiro"); fd.set("email", "ana@example.com"); fd.set("password", "correct horse battery"); fd.set("ageConfirmed", "on");
     fd.append("links[].label", "GitHub"); fd.append("links[].url", "@ana-dev");
     fd.append("links[].label", "Portfolio"); fd.append("links[].url", "ana.example");
     expect(signupSchema.parse(formToObject(fd)).links).toEqual([{label: "GitHub", url: "https://github.com/ana-dev"}, {label: "Portfolio", url: "https://ana.example/"}]);

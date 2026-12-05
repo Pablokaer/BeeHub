@@ -68,10 +68,8 @@ const partnerships: ProbeTable = {
       const [L, B] = await Promise.all([mkProject({ visibility: "PRIVATE" }), mkOrg()]);
       const a = k === "A-ADM" ? L.ADM : k === "A-EDT" ? L.EDT : await mkUser();
       const outcome = await act(() => requestPartnership(a, { projectId: L.project.id }, ref(B)));
-      if (outcome === "A") {
-        const leaked = await db.notification.count({ where: { userId: B.OWN.id, type: "PARTNERSHIP_REQUEST", text: { contains: L.project.name } } });
-        expect(leaked, "private project name sent to the target's admins").toBe(1);
-      }
+      const leaked = await db.notification.count({ where: { userId: B.OWN.id, type: "PARTNERSHIP_REQUEST", text: { contains: L.project.name } } });
+      expect(leaked, "private project name sent to the target's admins").toBe(0);
       return outcome;
     },
   },
@@ -376,7 +374,7 @@ const endpoints: ProbeTable = {
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
   // Public by design, and the same for everyone: "A" when the public project is listed and the private one
   // is not, even for the private project's own owner.
-  "EP-05": {
+  "EP-06": {
     run: async (k) => {
       const pub = await mkProject();
       const priv = await mkProject({ visibility: "PRIVATE" });
@@ -390,7 +388,7 @@ const endpoints: ProbeTable = {
       }
     },
   },
-  "EP-06": {
+  "EP-07": {
     run: async (k) => {
       const pub = await mkProject();
       const priv = await mkProject({ visibility: "PRIVATE" });

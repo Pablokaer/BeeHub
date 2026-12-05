@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { allowedOriginsProblem, decodeEncryptionKey, productionSecurityProblem } from "./env-secrets";
+import { allowedOriginsProblem, decodeEncryptionKey, productionSecurityProblem, twoFactorPreviousKeyProblem } from "./env-secrets";
 
 const bool = z
   .string()
@@ -59,6 +59,9 @@ const schema = z.object({
   // 32-byte key (base64 or 64 hex characters) that encrypts TOTP secrets at rest with AES-256-GCM.
   // Required in production; development and test fall back to a fixed, public key.
   TWO_FACTOR_ENCRYPTION_KEY: z.string().optional().default(""),
+  // The key being rotated out: only read (never written with), until `npm run security:reencrypt-2fa` has
+  // re-encrypted every secret under TWO_FACTOR_ENCRYPTION_KEY. Empty outside a rotation.
+  TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS: z.string().optional().default(""),
   // Days a deleted account can still be restored (cancel link, or signing in) before it is erased.
   ACCOUNT_DELETION_GRACE_DAYS: z.coerce.number().int().min(1).max(30).default(14),
   SMTP_URL: z.string().optional().default(""),
@@ -137,6 +140,8 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
   if (data.TWO_FACTOR_ENCRYPTION_KEY.trim() && !decodeEncryptionKey(data.TWO_FACTOR_ENCRYPTION_KEY)) {
     throw new Error("Invalid environment configuration: TWO_FACTOR_ENCRYPTION_KEY must be 32 bytes, as base64 or 64 hex characters (generate one with: openssl rand -base64 32)");
   }
+  const previousKey = twoFactorPreviousKeyProblem(data.TWO_FACTOR_ENCRYPTION_KEY, data.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS);
+  if (previousKey) throw new Error(`Invalid environment configuration: ${previousKey}`);
   // Production checks depend on the deployment, so they run at start-up, not at build time.
   if (data.NODE_ENV === "production" && source.NEXT_PHASE !== "phase-production-build") {
     // Missing https, placeholder or short secrets (src/server/env-secrets.ts; docs/PRODUCTION.md).
