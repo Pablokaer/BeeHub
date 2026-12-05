@@ -21,6 +21,7 @@ import { addComment, createPost, toggleLike } from "../src/server/posts";
 import { requestPartnership, respondToPartnership } from "../src/server/partnerships";
 import { inviteToProject, respondToInvitation } from "../src/server/invitations";
 import { sendMessage, startConversation } from "../src/server/messaging";
+import { drainJobs } from "../src/server/jobs/runner";
 
 const PASSWORD = "collab-demo-2026";
 
@@ -28,6 +29,7 @@ type P = Parameters<typeof updateProfile>[1];
 
 async function person(username: string, displayName: string, profile: Partial<P>, role: "USER" | "MODERATOR" | "ADMIN" = "USER"): Promise<Actor> {
   const u = await signup({ displayName, username, email: `${username}@demo.collabhub.local`, password: PASSWORD }, { ip: `seed-${username}` });
+  if (!u) throw new Error(`${username} already exists: reset the database before seeding`);
   await db.user.update({ where: { id: u.id }, data: { emailVerifiedAt: new Date(), role } });
   const actor: Actor = { id: u.id, username, role, status: "ACTIVE", emailVerified: true };
   await updateProfile(actor, {
@@ -217,6 +219,9 @@ async function main() {
   const conv = await quiet(() => startConversation(ana, bruno.id));
   await sendMessage(ana, conv, "Hi Bruno! Thanks for applying. Do you have time for a short call on Thursday?");
   await sendMessage(bruno, conv, "Hi Ana! Thursday works great, any time after 5pm.");
+
+  // Deliver the follower, mention and match notifications now, so demo data has them without a worker.
+  await drainJobs({ workerId: "seed" });
 
   void admin;
   console.log("Seeded demo data. Sign in as ana@demo.collabhub.local (or bruno, carla, diogo, elena, farid, grace; morgan is an admin) with password:", PASSWORD);

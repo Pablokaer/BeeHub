@@ -3,7 +3,7 @@ import { buildFunnelCohorts, funnelReport, isProfileComplete, recordFunnelEvent,
 import { db } from "@/server/db";
 
 vi.mock("@/server/db", () => ({ db: { funnelEvent: { createMany: vi.fn() }, $queryRaw: vi.fn() } }));
-const actor = (role: "USER" | "MODERATOR" | "ADMIN") => ({ id: "member-a", username: "ana", role, status: "ACTIVE" as const, emailVerified: true });
+const actor = (role: "USER" | "MODERATOR" | "ADMIN", twoFactorVerifiedAt: Date | null = new Date()) => ({ id: "member-a", username: "ana", role, status: "ACTIVE" as const, emailVerified: true, twoFactorVerifiedAt });
 
 beforeEach(() => vi.resetAllMocks());
 
@@ -82,5 +82,12 @@ describe("funnel report access", () => {
     expect(db.$queryRaw).not.toHaveBeenCalled();
     await expect(funnelReport(actor("MODERATOR"))).resolves.toBeDefined();
     await expect(funnelReport(actor("ADMIN"))).resolves.toBeDefined();
+  });
+
+  it("needs a recent second factor, like the other staff tools", async () => {
+    vi.mocked(db.$queryRaw).mockResolvedValue([]);
+    await expect(funnelReport(actor("ADMIN", null))).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(funnelReport(actor("MODERATOR", new Date(Date.now() - 60 * 60 * 1000)))).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    expect(db.$queryRaw).not.toHaveBeenCalled();
   });
 });

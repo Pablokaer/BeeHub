@@ -12,8 +12,9 @@ import { setProjectTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
 import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
-import { opportunityCardSelect, projectCardSelect } from "./selects";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { opportunityCardSelect, personSelect, projectCardSelect } from "./selects";
+import { redactPeople } from "./person-visibility";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 function projectData(input: z.infer<typeof projectSchema>) {
   return {
@@ -38,9 +39,9 @@ function projectData(input: z.infer<typeof projectSchema>) {
 export async function createProject(actor: Actor, input: z.infer<typeof projectSchema>) {
   if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
   await assertHandleAvailable(input.slug, "slug");
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey]);
   try {
     const project = await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey]);
       const p = await tx.project.create({
         data: {
           ...projectData(input),
@@ -75,9 +76,9 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
     await assertProjectPermission(actor, projectId, "owner");
     if (input.organizationId) await assertOrgPermission(actor, input.organizationId, "publish");
   }
-  await assertOwnedMedia(actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
   try {
     await db.$transaction(async (tx) => {
+      await assertOwnedMedia(tx, actor, [input.logoKey, input.coverKey].filter((k) => k && k !== current.logoKey && k !== current.coverKey));
       await tx.project.update({ where: { id: projectId }, data: { ...projectData(input), organizationId: input.organizationId ?? null } });
       if (slugChanged) {
         await tx.handle.deleteMany({ where: { projectId } });
@@ -93,6 +94,18 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
   await audit({ actorId: actor.id, action: "project.updated", entityType: "Project", entityId: projectId });
 }
 
+/**
+ * Who may open a project page: public projects are open to everyone, private ones to their
+ * team and staff; archived ones only to their team and staff; removed ones to nobody.
+ * Shared by the project page and the Proxy's 404 gate (src/server/entity-gate.ts).
+ */
+export function canViewProject(viewer: Pick<Viewer, "role" | "twoFactorVerifiedAt"> | null, project: { visibility: string; status: string }, viewerRole: MemberRole | null) {
+  if (project.status === "REMOVED") return false;
+  const insider = !!viewerRole || hasStaffAccess(viewer);
+  if (project.visibility !== "PUBLIC" && !insider) return false;
+  return project.status !== "ARCHIVED" || insider;
+}
+
 /** Public project page data. Private projects are only visible to their team (and staff). */
 export async function getProjectPage(viewer: Viewer | null, slug: string) {
   const project = await db.project.findUnique({
@@ -101,21 +114,19 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
       tags: { select: { kind: true, tag: { select: { slug: true, name: true } } } },
       images: { orderBy: { position: "asc" } },
       organization: { select: { id: true, slug: true, name: true, logoKey: true, status: true } },
-      createdBy: { select: { username: true, status: true, profile: { select: { displayName: true, avatarKey: true, avatarArt: true } } } },
+      createdBy: { select: personSelect },
       members: {
         orderBy: [{ role: "asc" }, { joinedAt: "asc" }],
         select: {
           role: true, title: true, joinedAt: true,
-          user: { select: { id: true, username: true, status: true, profile: { select: { displayName: true, headline: true, avatarKey: true, avatarArt: true } } } },
+          user: { select: personSelect },
         },
       },
     },
   });
   if (!project || project.status === "REMOVED") return null;
   const viewerRole = await getProjectRole(viewer?.id, project.id);
-  const canView = project.visibility === "PUBLIC" || !!viewerRole || isStaff(viewer);
-  if (!canView) return null;
-  if (project.status === "ARCHIVED" && !viewerRole && !isStaff(viewer)) return null;
+  if (!canViewProject(viewer, project, viewerRole)) return null;
 
   const [opportunities, partners, followers, followStatus] = await Promise.all([
     db.opportunity.findMany({
@@ -128,14 +139,14 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
     getFollowStatus(viewer?.id, { projectId: project.id }),
   ]);
 
-  return {
+  return redactPeople(viewer, {
     project: { ...project, members: project.members.filter((m) => m.user.status === "ACTIVE") },
     viewerRole,
     opportunities,
     partners,
     followers,
     followStatus,
-  };
+  });
 }
 
 export async function getProjectForManage(actor: Actor, slug: string) {
@@ -186,10 +197,12 @@ export async function listMyProjects(actor: Actor) {
 
 export async function addProjectImage(actor: Actor, projectId: string, key: string, caption?: string) {
   await assertProjectPermission(actor, projectId, "edit");
-  await assertOwnedMedia(actor, [key]);
-  const count = await db.projectImage.count({ where: { projectId } });
-  if (count >= 12) throw new ValidationError("A project gallery can hold up to 12 images.");
-  await db.projectImage.create({ data: { projectId, key, caption: caption ?? null, position: count } });
+  await db.$transaction(async (tx) => {
+    await assertOwnedMedia(tx, actor, [key]);
+    const count = await tx.projectImage.count({ where: { projectId } });
+    if (count >= 12) throw new ValidationError("A project gallery can hold up to 12 images.");
+    await tx.projectImage.create({ data: { projectId, key, caption: caption ?? null, position: count } });
+  });
 }
 
 export async function removeProjectImage(actor: Actor, projectId: string, imageId: string) {

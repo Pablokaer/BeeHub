@@ -2,9 +2,9 @@ import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import type { FunnelEventType } from "@/generated/prisma/enums";
 import { db } from "./db";
-import { ForbiddenError } from "./errors";
+import { ForbiddenError, StepUpRequiredError } from "./errors";
 import { logger } from "./logger";
-import { isStaff, type Actor } from "./auth/types";
+import { hasRecentTwoFactor, isStaff, type Actor } from "./auth/types";
 
 /**
  * Activation funnel (PROD-01). Each member gets at most one event per step: the first
@@ -87,10 +87,12 @@ export function buildFunnelCohorts(rows: FunnelCountRow[], since: Date, weeks: n
 /**
  * Signup cohorts by week (UTC, Monday start) for the last `weeks` weeks, the current one
  * included: for each cohort, how many of its members reached each step so far. Steps can be
- * reached in any order, so a step may exceed the one before it.
+ * reached in any order, so a step may exceed the one before it. Staff only, with a second factor
+ * entered recently in this session, like the other staff tools (SEC-09).
  */
 export async function funnelReport(actor: Actor, opts: { now?: Date; weeks?: number } = {}) {
   if (!isStaff(actor)) throw new ForbiddenError();
+  if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
   const weeks = Math.min(Math.max(Math.trunc(opts.weeks ?? 12), 1), 52);
   const thisWeek = startOfUtcWeek(opts.now ?? new Date());
   const since = new Date(thisWeek.getTime() - (weeks - 1) * 7 * DAY_MS);

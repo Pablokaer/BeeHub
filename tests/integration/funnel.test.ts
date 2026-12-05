@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/server/db";
-import { deleteAccount, signup, verifyEmail } from "@/server/auth/service";
+import { signup, verifyEmail } from "@/server/auth/service";
 import { createProject } from "@/server/projects";
 import { createOpportunity, setOpportunityStatus } from "@/server/opportunities";
 import { applyToOpportunity, updateApplicationStatus } from "@/server/applications";
 import { funnelReport, recordFunnelEvent } from "@/server/funnel";
 import { AVATAR_ART } from "@/lib/art-catalog";
 import type { FunnelEventType } from "@/generated/prisma/enums";
-import { createUser, resetDb, setSkills } from "../helpers";
+import { createUser, deleteAccountNow, drainJobs, resetDb, setSkills, withRecentTwoFactor } from "../helpers";
 
 const projectInput = (slug: string) => ({
   name: `Project ${slug}`,
@@ -50,8 +50,10 @@ describe("activation funnel events", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("records one event per step, the first time each step is reached", async () => {
-    const u = await signup({ displayName: "Ana Silva", username: "ana", email: "ana@example.test", password: "correct horse battery" });
+    const u = (await signup({ displayName: "Ana Silva", username: "ana", email: "ana@example.test", password: "correct horse battery" }))!;
     expect(await eventsOf(u.id)).toEqual(["SIGNUP"]);
+    // The verification email is sent by the `send-email` job.
+    await drainJobs();
     const mail = await db.emailOutbox.findFirstOrThrow({ where: { to: "ana@example.test", kind: "verify-email" } });
     await verifyEmail(tokenFrom(mail.text));
     expect(await eventsOf(u.id)).toContain("EMAIL_VERIFIED");
@@ -110,7 +112,7 @@ describe("activation funnel events", () => {
   it("deletes a member's events with the account", async () => {
     const u = await createUser({ username: "dora" });
     await recordFunnelEvent(u.id, "PROJECT_CREATED");
-    await deleteAccount(u, "correct horse battery");
+    await deleteAccountNow(u, "correct horse battery");
     expect(await db.funnelEvent.count({ where: { userId: u.id } })).toBe(0);
   });
 });
@@ -133,7 +135,7 @@ describe("activation funnel report", () => {
     await member("2026-12-01T09:00:00Z", []);
     await member("2026-11-29T23:59:59Z", ["EMAIL_VERIFIED", "PROJECT_CREATED"]); // previous week
     await member("2026-09-13T23:59:59Z", ["EMAIL_VERIFIED"]); // before the 12-week window
-    const admin = { ...(await member("2025-01-01T00:00:00Z", [])), role: "ADMIN" as const }; // signed up long before the window
+    const admin = withRecentTwoFactor({ ...(await member("2025-01-01T00:00:00Z", [])), role: "ADMIN" as const }); // signed up long before the window
 
     const report = await funnelReport(admin, { now });
     expect(report.cohorts).toHaveLength(12);
@@ -153,6 +155,7 @@ describe("activation funnel report", () => {
     const regular = await createUser();
     const moderator = await createUser({ role: "MODERATOR" });
     await expect(funnelReport(regular, { now })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(funnelReport(moderator, { now })).resolves.toMatchObject({ cohorts: expect.any(Array) });
+    await expect(funnelReport(moderator, { now })).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(funnelReport(withRecentTwoFactor(moderator), { now })).resolves.toMatchObject({ cohorts: expect.any(Array) });
   });
 });

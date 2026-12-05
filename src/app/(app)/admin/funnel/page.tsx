@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
-import { requireViewerPage } from "@/server/auth/viewer";
-import { isStaff } from "@/server/auth/types";
+import { requireStaffPage } from "@/server/auth/viewer";
 import { FUNNEL_STEPS, funnelReport, type FunnelStepRow } from "@/server/funnel";
 import { PageHeader, Panel } from "@/components/ui/misc";
 
@@ -12,8 +10,8 @@ const weekFmt = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", 
 const pctFmt = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 0 });
 
 export default async function FunnelPage() {
-  const viewer = await requireViewerPage("/admin/funnel");
-  if (!isStaff(viewer)) notFound();
+  // Staff only, with two-factor on and a code entered in the last few minutes (SEC-09).
+  const viewer = await requireStaffPage("/admin/funnel");
   const report = await funnelReport(viewer);
   return (
     <div className="mx-auto max-w-5xl">
