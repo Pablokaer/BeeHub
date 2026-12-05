@@ -7,6 +7,7 @@ import { reportReasonLabels } from "@/lib/constants";
 import { reportAction } from "@/app/actions/social";
 import { ActionForm, Field, Select, SubmitButton, Textarea } from "./ui/form";
 import { Button } from "./ui/button";
+import { returnDialogFocus } from "./ui/dialog-focus";
 
 /**
  * Modal report form built on the native <dialog> element (focus trap and Escape for free). On close,
@@ -22,9 +23,9 @@ export function ReportDialog({ targetType, targetId, returnFocus, onClose }: { t
   return (
     <dialog
       ref={ref}
-      onClose={() => {
+      onClose={(e) => {
         onClose();
-        returnFocus.current?.focus();
+        returnDialogFocus(e.currentTarget, returnFocus.current);
       }}
       aria-labelledby="report-title"
       className="m-auto w-[min(92vw,420px)] rounded-xl border border-line bg-surface p-0 text-ink shadow-xl backdrop:bg-black/40"
