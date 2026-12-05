@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { findPosition } from "@/lib/positions";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { CalendarClock, Pencil, Users } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { getOpportunity } from "@/server/opportunities";
-import { recommendCandidates } from "@/server/matching";
+import { suggestCandidatesFor } from "@/server/matching";
 import { listPublishIdentities } from "@/server/authz";
 import { canMessage } from "@/server/messaging";
 import {
@@ -27,14 +27,19 @@ import { MaybeLink } from "@/components/person-link";
 import { ReportButton } from "@/components/report-dialog";
 import { ApplyForm } from "./apply-form";
 
-export async function generateMetadata(): Promise<Metadata> {
-  return { title: "Opportunity" };
+// Shared by generateMetadata and the page, so the opportunity loads once per request.
+const loadOpportunity = cache(getOpportunity);
+
+export async function generateMetadata({ params }: PageProps<"/opportunities/[id]">): Promise<Metadata> {
+  const { id } = await params;
+  const data = await loadOpportunity(await getViewer(), id);
+  return { title: data?.opportunity.title ?? "Opportunity" };
 }
 
 export default async function OpportunityPage({ params }: PageProps<"/opportunities/[id]">) {
   const { id } = await params;
   const viewer = await getViewer();
-  const data = await getOpportunity(viewer, id);
+  const data = await loadOpportunity(viewer, id);
   if (!data) notFound();
   const { opportunity: o, canManage, accepting, myApplication, match } = data;
   const owner = ownerOf(o);
@@ -126,7 +131,7 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
         )}
       </article>
 
-      <aside className="flex flex-col gap-4">
+      <aside aria-label={canManage ? "Manage this opportunity" : "Apply to this opportunity"} className="flex flex-col gap-4">
         {canManage ? (
           <>
             <Panel>
@@ -170,9 +175,11 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
                 )}
               </div>
             </Panel>
-            <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-              <Candidates opportunityId={o.id} />
-            </Suspense>
+            {viewer && (
+              <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+                <Candidates viewerId={viewer.id} opportunityId={o.id} />
+              </Suspense>
+            )}
           </>
         ) : (
           <Panel>
@@ -233,8 +240,8 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
   );
 }
 
-async function Candidates({ opportunityId }: { opportunityId: string }) {
-  const people = await recommendCandidates(opportunityId, [], 6);
+async function Candidates({ viewerId, opportunityId }: { viewerId: string; opportunityId: string }) {
+  const people = await suggestCandidatesFor(viewerId, opportunityId, 6);
   return (
     <Panel>
       <SectionTitle>Suggested people</SectionTitle>

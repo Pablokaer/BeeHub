@@ -47,7 +47,7 @@ export default async function TagPage({ params }: PageProps<"/tags/[slug]">) {
             {posts.items.length === 0 ? <EmptyState title={`No posts with #${tag.slug} yet`} /> : <PostList posts={posts.items} signedIn={!!viewer} />}
           </section>
         </div>
-        <aside className="flex flex-col gap-4">
+        <aside aria-label="Opportunities and people with this tag" className="flex flex-col gap-4">
           <Panel className="p-0">
             <div className="px-4 pt-4">
               <SectionTitle action={<Link href={`/opportunities?skills=${tag.slug}`} className="link text-[13px]">See all</Link>}>Opportunities</SectionTitle>

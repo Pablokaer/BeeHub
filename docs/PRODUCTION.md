@@ -28,6 +28,7 @@ Generate every secret with `openssl rand -base64 32` (44 characters). New secret
 
 - **Never** in `docker-compose.yml`, the Dockerfile or the repository. `.env` is git-ignored.
 - **Docker Compose** reads `${CRON_SECRET}`, `${EMAIL_WEBHOOK_SECRET}`, `${TWO_FACTOR_ENCRYPTION_KEY}` and `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` from the shell or from a `.env` file next to `docker-compose.yml`. All are optional for the local stack, except `TWO_FACTOR_ENCRYPTION_KEY`, which Compose requires (generate one and keep it in `.env`).
+- **VPS with Docker Compose** (the chosen target): git-ignored `deploy/.env.production` (app), `deploy/.env.migrate` (migration role) and `deploy/.env.postgres` (bundled Postgres) on the server, mode 600, created from the committed `*.example` files; see [deploy/vps.md](deploy/vps.md#5-configure-the-environment).
 - **Real hosts** (Kubernetes, ECS, Fly, Render, ...): use the platform's secret store and expose the values as environment variables to both the app and the worker, which share one environment.
 - **`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`** is read by `next build` and embedded in the build output, so it belongs to the **image build**, not only to the runtime. The Dockerfile takes it as an optional BuildKit secret (`id=server_actions_key`), which keeps it out of the image history:
 
@@ -42,13 +43,20 @@ Generate every secret with `openssl rand -base64 32` (44 characters). New secret
 
 Steps marked **(human)** need an operator with access to the provider or the host.
 
-1. **(human)** Provision PostgreSQL 16 and set `DATABASE_URL`. Run `npx prisma migrate deploy` before each release (the Compose `migrate` service does it).
+1. **(human)** Provision PostgreSQL 16 and set `DATABASE_URL`. Run the release's migrate image (`ghcr.io/<owner>/beehub-migrate:sha-<short>`, which runs `prisma migrate deploy` as `MIGRATION_DATABASE_URL`) before each release; the Compose `migrate` service does it locally ([docs/deploy.md](deploy.md#release-images)).
 2. **(human)** Choose the public hostname, terminate TLS in front of the app, and set `APP_URL=https://<hostname>`.
 3. Set `TRUSTED_PROXY_HOPS` to the number of proxies that append `X-Forwarded-For` (load balancer, CDN, nginx), or `0`.
 4. **(human)** Configure email: provider, verified domain, SPF/DKIM/DMARC, `SMTP_URL`, `MAIL_FROM` ([Production email](../README.md#production-email)). Do not set `MAIL_TRANSPORT`.
 5. Generate `EMAIL_WEBHOOK_SECRET` and point the provider's bounce and complaint notifications at `POST /api/webhooks/email-events`.
-6. Run the worker (`npm run worker`) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
+6. Run the worker image (`ghcr.io/<owner>/beehub-worker:sha-<short>`, the same tag as the app; `npm run worker` outside Docker) with the same environment as the app. Only if the host cannot run a second process: generate `CRON_SECRET` and call `POST /api/cron/run-jobs` every minute.
 7. Uploads: one instance can keep `STORAGE_DRIVER=local` on a persistent volume; several instances need `STORAGE_DRIVER=s3` and a private bucket ([Media storage](../README.md#media-storage)).
 8. Several instances: build the image once with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (above) and run that image everywhere.
 9. Leave `JOBS_INLINE` and `SCRYPT_FAST` unset; they are for tests.
 10. Start the app and check its logs: a configuration error stops it at boot with `Invalid environment configuration: ...`. Then check `GET /api/health`.
+11. **(human)** First admin. Sign up through the app with the operator's address and verify it, then run the bootstrap bundled in the deployed worker image (`dist/admin-bootstrap.cjs`; the image has no sources or `tsx`, so not `npm run admin:bootstrap`), with the app's environment and `DATABASE_URL` (the app role, not the migration role). On the VPS stack ([vps.md](deploy/vps.md#9-create-the-first-admin)):
+    ```
+    cd /opt/beehub
+    IMAGE_TAG=$(cat state/current-tag) docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production \
+      run --rm --no-deps worker node --conditions=react-server dist/admin-bootstrap.cjs you@example.com
+    ```
+    It promotes that account to `ADMIN` once, while no admin exists, writes `moderation.role_changed` (actor `system`) to the audit log and signs the account out. Sign in again, enrol two-factor authentication and appoint further moderators and admins on `/moderation/staff`. Never run `npm run db:seed` against production: it creates an admin with a published password, and it refuses a non-local `DATABASE_URL` or `NODE_ENV=production`.

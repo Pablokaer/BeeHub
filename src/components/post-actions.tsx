@@ -13,6 +13,7 @@ import { ReportDialog } from "./report-dialog";
 import { CommentForm } from "./comment-form";
 import { useToast } from "./ui/toast";
 import { useMenu } from "./ui/menu";
+import { returnDialogFocus } from "./ui/dialog-focus";
 import { cn } from "./ui/cn";
 
 const btn = "inline-flex min-h-10 min-w-11 items-center justify-center gap-1.5 px-2 text-[13px] font-semibold text-muted transition-colors hover:bg-sunken hover:text-ink disabled:opacity-50 aria-disabled:opacity-50";
@@ -181,9 +182,9 @@ function QuoteDialog({ postId, shareTargetId, preview, returnFocus, onClose }: {
       ref={ref}
       aria-labelledby={titleId}
       className="cm-dialog cm-dialog-blur cm-quote-dialog"
-      onClose={() => {
+      onClose={(e) => {
         onClose();
-        returnFocus.current?.focus();
+        returnDialogFocus(e.currentTarget, returnFocus.current);
       }}
       onClick={(e) => {
         // A click on the backdrop (outside the dialog box) closes it.

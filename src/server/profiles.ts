@@ -6,7 +6,8 @@ import { NotFoundError, ValidationError } from "./errors";
 import { isArtId } from "@/lib/art-catalog";
 import { ART_CONFLICT_MESSAGE } from "@/lib/validation";
 import { isBlockedEitherWay } from "./authz";
-import { setUserTags } from "./tags";
+import { setUserTags, TagUsageChanges } from "./tags";
+import { invalidateUserMatchScores } from "./match-scores";
 import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
 import type { Actor, Viewer } from "./auth/types";
@@ -72,8 +73,9 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
     }),
     Promise.all([
       canSeeConnections ? connectionCount(user.id) : Promise.resolve(null),
-      followerCount({ userId: user.id }),
-      followingCount(user.id),
+      // Same audience as the lists themselves (see canSeeNetwork): no counts for lists shown as private.
+      canSeeConnections ? followerCount({ userId: user.id }) : Promise.resolve(null),
+      canSeeConnections ? followingCount(user.id) : Promise.resolve(null),
     ]),
     viewer && !isSelf ? mutualConnections(viewer.id, user.id, 3) : Promise.resolve({ count: 0, users: [] }),
   ]);
@@ -107,6 +109,8 @@ export async function getPublicProfile(viewer: Viewer | null, username: string) 
     projectsCreated: projects.filter((m) => m.project.createdById === user.id || m.role === "OWNER"),
     projectsParticipating: projects.filter((m) => m.project.createdById !== user.id && m.role !== "OWNER"),
     organizations: orgs,
+    /** Whether the viewer may list this person's connections, followers and following (`connectionsVisible`). */
+    networkVisible: canSeeConnections,
     connectionCount: counts[0],
     followerCount: counts[1],
     followingCount: counts[2],
@@ -172,6 +176,7 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
   const current = await db.profile.findUnique({ where: { userId: actor.id }, select: { avatarKey: true, avatarArt: true, coverKey: true } });
   // Availability "Unavailable" is exclusive.
   const availability = input.availability.includes("UNAVAILABLE") ? ["UNAVAILABLE" as const] : input.availability;
+  const tagUsage = new TagUsageChanges();
   await db.$transaction(async (tx) => {
     // Unchanged keys are kept as-is; newly referenced keys must be the actor's own uploads.
     await assertOwnedMedia(tx, actor, [input.avatarKey, input.coverKey].filter((k) => k && k !== current?.avatarKey && k !== current?.coverKey));
@@ -194,9 +199,11 @@ export async function updateProfile(actor: Actor, input: z.infer<typeof profileS
         coverArt: input.coverArt ?? null,
       },
     });
-    await setUserTags(actor.id, "SKILL", input.skills, tx);
-    await setUserTags(actor.id, "INTEREST", input.interests, tx);
+    await setUserTags(actor.id, "SKILL", input.skills, tx, tagUsage);
+    await setUserTags(actor.id, "INTEREST", input.interests, tx, tagUsage);
+    await invalidateUserMatchScores(actor.id, tx);
   });
+  await tagUsage.apply();
 }
 
 export async function updatePrivacy(actor: Actor, input: z.infer<typeof privacySchema>) {
