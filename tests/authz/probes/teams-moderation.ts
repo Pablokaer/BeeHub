@@ -68,10 +68,8 @@ const partnerships: ProbeTable = {
       const [L, B] = await Promise.all([mkProject({ visibility: "PRIVATE" }), mkOrg()]);
       const a = k === "A-ADM" ? L.ADM : k === "A-EDT" ? L.EDT : await mkUser();
       const outcome = await act(() => requestPartnership(a, { projectId: L.project.id }, ref(B)));
-      if (outcome === "A") {
-        const leaked = await db.notification.count({ where: { userId: B.OWN.id, type: "PARTNERSHIP_REQUEST", text: { contains: L.project.name } } });
-        expect(leaked, "private project name sent to the target's admins").toBe(1);
-      }
+      const leaked = await db.notification.count({ where: { userId: B.OWN.id, type: "PARTNERSHIP_REQUEST", text: { contains: L.project.name } } });
+      expect(leaked, "private project name sent to the target's admins").toBe(0);
       return outcome;
     },
   },
@@ -402,7 +400,7 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
-  "EP-05": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },
+  "EP-09": { custom: { ANON: () => checkEmailWebhooks("ANON"), MBR: () => checkEmailWebhooks("MBR") } },
 };
 
 export const teamsModerationProbes: ProbeTable = { ...partnerships, ...invitations, ...moderation, ...media, ...endpoints };
