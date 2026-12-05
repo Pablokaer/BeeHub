@@ -19,6 +19,12 @@ export const READ_NOTIFICATION_RETENTION_DAYS = 180;
 /** Resolved reports (actioned or dismissed) are kept this long after resolution. Open reports are kept until resolved. */
 export const RESOLVED_REPORT_RETENTION_DAYS = 365;
 /**
+ * The staff-only copy of reported content on a report (`Report.evidence`, MOD-02) is cleared this
+ * long after the report is resolved; the report itself follows `RESOLVED_REPORT_RETENTION_DAYS`,
+ * which must stay longer. Open reports keep their evidence. Pending legal sign-off.
+ */
+export const REPORT_EVIDENCE_RETENTION_DAYS = 180;
+/**
  * IP addresses on audit log entries are cleared this long after the entry was written; the entry
  * itself follows `AUDIT_LOG_RETENTION_DAYS`. Access logs (IP, date and time) must be kept at least
  * 6 months (Marco Civil da Internet, art. 15), so this is the legal floor and no shorter.
@@ -100,8 +106,8 @@ export async function purgeReadNotifications({ now = new Date(), days = READ_NOT
  * audit log forever: nothing is deleted. The audit log holds the access logs, which must be kept at
  * least 6 months (Marco Civil da Internet, art. 15), so a shorter period is refused. `moderation.*`
  * entries about an account that is still suspended are kept for as long as the suspension lasts.
- * Other entries under legal hold or kept as evidence are MOD-02's concern; until then, set 0 to keep
- * everything.
+ * Moderation evidence (MOD-02) is kept on the report (`Report.evidence`, see purgeReportEvidence),
+ * not in the audit log; set 0 to keep every entry forever.
  */
 export async function purgeAuditLog({ now = new Date(), days = env().AUDIT_LOG_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
   if (days <= 0) {
@@ -124,6 +130,26 @@ export async function purgeResolvedReports({ now = new Date(), days = RESOLVED_R
   const deleted = await deleteInBatches("Report", Prisma.sql`status <> 'OPEN' AND "resolvedAt" < ${cutoff(now, days)}`, batchSize);
   logger.info("retention.purged", { table: "Report", days, deleted });
   return { deleted };
+}
+
+/**
+ * Clears the evidence (`Report.evidence`) of reports resolved more than `days` ago; the report, its
+ * reason and decision stay until purgeResolvedReports deletes them. Open reports are never touched.
+ * Evidence is never kept longer than its report, so `days` above RESOLVED_REPORT_RETENTION_DAYS is refused.
+ */
+export async function purgeReportEvidence({ now = new Date(), days = REPORT_EVIDENCE_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  if (days > RESOLVED_REPORT_RETENTION_DAYS) throw new Error(`Report evidence retention must be at most ${RESOLVED_REPORT_RETENTION_DAYS} days`);
+  const before = cutoff(now, days);
+  let cleared = 0;
+  for (;;) {
+    const count = await db.$executeRaw`
+      UPDATE "Report" SET evidence = NULL
+      WHERE id IN (SELECT id FROM "Report" WHERE evidence IS NOT NULL AND status <> 'OPEN' AND "resolvedAt" < ${before} LIMIT ${batchSize})`;
+    cleared += count;
+    if (count < batchSize) break;
+  }
+  logger.info("retention.purged", { table: "Report", column: "evidence", days, cleared });
+  return { cleared };
 }
 
 /**

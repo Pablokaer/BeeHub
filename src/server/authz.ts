@@ -190,6 +190,17 @@ export async function isBlockedEitherWay(a: string, b: string, tx: Tx = db) {
   return n > 0;
 }
 
+/** True when `userId` and any of `others` have blocked each other (either direction). One query. */
+export async function isBlockedWithAny(userId: string, others: string[], tx: Tx = db) {
+  const ids = [...new Set(others)].filter((id) => id !== userId);
+  if (ids.length === 0) return false;
+  const row = await tx.block.findFirst({
+    where: { OR: [{ blockerId: userId, blockedId: { in: ids } }, { blockerId: { in: ids }, blockedId: userId }] },
+    select: { blockerId: true },
+  });
+  return !!row;
+}
+
 export async function blockedUserIds(userId: string): Promise<string[]> {
   const rows = await db.block.findMany({
     where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
