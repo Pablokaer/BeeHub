@@ -3,6 +3,9 @@
 -- are expired from now on (they can be declined, cancelled or sent again, but not accepted).
 ALTER TABLE "Invitation" ADD COLUMN "expiresAt" TIMESTAMP(3);
 UPDATE "Invitation" SET "expiresAt" = "createdAt" + INTERVAL '14 days';
+-- The default keeps inserts from the previous release (which don't set the column) working during a
+-- rolling deploy; the application always sets it from INVITATION_EXPIRY_DAYS (src/server/invitations.ts).
+ALTER TABLE "Invitation" ALTER COLUMN "expiresAt" SET DEFAULT (CURRENT_TIMESTAMP + '14 days'::interval);
 ALTER TABLE "Invitation" ALTER COLUMN "expiresAt" SET NOT NULL;
 
 -- The daily purge-expired-invitations task looks up PENDING invitations by expiry.
