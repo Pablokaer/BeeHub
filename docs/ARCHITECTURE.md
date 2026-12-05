@@ -17,7 +17,7 @@ Browser ──► Next.js (App Router)
 
 **Rules of the codebase**
 
-- Pages, actions and route handlers never touch Prisma directly for writes; they call services in `src/server`.
+- Pages, actions and route handlers never touch Prisma directly; they call services in `src/server`. ESLint enforces it: under `src/app`, runtime imports of `@/server/db`, `@/generated/prisma/client` or `@prisma/client` are errors (type-only imports and the Prisma enums are allowed).
 - Services receive the acting user explicitly (`Actor`) instead of reading cookies, so they are testable without HTTP and authorization is always explicit.
 - Every service mutation checks permissions itself (`src/server/authz.ts`), regardless of what the UI shows.
 - Inputs are validated with zod schemas in `src/lib/validation.ts`, shared by forms and services.
@@ -138,6 +138,7 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 - Structured JSON logs (`src/server/logger.ts`).
 - Health probes are never prerendered: `/api/health/live` is liveness (no database access; the Docker `HEALTHCHECK` and the Playwright `webServer` wait use it, the latter because the e2e database is migrated only after the server starts), `/api/health/ready` is readiness (database + no unfinished migration; for load balancers), and `/api/health` is an alias of `ready` (`src/server/health.ts`).
 - Docker: standalone output, non-root user, migrations as a separate one-off job (`docker-compose.yml`).
+- Hosting (owner decision, 2026-12-05, issue #168): a **VPS running Docker Compose**, provider not chosen yet (Hetzner, DigitalOcean, Hostinger, ...), so the setup is provider-agnostic. `deploy/docker-compose.prod.yml` runs Caddy (automatic HTTPS), the web and worker images pinned to a `sha-` tag, a one-off migrate service and optionally Postgres 16 on the same box (managed Postgres recommended). The Deploy workflow runs `scripts/deploy/deploy.sh` over SSH. Runbook: [docs/deploy/vps.md](deploy/vps.md).
 - Uploads go through the `Storage` interface (`src/server/storage/`): local disk under `UPLOAD_DIR` by default (single instance with a volume), or a private S3-compatible bucket with `STORAGE_DRIVER=s3` for several instances. `/api/media` authorizes before fetching and streams the object; `npm run storage:migrate` copies existing files to the bucket.
 
 ## 11. Known limitations and next steps
