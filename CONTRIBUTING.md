@@ -100,6 +100,9 @@ These checks must pass before a pull request can merge. They are the names to se
 | Check name | Workflow | What it gates |
 | --- | --- | --- |
 | `test` | CI (`.github/workflows/ci.yml`) | Typecheck, lint, unit and integration tests with coverage thresholds, production build, e2e suite |
+| `Worker and migrate images` | CI | The `worker` and `migrate` Docker images build, the migrate image applies every migration to a throwaway Postgres, and the worker starts, reports healthy and stops cleanly |
+| `Deploy blueprint (VPS)` | CI | The production compose file renders, the Caddyfile validates and the deploy scripts pass shellcheck |
+| `Migration guard` | CI | No destructive change in a new migration and no edit to a migration already on `main`. Added by #202: select it once that job has reported on `main` |
 | `npm audit (high/critical gate)` | Security (`.github/workflows/security.yml`) | High and critical npm advisories outside the allowlist |
 | `CodeQL (javascript-typescript)` | Security | Code scanning of the application |
 | `CodeQL (actions)` | Security | Code scanning of the workflows |
