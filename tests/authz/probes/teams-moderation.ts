@@ -175,7 +175,9 @@ const invitations: ProbeTable = {
       // The inviting ADMIN is demoted before the invitee accepts.
       await db.organizationMember.update({ where: { organizationId_userId: { organizationId: L.org.id, userId: L.ADM.id } }, data: { role: "MEMBER" } });
       const outcome = await act(() => respondToInvitation(a, inv.id, true));
-      expect((await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: L.org.id, userId: a.id } } }))?.role).toBe("EDITOR");
+      // Refused and voided (F-02, #52): no membership is granted and the invitation can't be retried.
+      expect(await db.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: L.org.id, userId: a.id } } })).toBeNull();
+      expect((await db.invitation.findUnique({ where: { id: inv.id } }))?.status).toBe("CANCELED");
       return outcome;
     }),
   },
