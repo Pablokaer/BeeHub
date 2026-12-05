@@ -96,6 +96,7 @@ create a profile ─▶ discover people, projects and opportunities ─▶ apply
 
 ### Settings, data and safety
 - Account settings, privacy, notification preferences, blocked members.
+- **Two-factor authentication** (authenticator app codes, with one-time recovery codes), required for moderators and admins.
 - **Data export** (JSON with every dataset held about the member and download links to their uploads; contents listed on the privacy page) and **account deletion** with a grace period to change your mind.
 - Reports on people, posts and other content, a **moderation console** for staff, and an audit log of sensitive actions.
 - Personal **analytics**: followers, connections, posts and interactions over the last 30 days, visible only to you.
@@ -131,6 +132,8 @@ Prisma 7 (pg adapter) ─▶ PostgreSQL 16 (constraints, trigram indexes)
 - Passwords are hashed with **scrypt** (OWASP parameters); sessions are random tokens stored only as SHA-256 hashes, sent in an HTTP-only cookie.
 - Email verification and password reset use single-use, expiring tokens. Unverified members can browse but not publish, apply, connect or message.
 - Changing the email (current password required) only stores the new address as pending: it takes effect once confirmed from a link sent to that address (24 hours), which also signs out every other session. The current address gets a notice with a "this wasn't me" link (7 days, valid even after the change was confirmed) that keeps or restores it, signs out every session, clears the password and mails a reset link (the address taken back from is told). After a change, the old address stays reserved for 7 days (while that link works): nobody can sign up with it or move another account to it. A new request, a cancel or a password change drops the pending change; the address is re-checked for uniqueness on confirmation, and a request for an address that already has an account looks the same to the requester (that address gets a heads-up instead of a link).
+- **Two-factor authentication** (TOTP, RFC 6238, implemented with `node:crypto`) is set up on `/settings/security`: the user adds the key to an authenticator app (setup key or `otpauth://` link; there is no QR code, to avoid a rendering dependency), confirms with a first code and receives 10 one-time recovery codes, stored only as SHA-256 hashes. The TOTP seed is encrypted at rest with AES-256-GCM under `TWO_FACTOR_ENCRYPTION_KEY`. With 2FA on, a correct password only opens a second sign-in step (a 10-minute, single-use challenge in an HTTP-only cookie, not a session); a password reset also ends at that step. Codes are accepted once per time step, after 5 failed attempts per account each further attempt must wait 30 seconds, doubling up to an hour, and enabling, disabling, failed codes, step-ups and recovery-code use are audit-logged. Turning 2FA on or off needs the password and a code.
+- **Staff** (moderators and admins) must have 2FA on and must have entered a code in the last 15 minutes (at sign-in or on `/moderation/verify`) to use moderation tools or see content only staff can see; until then the console redirects to enrolment or to the step-up page, and the services refuse with `STEP_UP_REQUIRED`.
 - Usernames (the `/u/…` address) are generated from the name at signup and share one namespace with organization and project handles.
 - Each account records the Terms and Privacy Policy versions it accepted, and when (`src/lib/legal.ts`); after a version bump members are asked to accept again.
 - Deleting an account deactivates it at once and erases it after `ACCOUNT_DELETION_GRACE_DAYS` (default 14); signing in or the emailed restore link cancels the deletion until then. See [docs/privacy/retention.md](docs/privacy/retention.md).
@@ -269,6 +272,7 @@ npm run worker                  # second terminal: background jobs (emails, foll
 | `APP_URL` | Public base URL (links in emails, metadata). Must be `https://` in production (plain http only on localhost) |
 | `REQUIRE_EMAIL_VERIFICATION` | Require a confirmed email to publish, apply, connect and message |
 | `SESSION_TTL_DAYS` | Session lifetime |
+| `TWO_FACTOR_ENCRYPTION_KEY` | 32-byte key (base64 or 64 hex characters, e.g. `openssl rand -base64 32`) that encrypts TOTP secrets at rest. Required in production; development and test use a fixed public key when unset. Changing it makes existing authenticator enrolments unreadable (members must set 2FA up again) |
 | `ACCOUNT_DELETION_GRACE_DAYS` | Days (1 to 30, default 14) a deleted account can be restored before it is erased; see [docs/privacy/retention.md](docs/privacy/retention.md) |
 | `TRUSTED_PROXY_HOPS` | Number of reverse proxies that append to `X-Forwarded-For`; 0 ignores the header (only per-account and site-wide limits apply). Required in production |
 | `SMTP_URL` / `MAIL_FROM` | Email delivery. Required in production (`MAIL_FROM` must be a real address, not the example default); leave `SMTP_URL` empty in development to use the dev mailbox |
@@ -412,7 +416,7 @@ Then deploy with `MIGRATION_DATABASE_URL=postgresql://beehub_migrator:…@host/c
 
 ### Demo data
 
-`npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin, sees `/moderation`).
+`npm run db:seed` creates demo members, organizations, projects, opportunities, applications, posts, connections and partnerships. All demo accounts use the password `collab-demo-2026`: `ana@demo.collabhub.local` (project and organization owner), `bruno@…` (student), `carla@…`, `diogo@…`, `elena@…`, `farid@…`, `grace@…`, and `morgan@…` (admin; `/moderation` first asks to set up two-factor authentication).
 
 To review the product with a fuller community around an existing account, run `npm run db:placeholders -- you@example.com`. It fills that account's profile in every field and adds fictitious people, organizations, public and private projects, galleries, opportunities, applications, connections, follows, posts, comments, shares, partnerships, invitations and conversations, all through the service layer. It runs once per database and refuses to run in production.
 
@@ -485,7 +489,7 @@ docs/                   architecture, phases, audit, security, operations and de
 
 ## Deployment and CI
 
-- `docker compose up --build` starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
+- `TWO_FACTOR_ENCRYPTION_KEY=$(openssl rand -base64 32) docker compose up --build` (or put the key in `.env`, and keep it) starts Postgres, runs migrations once, serves the app on port 3000 (standalone Next.js output, non-root user, container health check on `/api/health/live`) and starts the background job `worker` (built from the `build` stage, which has `tsx` and the sources).
 - Health probes: `GET /api/health/live` (process up, no database access) for container liveness/restart checks; `GET /api/health/ready` (database reachable and no unfinished migration; otherwise 503 with `{"status":"error","db":"unavailable"}` or `{"status":"error","migrations":"pending"}`) for load balancer, uptime and post-deploy smoke checks. `/api/health` is an alias of `ready`.
 - Deployments must run the worker (`npm run worker`, same environment as the app) or schedule `POST /api/cron/run-jobs` every minute (`Authorization: Bearer $CRON_SECRET`). Either one also runs the [scheduled tasks](#scheduled-tasks); no other cron entry is needed.
 - Before the first deploy, follow the checklist in [docs/PRODUCTION.md](docs/PRODUCTION.md). Secrets come from the environment or a git-ignored `.env`, never from `docker-compose.yml`.

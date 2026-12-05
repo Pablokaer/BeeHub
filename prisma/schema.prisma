@@ -40,6 +40,7 @@ enum AuthTokenType {
   EMAIL_CHANGE
   /// Sent to the previous address with an email-change notice; undoes the change and secures the account.
   EMAIL_REVERT
+  TWO_FACTOR_LOGIN // password accepted, second factor pending: not a session (see src/server/auth/two-factor.ts)
 }
 
 enum ProfileVisibility {
@@ -388,6 +389,8 @@ model User {
   sessions              Session[]
   authTokens            AuthToken[]
   externalAccounts      ExternalAccount[]
+  twoFactor             TwoFactor?
+  recoveryCodes         RecoveryCode[]
   notificationPrefs     NotificationPreference[]
   skills                UserTag[]
   experiences           Experience[]
@@ -440,6 +443,8 @@ model Session {
   lastSeenAt DateTime @default(now())
   ip         String?
   userAgent  String?
+  /// Last time a second factor was entered in this session (sign-in or step-up). Staff tools require it to be recent.
+  twoFactorVerifiedAt DateTime?
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
@@ -459,6 +464,31 @@ model AuthToken {
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, type])
+}
+
+/// TOTP second factor (RFC 6238). `secret` is the base32 seed encrypted with AES-256-GCM
+/// (src/server/security/secret-box.ts). enabledAt is null while enrolment awaits a first valid code.
+model TwoFactor {
+  userId       String    @id
+  secret       String
+  enabledAt    DateTime?
+  /// Time step of the last accepted code; that step and earlier ones are refused (no replay).
+  lastUsedStep Int?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// One-time recovery codes for a lost authenticator. Only a SHA-256 hash of each (80-bit) code is kept.
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
 }
 
 /// Prepared for future OAuth providers (GitHub, Google, ...). Not used by the UI yet.

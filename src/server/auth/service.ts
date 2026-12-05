@@ -1,5 +1,6 @@
 import "server-only";
 import type { z } from "zod";
+import type { Prisma } from "@/generated/prisma/client";
 import type { signupSchema } from "@/lib/validation";
 import { db, type Tx } from "../db";
 import { env } from "../env";
@@ -15,6 +16,8 @@ import { eraseMedia, eraseTraces, releaseEngagement } from "./erasure";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { PRIVACY_VERSION, TERMS_VERSION, hasAcceptedCurrentTerms } from "@/lib/legal";
 import { randomInt } from "node:crypto";
+import { requirePassword } from "./password";
+import { issueLoginChallenge } from "./two-factor";
 import type { Actor, RequestContext, Viewer } from "./types";
 
 // Serialize credential transitions, token issuance and status changes for the same account.
@@ -134,7 +137,7 @@ export async function authenticate(email: string, password: string, ctx: Request
     if (e instanceof RateLimitError) logger.warn("auth.login_throttled", { emailHash: sha256(account) });
     throw e;
   });
-  const user = await db.user.findUnique({ where: { email: account }, include: { profile: true } });
+  const user = await db.user.findUnique({ where: { email: account }, include: { profile: true, twoFactor: { select: { enabledAt: true } } } });
   if (!user || !user.passwordHash || user.status === "DELETED") {
     await verifyPassword(password, await getDummyHash());
     await audit({ action: "auth.login_failed", entityType: "User", metadata: { emailHash: sha256(account) }, ip: ctx.ip });
@@ -155,34 +158,49 @@ export async function authenticate(email: string, password: string, ctx: Request
     throw new ValidationError("Incorrect email or password.");
   }
   if (user.status === "SUSPENDED") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
-  // Re-read under the account's lock: the erasure task (or a moderator) may have changed it since the
-  // read above. Signing in during the deletion grace period keeps the account, and a deactivated
-  // account becomes active again, in the same transaction.
+  await resetRateLimit("login", subject);
+  await resetRateLimit("loginAccount", account);
+  // With two-factor on, the password only opens the second step (its own per-account limit applies there);
+  // the sign-in's effects (cancelling a pending deletion, reactivating) wait for the code.
+  if (user.twoFactor?.enabledAt) {
+    const challenge = await issueLoginChallenge(user.id);
+    await audit({ actorId: user.id, action: "auth.two_factor_challenged", entityType: "User", entityId: user.id, ip: ctx.ip });
+    return { user, twoFactorChallenge: challenge };
+  }
+  await completeSignIn(user.id, ctx);
+  return { user, twoFactorChallenge: null };
+}
+
+/**
+ * The effects of a successful sign-in, once every factor is accepted (the password, or the password and
+ * a second factor via completeLoginChallenge). Re-reads the account under its lock: the erasure task (or a
+ * moderator) may have changed it since. Signing in during the deletion grace period keeps the account,
+ * and a deactivated account becomes active again, in the same transaction.
+ */
+export async function completeSignIn(userId: string, ctx: RequestContext = {}, loginMetadata?: Prisma.InputJsonValue) {
   const outcome = await db.$transaction(async (tx) => {
-    await lockCredentials(tx, user.id);
-    const current = await tx.user.findUnique({ where: { id: user.id }, select: { status: true, email: true, deletionScheduledFor: true } });
+    await lockCredentials(tx, userId);
+    const current = await tx.user.findUnique({ where: { id: userId }, select: { status: true, email: true, deletionScheduledFor: true } });
     if (!current || current.status === "DELETED") return "gone" as const;
     if (current.status === "SUSPENDED") return "suspended" as const;
-    const deletionCancelled = await clearPendingDeletion(tx, user.id);
-    if (deletionCancelled) await queueEmail(tx, { kind: "deletion-cancelled", to: current.email, userId: user.id });
-    const { count } = await tx.user.updateMany({ where: { id: user.id, status: "DEACTIVATED" }, data: { status: "ACTIVE" } });
-    await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    const deletionCancelled = await clearPendingDeletion(tx, userId);
+    if (deletionCancelled) await queueEmail(tx, { kind: "deletion-cancelled", to: current.email, userId });
+    const { count } = await tx.user.updateMany({ where: { id: userId, status: "DEACTIVATED" }, data: { status: "ACTIVE" } });
+    await tx.user.update({ where: { id: userId }, data: { lastLoginAt: new Date() } });
     return { deletionCancelled, reactivated: count > 0 };
   });
   if (outcome === "gone") throw new ValidationError("Incorrect email or password.");
   if (outcome === "suspended") throw new ForbiddenError("This account has been suspended. Contact support if you think this is a mistake.");
   if (outcome.deletionCancelled) {
-    await audit({ actorId: user.id, action: "auth.deletion_cancelled", entityType: "User", entityId: user.id, metadata: { via: "login" }, ip: ctx.ip });
+    await audit({ actorId: userId, action: "auth.deletion_cancelled", entityType: "User", entityId: userId, metadata: { via: "login" }, ip: ctx.ip });
   }
-  if (outcome.reactivated) await audit({ actorId: user.id, action: "auth.reactivated", entityType: "User", entityId: user.id, ip: ctx.ip });
-  await resetRateLimit("login", subject);
-  await resetRateLimit("loginAccount", account);
-  await audit({ actorId: user.id, action: "auth.login", entityType: "User", entityId: user.id, ip: ctx.ip });
+  if (outcome.reactivated) await audit({ actorId: userId, action: "auth.reactivated", entityType: "User", entityId: userId, ip: ctx.ip });
+  await audit({ actorId: userId, action: "auth.login", entityType: "User", entityId: userId, ...(loginMetadata !== undefined ? { metadata: loginMetadata } : {}), ip: ctx.ip });
   if (outcome.deletionCancelled) await flushInlineJobs();
-  return user;
 }
 
-export async function createSession(userId: string, ctx: RequestContext = {}) {
+/** `twoFactorVerified`: the sign-in included a second factor, so staff tools are open for a few minutes. */
+export async function createSession(userId: string, ctx: RequestContext = {}, opts: { twoFactorVerified?: boolean } = {}) {
   const token = randomToken(32);
   const expiresAt = new Date(Date.now() + env().SESSION_TTL_DAYS * 86400 * 1000);
   await db.session.create({
@@ -192,6 +210,7 @@ export async function createSession(userId: string, ctx: RequestContext = {}) {
       expiresAt,
       ip: ctx.ip?.slice(0, 64) ?? null,
       userAgent: ctx.userAgent?.slice(0, 300) ?? null,
+      twoFactorVerifiedAt: opts.twoFactorVerified ? new Date() : null,
     },
   });
   return { token, expiresAt };
@@ -205,10 +224,12 @@ export async function viewerFromSessionToken(token: string): Promise<Viewer | nu
       id: true,
       expiresAt: true,
       lastSeenAt: true,
+      twoFactorVerifiedAt: true,
       user: {
         select: {
           id: true, email: true, username: true, role: true, status: true, emailVerifiedAt: true,
           profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } },
+          twoFactor: { select: { enabledAt: true } },
         },
       },
     },
@@ -220,6 +241,7 @@ export async function viewerFromSessionToken(token: string): Promise<Viewer | nu
   if (Date.now() - session.lastSeenAt.getTime() > 10 * 60 * 1000) {
     await db.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
   }
+  const twoFactorEnabled = !!u.twoFactor?.enabledAt;
   return {
     id: u.id,
     email: u.email,
@@ -231,6 +253,8 @@ export async function viewerFromSessionToken(token: string): Promise<Viewer | nu
     avatarKey: u.profile?.avatarKey ?? null,
     avatarArt: u.profile?.avatarArt ?? null,
     headline: u.profile?.headline ?? null,
+    twoFactorEnabled,
+    twoFactorVerifiedAt: twoFactorEnabled ? session.twoFactorVerifiedAt : null,
   };
 }
 
@@ -338,31 +362,24 @@ export async function resetPassword(token: string, password: string, ctx: Reques
     });
     if (consumed.count !== 1) throw new ValidationError("This reset link is invalid or has expired. Request a new one.");
     await tx.session.deleteMany({ where: { userId: record.userId } });
+    await tx.authToken.deleteMany({ where: { userId: record.userId, type: "TWO_FACTOR_LOGIN" } });
     await dropPendingEmailChange(tx, record.userId);
     const updated = await tx.user.update({
       where: { id: record.userId },
       data: { passwordHash, emailVerifiedAt: new Date() },
-      include: { profile: true },
+      include: { profile: true, twoFactor: { select: { enabledAt: true } } },
     });
     // The address is now verified and the reset done: links still waiting to be sent are moot.
     await cancelQueuedEmails(tx, record.userId, ["password-reset", "verify-email"]);
     await queueEmail(tx, { kind: "password-changed", to: updated.email, userId: updated.id });
     return updated;
   });
-  // The owner proved control of the address: lift any sign-in backoff built up by others.
+  // The owner proved control of the address: lift any sign-in and code backoff built up by others.
   await resetRateLimit("loginAccount", user.email);
+  await resetRateLimit("twoFactor", user.id);
   await audit({ actorId: user.id, action: "auth.password_reset", entityType: "User", entityId: user.id, ip: ctx.ip });
   await flushInlineJobs();
   return user;
-}
-
-async function requirePassword(actor: Actor, password: string) {
-  await rateLimit("login", `sensitive-account|${actor.id}`);
-  const user = await db.user.findUnique({ where: { id: actor.id }, select: { passwordHash: true } });
-  if (!user) throw new UnauthenticatedError();
-  if (!(await verifyPassword(password, user.passwordHash))) {
-    throw new ValidationError("Please check the highlighted fields.", { currentPassword: "Incorrect password" });
-  }
 }
 
 export async function changePassword(actor: Actor, currentPassword: string, password: string, currentToken: string | null) {
@@ -371,7 +388,7 @@ export async function changePassword(actor: Actor, currentPassword: string, pass
   const passwordHash = await hashPassword(password);
   const user = await db.$transaction(async (tx) => {
     await lockCredentials(tx, actor.id);
-    await tx.authToken.deleteMany({ where: { userId: actor.id, type: "PASSWORD_RESET" } });
+    await tx.authToken.deleteMany({ where: { userId: actor.id, type: { in: ["PASSWORD_RESET", "TWO_FACTOR_LOGIN"] } } });
     await cancelQueuedEmails(tx, actor.id, ["password-reset"]);
     // A pending email change was authorized with the old password: it must be requested again.
     await dropPendingEmailChange(tx, actor.id);
@@ -381,6 +398,7 @@ export async function changePassword(actor: Actor, currentPassword: string, pass
   });
   await revokeOtherSessions(actor, currentToken);
   await resetRateLimit("loginAccount", user.email);
+  await resetRateLimit("twoFactor", actor.id);
   await audit({ actorId: actor.id, action: "auth.password_changed", entityType: "User", entityId: actor.id });
   await flushInlineJobs();
 }
@@ -496,7 +514,7 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
   if (!record || record.type !== "EMAIL_REVERT" || !record.email || record.usedAt || record.expiresAt < new Date()) throw invalid();
   const { userId } = record;
   const restore = record.email.toLowerCase();
-  let outcome: { from: string } | "taken";
+  let outcome: { from: string; twoFactorRemoved: boolean } | "taken";
   try {
     outcome = await db.$transaction(async (tx) => {
       await lockCredentials(tx, userId);
@@ -509,6 +527,8 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
         // before the reservation existed. Still stop any change in progress and sign everyone out, but
         // keep the link usable so the owner can retry once support has freed the address.
         await dropPendingEmailChange(tx, userId);
+        // Signing everyone out includes sign-ins waiting for their second factor.
+        await tx.authToken.deleteMany({ where: { userId, type: "TWO_FACTOR_LOGIN" } });
         return "taken" as const;
       }
       const consumed = await tx.authToken.updateMany({
@@ -517,6 +537,10 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
       });
       if (consumed.count !== 1) throw invalid();
       await tx.authToken.deleteMany({ where: { userId } });
+      // Whoever changed the email may also have bound their own authenticator, which would lock the owner
+      // out after the password reset below. A revert always turns two-factor off; the owner can enrol again.
+      const twoFactorRemoved = (await tx.twoFactor.deleteMany({ where: { userId } })).count > 0;
+      await tx.recoveryCode.deleteMany({ where: { userId } });
       await cancelQueuedEmails(tx, userId, ["verify-email", "password-reset", "email-change-confirm", "email-in-use", "email-change-notice"]);
       await tx.user.update({
         where: { id: userId },
@@ -525,7 +549,7 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
       await queueEmail(tx, { kind: "password-reset", to: restore, userId });
       // Tell the address the account was taken back from that it no longer has access.
       if (moved) await queueEmail(tx, { kind: "email-change-reverted", to: user.email, userId });
-      return { from: user.email };
+      return { from: user.email, twoFactorRemoved };
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ConflictError(RESTORE_TAKEN);
@@ -533,10 +557,14 @@ export async function revertEmailChange(token: string, ctx: RequestContext = {})
   }
   if (outcome === "taken") throw new ConflictError(RESTORE_TAKEN);
   await resetRateLimit("loginAccount", restore);
+  await resetRateLimit("twoFactor", userId);
   await audit({
     actorId: userId, action: "auth.email_change_reverted", entityType: "User", entityId: userId,
-    metadata: { fromEmailHash: sha256(outcome.from), emailHash: sha256(restore) }, ip: ctx.ip,
+    metadata: { fromEmailHash: sha256(outcome.from), emailHash: sha256(restore), twoFactorRemoved: outcome.twoFactorRemoved }, ip: ctx.ip,
   });
+  if (outcome.twoFactorRemoved) {
+    await audit({ actorId: userId, action: "auth.two_factor_disabled", entityType: "User", entityId: userId, metadata: { reason: "email_change_reverted" }, ip: ctx.ip });
+  }
   await flushInlineJobs();
   return restore;
 }
@@ -686,6 +714,8 @@ export async function eraseAccount(userId: string, now = new Date()) {
     await tx.session.deleteMany({ where: { userId } });
     await tx.authToken.deleteMany({ where: { userId } });
     await tx.externalAccount.deleteMany({ where: { userId } });
+    await tx.twoFactor.deleteMany({ where: { userId } });
+    await tx.recoveryCode.deleteMany({ where: { userId } });
     await tx.notificationPreference.deleteMany({ where: { userId } });
     await tx.profile.deleteMany({ where: { userId } });
     await tx.handle.deleteMany({ where: { userId } });

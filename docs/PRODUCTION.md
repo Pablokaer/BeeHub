@@ -11,6 +11,7 @@ With `NODE_ENV=production` (the Docker image sets it), the app server and the wo
 | `APP_URL` | Must be `https://`. Plain `http://` is accepted only for `localhost`, `127.0.0.1` and `[::1]` (the local Compose stack and the e2e suite). Session cookies are `Secure` in production and links in emails must not travel in clear. |
 | `CRON_SECRET`, `EMAIL_WEBHOOK_SECRET`, `METRICS_TOKEN` | Optional: empty disables the endpoint. When set: at least 32 characters, and not a placeholder (`change-me`, `your-...`, `example`, `secret`, a repeated character, ...). |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Optional. When set: base64 for a 16, 24 or 32-byte AES key, not a placeholder. |
+| `TWO_FACTOR_ENCRYPTION_KEY` | **Required.** 32 bytes as base64 or 64 hex characters (`openssl rand -base64 32`), not a placeholder: a repeated value or base64 of readable text is refused. Keep it stable: changing it makes existing two-factor enrolments unreadable. |
 | `SMTP_URL`, `MAIL_FROM` | Required unless `MAIL_TRANSPORT=log`. `MAIL_FROM` must be a real address, not `example.com`, `*.local`, `*.test`, ... See [Production email](../README.md#production-email). |
 | `TRUSTED_PROXY_HOPS` | Must be set explicitly (`0` when no proxy appends `X-Forwarded-For`). |
 | `MAIL_STORE_BODIES` | Must not be on: it stores live verification and reset links in the outbox (local development only). |
@@ -25,7 +26,7 @@ Generate every secret with `openssl rand -base64 32` (44 characters). New secret
 ## Where secrets live
 
 - **Never** in `docker-compose.yml`, the Dockerfile or the repository. `.env` is git-ignored.
-- **Docker Compose** reads `${CRON_SECRET}`, `${EMAIL_WEBHOOK_SECRET}` and `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` from the shell or from a `.env` file next to `docker-compose.yml`. All are optional for the local stack.
+- **Docker Compose** reads `${CRON_SECRET}`, `${EMAIL_WEBHOOK_SECRET}`, `${TWO_FACTOR_ENCRYPTION_KEY}` and `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` from the shell or from a `.env` file next to `docker-compose.yml`. All are optional for the local stack, except `TWO_FACTOR_ENCRYPTION_KEY`, which Compose requires (generate one and keep it in `.env`).
 - **Real hosts** (Kubernetes, ECS, Fly, Render, ...): use the platform's secret store and expose the values as environment variables to both the app and the worker, which share one environment.
 - **`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`** is read by `next build` and embedded in the build output, so it belongs to the **image build**, not only to the runtime. The Dockerfile takes it as an optional BuildKit secret (`id=server_actions_key`), which keeps it out of the image history:
 

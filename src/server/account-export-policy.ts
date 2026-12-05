@@ -70,12 +70,16 @@ export const USER_FIELDS: Record<string, ExportDecision> = {
   mentions: { export: "user.mentions" },
   filledOpportunities: { export: "user.filledOpportunities" },
   handle: { export: "user.handle.handle" },
+  twoFactor: { export: "twoFactor.enabledAt" },
+  recoveryCodes: { exclude: "Secret: recovery code hashes. Only how many are left is exported (twoFactor.recoveryCodesLeft)." },
 };
 
 /** Every model in the schema. */
 export const MODELS: Record<string, ExportDecision> = {
   User: { export: "user" },
   Session: { export: "user.sessions" },
+  TwoFactor: { export: "twoFactor.enabled" },
+  RecoveryCode: { exclude: "Secret: recovery code hashes; only the count left is exported." },
   AuthToken: { exclude: "Secret: token hashes." },
   ExternalAccount: { export: "user.externalAccounts" },
   Handle: { export: "user.handle" },

@@ -50,7 +50,7 @@ async function measure(path: string, viewer: string, fn: () => Promise<unknown>,
 
 async function viewerFor(id: string): Promise<Viewer> {
   const u = await db.user.findUniqueOrThrow({ where: { id }, select: { id: true, email: true, username: true, role: true, status: true, profile: { select: { displayName: true, avatarKey: true, headline: true } } } });
-  return { id: u.id, email: u.email, username: u.username, role: u.role, status: u.status, emailVerified: true, displayName: u.profile?.displayName ?? u.username, avatarKey: null, avatarArt: null, headline: null };
+  return { id: u.id, email: u.email, username: u.username, role: u.role, status: u.status, emailVerified: true, displayName: u.profile?.displayName ?? u.username, avatarKey: null, avatarArt: null, headline: null, twoFactorEnabled: false };
 }
 
 async function graphSize(id: string) {

@@ -2,9 +2,9 @@ import "server-only";
 import type { ReportReason, ReportStatus, ReportTarget } from "@/generated/prisma/enums";
 import { db } from "./db";
 import { audit } from "./audit";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
+import { ConflictError, ForbiddenError, NotFoundError, StepUpRequiredError, ValidationError } from "./errors";
 import { rateLimit } from "./security/rate-limit";
-import { isStaff, type Actor } from "./auth/types";
+import { hasRecentTwoFactor, isStaff, type Actor } from "./auth/types";
 import { lockCredentials } from "./auth/service";
 import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
@@ -37,8 +37,10 @@ export async function fileReport(actor: Actor, input: { targetType: ReportTarget
   return r;
 }
 
+/** Staff only, and only with a second factor entered recently in this session (SEC-09). */
 function assertStaff(actor: Actor) {
   if (!isStaff(actor)) throw new ForbiddenError();
+  if (!hasRecentTwoFactor(actor)) throw new StepUpRequiredError();
 }
 
 /** Loads a short preview of each reported item for the moderation queue. */

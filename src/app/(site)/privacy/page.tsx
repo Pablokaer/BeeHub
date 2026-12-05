@@ -376,13 +376,13 @@ const sections: LegalSection[] = [
           </li>
           <li>Notifications you received, reports you filed, and the emails we sent you (type, address, subject and status).</li>
           <li>
-            Security history: your sessions, sign-ins and failed sign-in attempts with their IP address and device (browser); moderation actions on your account are listed
-            with the date only.
+            Security history: your sessions, sign-ins and failed sign-in attempts with their IP address and device (browser), and whether two-factor authentication is on
+            (since when, and how many recovery codes are left); moderation actions on your account are listed with the date only.
           </li>
           <li>Every image you uploaded, with its size and type and a download link. The link works while you are signed in to your account.</li>
         </List>
         <p>
-          It leaves out your password hash and the secret parts of sign-in and reset links, and other members’ private data: who blocked you, reports others filed, and
+          It leaves out your password hash, your two-factor secret key and recovery codes, the secret parts of sign-in and reset links, and other members’ private data: who blocked you, reports others filed, and
           reviewers’ private notes on your applications.
         </p>
         <p>

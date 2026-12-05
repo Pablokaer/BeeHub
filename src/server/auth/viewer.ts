@@ -1,15 +1,17 @@
 import "server-only";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { env } from "../env";
 import { clientIpFrom } from "../security/client-ip";
 import { EmailNotVerifiedError, UnauthenticatedError } from "../errors";
 import { createSession, deleteSessionByToken, viewerFromSessionToken } from "./service";
-import type { RequestContext, Viewer } from "./types";
+import { hasRecentTwoFactor, isStaff, type RequestContext, type Viewer } from "./types";
 
 export const SESSION_COOKIE = "ch_session";
+/** Pending second sign-in step (see issueLoginChallenge). Not a session: it only lets its holder submit a code. */
+export const TWO_FACTOR_COOKIE = "ch_2fa";
 
 /** Current viewer for this request (deduplicated per render with React cache). */
 export const getViewer = cache(async (): Promise<Viewer | null> => {
@@ -41,6 +43,18 @@ export async function requireVerifiedViewer(): Promise<Viewer> {
   return viewer;
 }
 
+/**
+ * For staff-only pages: a 404 for everyone else, then the enrolment page while the account has no
+ * second factor, then the step-up page when the session's last code is older than the staff window.
+ */
+export async function requireStaffPage(path: string): Promise<Viewer> {
+  const viewer = await requireViewerPage(path);
+  if (!isStaff(viewer)) notFound();
+  if (!viewer.twoFactorEnabled) redirect("/settings/security?required=staff");
+  if (!hasRecentTwoFactor(viewer)) redirect(`/moderation/verify?next=${encodeURIComponent(path)}`);
+  return viewer;
+}
+
 export function assertVerified(viewer: Pick<Viewer, "emailVerified">) {
   if (env().REQUIRE_EMAIL_VERIFICATION && !viewer.emailVerified) throw new EmailNotVerifiedError();
 }
@@ -57,9 +71,9 @@ export async function getSessionToken() {
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }
 
-export async function startSession(userId: string) {
+export async function startSession(userId: string, opts: { twoFactorVerified?: boolean } = {}) {
   const ctx = await getRequestContext();
-  const { token, expiresAt } = await createSession(userId, ctx);
+  const { token, expiresAt } = await createSession(userId, ctx, opts);
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -74,4 +88,23 @@ export async function endSession() {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (token) await deleteSessionByToken(token);
   jar.delete(SESSION_COOKIE);
+}
+
+export async function setLoginChallengeCookie(token: string, expiresAt: Date) {
+  (await cookies()).set(TWO_FACTOR_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env().NODE_ENV === "production",
+    path: "/login",
+    expires: expiresAt,
+  });
+}
+
+export async function getLoginChallengeToken() {
+  const token = (await cookies()).get(TWO_FACTOR_COOKIE)?.value;
+  return token && token.length <= 100 ? token : null;
+}
+
+export async function clearLoginChallengeCookie() {
+  (await cookies()).delete({ name: TWO_FACTOR_COOKIE, path: "/login" });
 }

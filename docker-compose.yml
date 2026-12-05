@@ -19,6 +19,9 @@ x-app-env: &app-env
   EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET:-}
   # No reverse proxy in front of the app here; set to the number of proxies that append X-Forwarded-For.
   TRUSTED_PROXY_HOPS: "0"
+  # Encrypts TOTP secrets at rest (AES-256-GCM). Required: set it in the shell or `.env` (openssl rand -base64 32),
+  # and keep it, or existing two-factor enrolments become unreadable. The app refuses placeholders.
+  TWO_FACTOR_ENCRYPTION_KEY: ${TWO_FACTOR_ENCRYPTION_KEY:?set TWO_FACTOR_ENCRYPTION_KEY (openssl rand -base64 32) in the shell or .env}
   # Uploads stay on the `uploads` volume (STORAGE_DRIVER=local), which suits this single app instance.
   # To run several app instances, use a bucket instead: STORAGE_DRIVER: s3 plus S3_BUCKET, S3_REGION and,
   # for R2/MinIO, S3_ENDPOINT (and S3_FORCE_PATH_STYLE: "true" for MinIO). See README "Media storage".

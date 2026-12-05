@@ -4,7 +4,7 @@
  * their own, so every cell starts from the same state.
  */
 import { db } from "@/server/db";
-import type { Viewer } from "@/server/auth/types";
+import { isStaff, type Viewer } from "@/server/auth/types";
 import type { Prisma } from "@/generated/prisma/client";
 import type { EntityStatus, ProjectVisibility, SiteRole, UserStatus } from "@/generated/prisma/enums";
 
@@ -27,10 +27,18 @@ export async function mkUser(o: { role?: SiteRole; verified?: boolean; status?: 
       handle: { create: { handle: username } },
     },
   });
-  return {
+  const viewer: U = {
     id: u.id, username: u.username, role: u.role, status: u.status, emailVerified: !!u.emailVerifiedAt,
     email: u.email, displayName: `Name ${username}`, avatarKey: null, avatarArt: null, headline: null,
+    twoFactorEnabled: false,
   };
+  if (!isStaff(u)) return viewer;
+  // Staff powers need two-factor on and a recent code (SEC-09): the matrix's STAFF columns describe staff
+  // who have enrolled and stepped up. The secret is never read here. The getter keeps the step-up fresh
+  // for the whole run; signIn (harness.ts) does the same for staff sessions.
+  await db.twoFactor.create({ data: { userId: u.id, secret: "authz-fixture", enabledAt: new Date() } });
+  viewer.twoFactorEnabled = true;
+  return Object.defineProperty(viewer, "twoFactorVerifiedAt", { get: () => new Date(), enumerable: true });
 }
 
 /** Memoizes an async fixture for the whole run. */

@@ -17,8 +17,10 @@ import {
   verifyEmail,
   viewerFromSessionToken,
 } from "@/server/auth/service";
+import { confirmTwoFactorEnrollment, getTwoFactorStatus, startTwoFactorEnrollment } from "@/server/auth/two-factor";
 import { getPublicProfile } from "@/server/profiles";
 import { sha256 } from "@/server/security/crypto";
+import { base32Decode, totp } from "@/server/security/totp";
 import { createUser, drainJobs, resetDb } from "../helpers";
 
 /** Emails are sent by the `send-email` job: run the queue as the worker would, then read the outbox. */
@@ -74,7 +76,8 @@ describe("authentication", () => {
     const u = await createUser({ username: "bob" });
     await expect(authenticate(u.email, "wrong password!!", { ip: "1.1.1.1" })).rejects.toThrow(/Incorrect/);
     await expect(authenticate("nobody@example.test", "whatever123", { ip: "1.1.1.1" })).rejects.toThrow(/Incorrect/);
-    const user = await authenticate(u.email, "correct horse battery", { ip: "1.1.1.1" });
+    const { user, twoFactorChallenge } = await authenticate(u.email, "correct horse battery", { ip: "1.1.1.1" });
+    expect(twoFactorChallenge).toBeNull();
     const { token } = await createSession(user.id);
     const viewer = await viewerFromSessionToken(token);
     expect(viewer).toMatchObject({ id: u.id, username: "bob", emailVerified: true });
@@ -315,8 +318,40 @@ describe("email change (SEC-11)", () => {
     // The owner sets a new password from the restored address.
     const reset = await sentMail({ where: { to: u.email, kind: "password-reset" } });
     await resetPassword(tokenFrom(reset.text), "a brand new password");
-    await expect(authenticate(u.email, "a brand new password")).resolves.toMatchObject({ id: u.id });
+    await expect(authenticate(u.email, "a brand new password")).resolves.toMatchObject({ user: { id: u.id }, twoFactorChallenge: null });
     await expect(revertEmailChange(tokenFrom(notice.text))).rejects.toThrow(/invalid/);
+  });
+
+  it("turns off two-factor a hijacker enabled, so the owner isn't locked out after reverting", async () => {
+    const u = await createUser();
+    await changeEmail(u, NEW, PASSWORD);
+    const notice = await sentMail({ where: { to: u.email, kind: "email-change-notice" } });
+    const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
+    const attacker = await createSession(u.id);
+    await confirmEmailChange(tokenFrom(confirm.text), attacker.token);
+    // The hijacker binds their own authenticator.
+    await startTwoFactorEnrollment(u);
+    const { secret } = (await getTwoFactorStatus({ ...u, email: NEW })).pending!;
+    await confirmTwoFactorEnrollment(u, PASSWORD, totp(base32Decode(secret), Date.now()), attacker.token);
+    expect((await authenticate(NEW, PASSWORD)).twoFactorChallenge).not.toBeNull();
+
+    await revertEmailChange(tokenFrom(notice.text));
+    expect(await db.twoFactor.count({ where: { userId: u.id } })).toBe(0);
+    expect(await db.recoveryCode.count({ where: { userId: u.id } })).toBe(0);
+    expect(await db.authToken.count({ where: { userId: u.id, type: "TWO_FACTOR_LOGIN" } })).toBe(0);
+    expect(await sessionsOf(u.id)).toEqual([]);
+    expect(await viewerFromSessionToken(attacker.token)).toBeNull();
+    expect(await db.auditLog.findFirst({ where: { entityId: u.id, action: "auth.two_factor_disabled" } })).toMatchObject({ metadata: { reason: "email_change_reverted" } });
+    expect(await db.auditLog.findFirst({ where: { entityId: u.id, action: "auth.email_change_reverted" } })).toMatchObject({ metadata: { twoFactorRemoved: true } });
+
+    // The owner resets the password from the restored address and signs in with it alone.
+    const reset = await sentMail({ where: { to: u.email, kind: "password-reset" } });
+    const owner = await resetPassword(tokenFrom(reset.text), "the owner's new password");
+    expect(owner.twoFactor).toBeNull();
+    const { user, twoFactorChallenge } = await authenticate(u.email, "the owner's new password");
+    expect(twoFactorChallenge).toBeNull();
+    const { token } = await createSession(user.id);
+    expect(await viewerFromSessionToken(token)).toMatchObject({ id: u.id, email: u.email, twoFactorEnabled: false });
   });
 
   it("reserves the old address so a squatter can't block the revert", async () => {

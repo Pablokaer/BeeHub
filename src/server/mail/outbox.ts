@@ -67,8 +67,11 @@ export const EMAIL_CHANGE_TTL_MS = 24 * 3600 * 1000;
 /** Long enough for the owner to notice a hijack after it was confirmed. */
 export const EMAIL_REVERT_TTL_MS = 7 * 24 * 3600 * 1000;
 
+/** Tokens sent by email. TWO_FACTOR_LOGIN challenges live in a cookie (src/server/auth/two-factor.ts). */
+type EmailedTokenType = Exclude<AuthTokenType, "TWO_FACTOR_LOGIN">;
+
 /** A restore link (ACCOUNT_RESTORE) has no fixed lifetime: it expires when the deletion grace period ends. */
-const TOKEN_TTL_MS: Record<Exclude<AuthTokenType, "ACCOUNT_RESTORE">, number> = {
+const TOKEN_TTL_MS: Record<Exclude<EmailedTokenType, "ACCOUNT_RESTORE">, number> = {
   EMAIL_VERIFY: VERIFY_TTL_MS,
   PASSWORD_RESET: RESET_TTL_MS,
   EMAIL_CHANGE: EMAIL_CHANGE_TTL_MS,
@@ -240,7 +243,7 @@ type User = { email: string; pendingEmail: string | null; status: string; emailV
  * Whether the email still applies, and the address the token is bound to (AuthToken.email). For the
  * notice to the previous address, `newEmail` is the address being moved to.
  */
-function tokenTarget(type: AuthTokenType, user: User, to: string): { email: string | null; newEmail?: string } | null {
+function tokenTarget(type: EmailedTokenType, user: User, to: string): { email: string | null; newEmail?: string } | null {
   switch (type) {
     case "EMAIL_VERIFY":
       return user.email === to && !user.emailVerifiedAt && user.status !== "DELETED" ? { email: null } : null;
@@ -267,7 +270,7 @@ function tokenTarget(type: AuthTokenType, user: User, to: string): { email: stri
  * already verified, the change or the deletion was cancelled, or the account can no longer use the link.
  * A restore link expires when the deletion grace period ends.
  */
-async function issueTokenAndRender(row: OutboxRow, userId: string, type: AuthTokenType): Promise<Rendered | null> {
+async function issueTokenAndRender(row: OutboxRow, userId: string, type: EmailedTokenType): Promise<Rendered | null> {
   const token = randomToken(32);
   const tokenHash = sha256(token);
   const issued = await db.$transaction(async (tx) => {

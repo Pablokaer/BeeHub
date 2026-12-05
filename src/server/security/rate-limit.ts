@@ -10,6 +10,9 @@ export const RATE_RULES = {
   // Per account, any IP: free consecutive attempts, then exponential backoff (see backoffLimit).
   // The window is how long an idle streak is remembered.
   loginAccount: { limit: 5, windowSec: 24 * 60 * 60 },
+  // Second-factor codes per account (sign-in step, step-up, enrolment, recovery codes, turning it off):
+  // free attempts, then exponential backoff (see backoffLimit). The window is how long a streak is remembered.
+  twoFactor: { limit: 5, windowSec: 24 * 60 * 60 },
   signup: { limit: 5, windowSec: 60 * 60 },
   // Site-wide signup cap used when the client address is unknown (no trusted proxy).
   signupGlobal: { limit: 100, windowSec: 60 * 60 },

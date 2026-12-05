@@ -48,6 +48,33 @@ export function s3SecretProblem(value: string | undefined): string | null {
   return isPlaceholderSecret(v) ? "S3_SECRET_ACCESS_KEY is a placeholder (a default or example key); use the key issued for the bucket" : null;
 }
 
+/** A 32-byte key given as 64 hex characters or base64(url), or null when it is anything else. */
+export function decodeEncryptionKey(raw: string): Buffer | null {
+  const value = raw.trim();
+  if (/^[0-9a-f]{64}$/i.test(value)) return Buffer.from(value, "hex");
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return null;
+  const buf = Buffer.from(value, "base64");
+  return buf.length === 32 ? buf : null;
+}
+
+/**
+ * Why the key that encrypts TOTP secrets at rest is unusable in production, or null. Required: without it
+ * secrets would be encrypted with the public development key. Refuses placeholders, and keys whose bytes
+ * are all printable text (base64 of a typed phrase, like the local-stack example): 32 random bytes from
+ * `openssl rand` practically never are. Malformed keys are refused in every environment by parseEnv.
+ */
+export function twoFactorKeyProblem(value: string | undefined): string | null {
+  const name = "TWO_FACTOR_ENCRYPTION_KEY";
+  const v = (value ?? "").trim();
+  if (!v) return `${name} must be set in production (generate one with: openssl rand -base64 32)`;
+  const key = decodeEncryptionKey(v);
+  if (!key) return null; // parseEnv reports the format
+  if (isPlaceholderSecret(v) || key.every((b) => b >= 0x20 && b < 0x7f) || new Set(key).size < 8) {
+    return `${name} is a placeholder; generate one with: openssl rand -base64 32`;
+  }
+  return null;
+}
+
 /** Why CSP_REPORT_ONLY is ambiguous, or null. Anything but "true" enforces the policy, so a typo must not pass silently. */
 export function cspReportOnlyProblem(value: string | undefined): string | null {
   const v = (value ?? "").trim();
@@ -73,6 +100,7 @@ export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: str
     secretProblem("METRICS_TOKEN", source.METRICS_TOKEN) ??
     serverActionsKeyProblem(source.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) ??
     s3SecretProblem(source.S3_SECRET_ACCESS_KEY) ??
+    twoFactorKeyProblem(source.TWO_FACTOR_ENCRYPTION_KEY) ??
     cspReportOnlyProblem(source.CSP_REPORT_ONLY)
   );
 }

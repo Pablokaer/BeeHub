@@ -15,7 +15,7 @@ import { inviteToOrganization, respondToInvitation } from "@/server/invitations"
 import { createProject } from "@/server/projects";
 import { createOpportunity } from "@/server/opportunities";
 import { follow } from "@/server/social/graph";
-import { createUser, resetDb, viewerOf, type TestUser } from "../helpers";
+import { createUser, resetDb, viewerOf, withRecentTwoFactor, type TestUser } from "../helpers";
 
 const orgInput = (slug: string, extra: Record<string, unknown> = {}) => ({ name: "Acme Labs", slug, type: "STARTUP" as const, tags: ["Fintech"], ...extra });
 
@@ -83,7 +83,7 @@ describe("organizations", () => {
     expect(await db.opportunity.count({ where: { status: "OPEN" } })).toBe(0);
     expect(await getOrganizationPage(null, "acme-labs")).toBeNull();
     expect(await getOrganizationPage(viewerOf(owner), "acme-labs")).not.toBeNull();
-    expect(await getOrganizationPage(viewerOf(await createUser({ role: "MODERATOR" })), "acme-labs")).not.toBeNull();
+    expect(await getOrganizationPage(withRecentTwoFactor(viewerOf(await createUser({ role: "MODERATOR" }))), "acme-labs")).not.toBeNull();
     await setOrganizationArchived(owner, org.id, false);
     expect(await getOrganizationPage(null, "acme-labs")).not.toBeNull();
 

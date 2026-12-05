@@ -36,12 +36,17 @@ const DENY_EXACT = new Set([
   "subject",
   "bio",
   "headers",
+  // One-time second-factor codes (TOTP and recovery codes, SEC-09).
+  "code",
+  "codes",
+  "otp",
 ]);
 /**
  * Key fragments that mark a credential, an address or a client IP, e.g. `email`, `newEmail`, `resetToken`,
- * `smtpPassword`, `phoneNumber`, `clientIp`, `x-forwarded-for`.
+ * `smtpPassword`, `phoneNumber`, `clientIp`, `x-forwarded-for`, and two-factor material such as
+ * `recoveryCodes`, `totpSecret`, `otpauthUri` and `TWO_FACTOR_ENCRYPTION_KEY`.
  */
-const DENY_PART = /email|password|passwd|secret|token|cookie|authorization|apikey|credential|session|phone|forwardedfor|(client|real|remote|user|source|peer)ip$/;
+const DENY_PART = /email|password|passwd|secret|token|cookie|authorization|apikey|credential|session|phone|forwardedfor|recoverycode|totp|otpauth|encryptionkey|(client|real|remote|user|source|peer)ip$/;
 /** One-way digests are safe to log and useful to correlate (e.g. `emailHash` on throttled logins). */
 const ALLOW_SUFFIX = /(hash|digest)$/;
 

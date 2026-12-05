@@ -14,7 +14,7 @@ import { enqueue, flushInlineJobs } from "./jobs/queue";
 import { opportunityCardSelect, personSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
 import { isAcceptingApplications, publicOpportunityWhere } from "./opportunity-visibility";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 const PAID_COMPENSATION = new Set(["HOURLY", "FIXED", "SALARY", "STIPEND"]);
 const PAID_COLLABS = new Set(["PAID", "FREELANCE"]);
@@ -225,7 +225,7 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
   });
   if (!o || o.status === "REMOVED") return null;
   const canManage = await canManageOpportunity(viewer, o);
-  if (!canManage && !isStaff(viewer) && !(await isOpportunityVisibleToOutsider(viewer, o))) return null;
+  if (!canManage && !hasStaffAccess(viewer) && !(await isOpportunityVisibleToOutsider(viewer, o))) return null;
   const [myApplication, match] = await Promise.all([
     viewer ? db.application.findUnique({ where: { opportunityId_applicantId: { opportunityId, applicantId: viewer.id } }, select: { id: true, status: true, createdAt: true } }) : null,
     viewer && !canManage ? explainMatch(viewer.id, opportunityId) : null,

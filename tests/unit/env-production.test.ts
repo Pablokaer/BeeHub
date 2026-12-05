@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "@/server/env";
-import { appUrlProblem, isPlaceholderSecret, secretProblem, serverActionsKeyProblem } from "@/server/env-secrets";
+import { appUrlProblem, isPlaceholderSecret, secretProblem, serverActionsKeyProblem, twoFactorKeyProblem } from "@/server/env-secrets";
 
 const STRONG = "q3Jx9vT0mZ8wK1sB7nR4yH6pL2cF5dGaU0eW8iO3tYk="; // openssl rand -base64 32
 const KEY_32 = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 13 + 7) % 256)).toString("base64");
@@ -12,8 +12,23 @@ const base = {
   APP_URL: "https://beehub.app",
   SMTP_URL: "smtps://u:p@smtp.provider.net:465",
   MAIL_FROM: "BeeHub <no-reply@mail.beehub.app>",
+  TWO_FACTOR_ENCRYPTION_KEY: KEY_32,
 };
 const make = (extra: Record<string, string | undefined>) => ({ ...base, ...extra }) as unknown as NodeJS.ProcessEnv;
+
+describe("TWO_FACTOR_ENCRYPTION_KEY in production", () => {
+  it("is required, and refuses placeholders and keys that spell out text", () => {
+    expect(twoFactorKeyProblem(KEY_32)).toBeNull();
+    expect(twoFactorKeyProblem("")).toMatch(/must be set/);
+    // The examples once committed for the local stack and e2e (base64 of readable phrases).
+    expect(twoFactorKeyProblem("bG9jYWwtc3RhY2stdHdvLWZhY3Rvci1rZXktMzJieXQ=")).toMatch(/placeholder/);
+    expect(twoFactorKeyProblem("ZTJlLW9ubHktdHdvLWZhY3Rvci1rZXktMzItYnl0ZXM=")).toMatch(/placeholder/);
+    expect(twoFactorKeyProblem("a".repeat(64))).toMatch(/placeholder/);
+    expect(twoFactorKeyProblem(Buffer.alloc(32, 1).toString("base64"))).toMatch(/placeholder/);
+    expect(() => parseEnv(make({ TWO_FACTOR_ENCRYPTION_KEY: Buffer.from("x".repeat(32)).toString("base64") }))).toThrow(/TWO_FACTOR_ENCRYPTION_KEY is a placeholder/);
+    expect(() => parseEnv(make({ TWO_FACTOR_ENCRYPTION_KEY: undefined }))).toThrow(/TWO_FACTOR_ENCRYPTION_KEY must be set/);
+  });
+});
 
 describe("production configuration", () => {
   it("accepts an https APP_URL with generated secrets", () => {

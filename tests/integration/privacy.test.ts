@@ -16,7 +16,7 @@ import { purgeExpiredAuth } from "@/server/auth/purge";
 import { getPublicProfile } from "@/server/profiles";
 import { setUserSuspended } from "@/server/moderation";
 import { PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal";
-import { createUser, drainJobs, resetDb } from "../helpers";
+import { createUser, drainJobs, resetDb, withRecentTwoFactor } from "../helpers";
 
 const DAY = 86_400_000;
 const PASSWORD = "correct horse battery";
@@ -180,7 +180,7 @@ describe("account deletion grace period", () => {
   });
 
   it("returns an unsuspended account with a pending deletion to DEACTIVATED", async () => {
-    const mod = await createUser({ role: "MODERATOR" });
+    const mod = withRecentTwoFactor(await createUser({ role: "MODERATOR" }));
     const u = await createUser();
     await requestAccountDeletion(u, PASSWORD);
     await setUserSuspended(mod, u.id, true);

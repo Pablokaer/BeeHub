@@ -13,7 +13,7 @@ import { followerCount, getFollowStatus } from "./social/graph";
 import { partnershipsFor } from "./partnerships";
 import { opportunityCardSelect, personSelect, projectCardSelect } from "./selects";
 import { redactPeople } from "./person-visibility";
-import { isStaff, type Actor, type Viewer } from "./auth/types";
+import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 
 function projectData(input: z.infer<typeof projectSchema>) {
   return {
@@ -97,9 +97,9 @@ export async function updateProject(actor: Actor, projectId: string, input: z.in
  * team and staff; archived ones only to their team and staff; removed ones to nobody.
  * Shared by the project page and the Proxy's 404 gate (src/server/entity-gate.ts).
  */
-export function canViewProject(viewer: Pick<Viewer, "role"> | null, project: { visibility: string; status: string }, viewerRole: MemberRole | null) {
+export function canViewProject(viewer: Pick<Viewer, "role" | "twoFactorVerifiedAt"> | null, project: { visibility: string; status: string }, viewerRole: MemberRole | null) {
   if (project.status === "REMOVED") return false;
-  const insider = !!viewerRole || isStaff(viewer);
+  const insider = !!viewerRole || hasStaffAccess(viewer);
   if (project.visibility !== "PUBLIC" && !insider) return false;
   return project.status !== "ARCHIVED" || insider;
 }
