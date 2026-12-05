@@ -250,7 +250,7 @@ Target is user T. Columns are the viewer.
 | POST-02 | View post published as PRIVATE / ARCHIVED project or ARCHIVED org | N | N | N | N | N | A | `posts.ts:60-61`; documented limitation (ARCHITECTURE §11) |
 | POST-03 | View REMOVED (moderated) post | N | N | N | N | N | A | `posts.ts:236` |
 | POST-04 | View DELETED post | N | N | N | N | N | N | `posts.ts:236` |
-| POST-05 | View post whose author is suspended / deactivated / deleted | N | N | — | N | N | A | `posts.ts:58` |
+| POST-05 | View personal post whose author is suspended / deactivated / deleted (posts made as an org or project stay visible when their author deletes the account, PRIV-02) | N | N | — | N | N | A | `posts.ts:58` |
 | POST-06 | Create as self | 401 | A (UNV: V) | — | — | — | A | `src/app/actions/social.ts:110`; `posts.ts:148-150` |
 | POST-07 | Create as project / org | 401 | D | — | — | A (EDITOR+) | D | `posts.ts:150` → `authz.ts:111-127` |
 | POST-08 | Attach images | 401 | own uploads only | — | — | — | own only | `posts.ts:151` → `uploads.ts:74-83` |

@@ -170,11 +170,11 @@ function assertProfileArt(input: Pick<z.infer<typeof profileSchema>, "avatarKey"
 export async function updateProfile(actor: Actor, input: z.infer<typeof profileSchema>) {
   assertProfileArt(input);
   const current = await db.profile.findUnique({ where: { userId: actor.id }, select: { avatarKey: true, avatarArt: true, coverKey: true } });
-  // Unchanged keys are kept as-is; newly referenced keys must be the actor's own uploads.
-  await assertOwnedMedia(actor, [input.avatarKey, input.coverKey].filter((k) => k && k !== current?.avatarKey && k !== current?.coverKey));
   // Availability "Unavailable" is exclusive.
   const availability = input.availability.includes("UNAVAILABLE") ? ["UNAVAILABLE" as const] : input.availability;
   await db.$transaction(async (tx) => {
+    // Unchanged keys are kept as-is; newly referenced keys must be the actor's own uploads.
+    await assertOwnedMedia(tx, actor, [input.avatarKey, input.coverKey].filter((k) => k && k !== current?.avatarKey && k !== current?.coverKey));
     await tx.profile.update({
       where: { userId: actor.id },
       data: {
