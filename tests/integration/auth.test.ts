@@ -304,6 +304,16 @@ describe("bot challenge (provider mocked)", () => {
 
   const challengeError = { code: "VALIDATION", fieldErrors: { challenge: expect.any(String) } };
 
+  /** createUser signs up through the service: build the fixture with the challenge off, then turn it back on. */
+  async function fixtureUser() {
+    setChallengeProvider(null);
+    try {
+      return await createUser();
+    } finally {
+      setChallengeProvider({ enabled: true, verify });
+    }
+  }
+
   it("requires a solved challenge to sign up", async () => {
     const input = { displayName: "Bot", email: "bot@example.test", password: "correct horse battery" };
     await expect(signup(input, { ip: "4.4.4.4" })).rejects.toMatchObject(challengeError);
@@ -314,7 +324,7 @@ describe("bot challenge (provider mocked)", () => {
   });
 
   it("requires a solved challenge to request a password reset, the same way for unknown emails", async () => {
-    const u = await createUser();
+    const u = await fixtureUser();
     for (const email of [u.email, "nobody@example.test"]) {
       await expect(requestPasswordReset(email, { ip: "5.5.5.5" })).rejects.toMatchObject({ ...challengeError, message: "Please complete the security check and try again." });
     }
@@ -326,7 +336,7 @@ describe("bot challenge (provider mocked)", () => {
   });
 
   it("asks for the challenge after 3 failed sign-ins for one account from one address", async () => {
-    const u = await createUser();
+    const u = await fixtureUser();
     for (let i = 0; i < 3; i++) {
       await expect(authenticate(u.email, "nope-nope-nope", { ip: "6.6.6.6" })).rejects.toThrow(/Incorrect/);
     }
