@@ -118,33 +118,50 @@ export function Tabs({ items, label }: { items: { href: string; label: ReactNode
   );
 }
 
-/** Previous/next page links that preserve the current query string. There is no page count: `hasMore` says whether a next page exists. */
-export function Pagination({ page, hasMore, baseHref, params }: { page: number; hasMore: boolean; baseHref: string; params: Record<string, string | string[] | undefined> }) {
+const pagerLink = "inline-flex h-8 items-center gap-1 rounded-md border border-line-strong bg-surface px-2.5 hover:bg-sunken";
+
+/**
+ * Next/previous links for a listing. Keyset listings (`nextCursor` given) are forward-only: the
+ * "Next" link carries the opaque cursor and "First page" drops it; the browser's back button
+ * returns to earlier pages. Page-number listings (no `nextCursor`) keep Previous/Next with `page`.
+ * There is no page count: `hasMore` says whether a next page exists. Plain links, so paging
+ * works without JavaScript.
+ */
+export function Pagination({ page, hasMore, nextCursor, baseHref, params }: { page: number; hasMore: boolean; nextCursor?: string | null; baseHref: string; params: Record<string, string | string[] | undefined> }) {
   if (page <= 1 && !hasMore) return null;
-  const href = (p: number) => {
+  const keyset = nextCursor !== undefined;
+  const href = (set: { page?: number; cursor?: string }) => {
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (k === "page" || v === undefined) continue;
+      if (k === "page" || k === "cursor" || v === undefined) continue;
       for (const x of Array.isArray(v) ? v : [v]) if (x) sp.append(k, x);
     }
-    if (p > 1) sp.set("page", String(p));
+    if (set.page && set.page > 1) sp.set("page", String(set.page));
+    if (set.cursor) sp.set("cursor", set.cursor);
     const s = sp.toString();
     return s ? `${baseHref}?${s}` : baseHref;
   };
+  const nextHref = keyset ? (nextCursor ? href({ cursor: nextCursor }) : null) : hasMore ? href({ page: page + 1 }) : null;
   return (
     <nav aria-label="Pagination" className="mt-6 flex items-center justify-between gap-2 text-sm">
       {page > 1 ? (
-        <Link href={href(page - 1)} className="inline-flex h-8 items-center gap-1 rounded-md border border-line-strong bg-surface px-2.5 hover:bg-sunken" rel="prev">
-          <ChevronLeft className="size-4" aria-hidden /> Previous
-        </Link>
+        keyset ? (
+          <Link href={href({})} className={pagerLink} rel="first">
+            <ChevronLeft className="size-4" aria-hidden /> First page
+          </Link>
+        ) : (
+          <Link href={href({ page: page - 1 })} className={pagerLink} rel="prev">
+            <ChevronLeft className="size-4" aria-hidden /> Previous
+          </Link>
+        )
       ) : (
         <span />
       )}
       <span className="font-mono text-xs text-muted" aria-current="page">
         Page {page}
       </span>
-      {hasMore ? (
-        <Link href={href(page + 1)} className="inline-flex h-8 items-center gap-1 rounded-md border border-line-strong bg-surface px-2.5 hover:bg-sunken" rel="next">
+      {nextHref ? (
+        <Link href={nextHref} className={pagerLink} rel="next">
           Next <ChevronRight className="size-4" aria-hidden />
         </Link>
       ) : (

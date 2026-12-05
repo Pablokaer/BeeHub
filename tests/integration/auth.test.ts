@@ -41,7 +41,7 @@ describe("authentication", () => {
   beforeEach(resetDb);
 
   it("signs up with a profile, a handle and a verification email", async () => {
-    const u = (await signup({ displayName: "Ana Silva", username: "ana", email: "Ana@Example.test", password: "correct horse battery" }))!;
+    const u = (await signup({ ageConfirmed: true, displayName: "Ana Silva", username: "ana", email: "Ana@Example.test", password: "correct horse battery" }))!;
     const profile = await db.profile.findUnique({ where: { userId: u.id } });
     expect(profile?.displayName).toBe("Ana Silva");
     expect(await db.handle.findUnique({ where: { handle: "ana" } })).toMatchObject({ userId: u.id });
@@ -56,10 +56,20 @@ describe("authentication", () => {
     await expect(verifyEmail(tokenFrom(mail!.text))).rejects.toThrow(/invalid or has expired/);
   });
 
+  it("rejects a signup without the age attestation and creates nothing", async () => {
+    for (const ageConfirmed of [false, undefined]) {
+      // A caller that skips signupSchema (the form already requires the checkbox) is still refused.
+      const input = { ageConfirmed, displayName: "Young", email: "young@example.test", password: "correct horse battery" } as unknown as Parameters<typeof signup>[0];
+      await expect(signup(input, { ip: "4.4.4.4" })).rejects.toMatchObject({ fieldErrors: { ageConfirmed: expect.stringMatching(/years old/) } });
+    }
+    expect(await db.user.count()).toBe(0);
+    expect(await db.emailOutbox.count()).toBe(0);
+  });
+
   it("generates a unique username from the name when none is chosen", async () => {
-    const a = (await signup({ displayName: "Ana Silva", email: "ana1@example.test", password: "correct horse battery" }))!;
-    const b = (await signup({ displayName: "Ana Silva", email: "ana2@example.test", password: "correct horse battery" }))!;
-    const c = (await signup({ displayName: "李明", email: "li@example.test", password: "correct horse battery" }))!;
+    const a = (await signup({ ageConfirmed: true, displayName: "Ana Silva", email: "ana1@example.test", password: "correct horse battery" }))!;
+    const b = (await signup({ ageConfirmed: true, displayName: "Ana Silva", email: "ana2@example.test", password: "correct horse battery" }))!;
+    const c = (await signup({ ageConfirmed: true, displayName: "李明", email: "li@example.test", password: "correct horse battery" }))!;
     expect(a.username).toBe("ana-silva");
     expect(b.username).toMatch(/^ana-silva-\d{4}$/);
     expect(c.username).toMatch(/^member-\d{4}$/);
@@ -69,14 +79,14 @@ describe("authentication", () => {
   });
 
   it("rejects taken handles", async () => {
-    await signup({ displayName: "Ana", username: "ana", email: "ana@example.test", password: "correct horse battery" });
-    await expect(signup({ displayName: "Ana 3", username: "ana", email: "ana3@example.test", password: "correct horse battery" })).rejects.toMatchObject({ fieldErrors: { username: expect.any(String) } });
+    await signup({ ageConfirmed: true, displayName: "Ana", username: "ana", email: "ana@example.test", password: "correct horse battery" });
+    await expect(signup({ ageConfirmed: true, displayName: "Ana 3", username: "ana", email: "ana3@example.test", password: "correct horse battery" })).rejects.toMatchObject({ fieldErrors: { username: expect.any(String) } });
   });
 
   it("never reveals a registered email at signup and tells its holder instead", async () => {
-    const ana = (await signup({ displayName: "Ana", username: "ana", email: "ana@example.test", password: "correct horse battery" }))!;
+    const ana = (await signup({ ageConfirmed: true, displayName: "Ana", username: "ana", email: "ana@example.test", password: "correct horse battery" }))!;
     // Same outcome as a new address (no error), but no account is created and nothing changes.
-    await expect(signup({ displayName: "Mallory", email: "ANA@example.test", password: "another password!!" }, { ip: "2.2.2.2" })).resolves.toBeNull();
+    await expect(signup({ ageConfirmed: true, displayName: "Mallory", email: "ANA@example.test", password: "another password!!" }, { ip: "2.2.2.2" })).resolves.toBeNull();
     expect(await db.user.count()).toBe(1);
     expect(await db.user.findUniqueOrThrow({ where: { id: ana.id } })).toMatchObject({ passwordHash: ana.passwordHash, emailVerifiedAt: null });
     expect(await db.emailOutbox.count({ where: { to: "ana@example.test", kind: "verify-email" } })).toBe(1);
@@ -92,12 +102,12 @@ describe("authentication", () => {
 
   it("sends the signup-attempt notice at most once an hour", async () => {
     const u = await createUser();
-    for (let i = 0; i < 3; i++) await expect(signup({ displayName: "Again", email: u.email, password: "correct horse battery" }, { ip: `3.3.3.${i}` })).resolves.toBeNull();
+    for (let i = 0; i < 3; i++) await expect(signup({ ageConfirmed: true, displayName: "Again", email: u.email, password: "correct horse battery" }, { ip: `3.3.3.${i}` })).resolves.toBeNull();
     await drainJobs();
     expect(await db.emailOutbox.count({ where: { to: u.email, kind: "signup-attempt" } })).toBe(1);
     // After the window, a new attempt is reported again.
     await db.emailOutbox.updateMany({ where: { kind: "signup-attempt" }, data: { createdAt: new Date(Date.now() - 2 * 3600 * 1000) } });
-    await signup({ displayName: "Again", email: u.email, password: "correct horse battery" }, { ip: "3.3.3.9" });
+    await signup({ ageConfirmed: true, displayName: "Again", email: u.email, password: "correct horse battery" }, { ip: "3.3.3.9" });
     expect(await db.emailOutbox.count({ where: { to: u.email, kind: "signup-attempt" } })).toBe(2);
   });
 
@@ -172,7 +182,7 @@ describe("authentication", () => {
   });
 
   it("uses site-wide and per-address budgets when the client address is unknown", async () => {
-    await signup({ displayName: "No Ip", username: "noip", email: "noip@example.test", password: "correct horse battery" });
+    await signup({ ageConfirmed: true, displayName: "No Ip", username: "noip", email: "noip@example.test", password: "correct horse battery" });
     expect(await db.rateLimit.findUnique({ where: { key: "signup:*" } })).toMatchObject({ count: 1 });
     // Case variants share one bucket, which holds more than the per-IP limit.
     for (let i = 0; i < 20; i++) await requestPasswordReset(i % 2 ? "NoIp@Example.test" : "noip@example.test");
@@ -315,7 +325,7 @@ describe("bot challenge (provider mocked)", () => {
   }
 
   it("requires a solved challenge to sign up", async () => {
-    const input = { displayName: "Bot", email: "bot@example.test", password: "correct horse battery" };
+    const input = { ageConfirmed: true as const, displayName: "Bot", email: "bot@example.test", password: "correct horse battery" };
     await expect(signup(input, { ip: "4.4.4.4" })).rejects.toMatchObject(challengeError);
     await expect(signup(input, { ip: "4.4.4.4", challengeToken: "forged" })).rejects.toMatchObject(challengeError);
     expect(await db.user.count()).toBe(0);
@@ -378,8 +388,8 @@ describe("breached passwords (lookup mocked)", () => {
 
   it("rejects a breached password at sign-up, without revealing whether the email is taken", async () => {
     const u = await createUser();
-    await expect(signup({ displayName: "Eve", email: "eve@example.test", password: BREACHED })).rejects.toMatchObject(breachError);
-    await expect(signup({ displayName: "Eve", email: u.email, password: BREACHED })).rejects.toMatchObject({ fieldErrors: { password: expect.any(String) } });
+    await expect(signup({ ageConfirmed: true, displayName: "Eve", email: "eve@example.test", password: BREACHED })).rejects.toMatchObject(breachError);
+    await expect(signup({ ageConfirmed: true, displayName: "Eve", email: u.email, password: BREACHED })).rejects.toMatchObject({ fieldErrors: { password: expect.any(String) } });
     expect(await db.user.findUnique({ where: { email: "eve@example.test" } })).toBeNull();
   });
 
@@ -497,7 +507,7 @@ describe("email change (SEC-11)", () => {
     const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
     await confirmEmailChange(tokenFrom(confirm.text));
     // The hijacker tries to take the old address: signup answers as for any registered address.
-    await expect(signup({ displayName: "Squatter", username: "squatter", email: u.email, password: PASSWORD }, { ip: "10.8.8.8" })).resolves.toBeNull();
+    await expect(signup({ ageConfirmed: true, displayName: "Squatter", username: "squatter", email: u.email, password: PASSWORD }, { ip: "10.8.8.8" })).resolves.toBeNull();
     expect(await db.user.count({ where: { email: u.email } })).toBe(0);
     // Nor can another account move to it.
     await changeEmail(bystander, u.email, PASSWORD);
@@ -576,7 +586,7 @@ describe("email change (SEC-11)", () => {
     const u = await createUser();
     await changeEmail(u, NEW, PASSWORD);
     const confirm = await sentMail({ where: { to: NEW, kind: "email-change-confirm" } });
-    await signup({ displayName: "Late Comer", username: "latecomer", email: NEW, password: PASSWORD }, { ip: "10.9.9.9" });
+    await signup({ ageConfirmed: true, displayName: "Late Comer", username: "latecomer", email: NEW, password: PASSWORD }, { ip: "10.9.9.9" });
     await expect(confirmEmailChange(tokenFrom(confirm.text))).rejects.toThrow(/already used/);
     expect(await db.user.findUniqueOrThrow({ where: { id: u.id } })).toMatchObject({ email: u.email, pendingEmail: null });
   });

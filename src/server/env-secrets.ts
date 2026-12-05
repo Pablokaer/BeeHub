@@ -73,8 +73,7 @@ export function decodeEncryptionKey(raw: string): Buffer | null {
  * are all printable text (base64 of a typed phrase, like the local-stack example): 32 random bytes from
  * `openssl rand` practically never are. Malformed keys are refused in every environment by parseEnv.
  */
-export function twoFactorKeyProblem(value: string | undefined): string | null {
-  const name = "TWO_FACTOR_ENCRYPTION_KEY";
+export function twoFactorKeyProblem(value: string | undefined, name = "TWO_FACTOR_ENCRYPTION_KEY"): string | null {
   const v = (value ?? "").trim();
   if (!v) return `${name} must be set in production (generate one with: openssl rand -base64 32)`;
   const key = decodeEncryptionKey(v);
@@ -82,6 +81,24 @@ export function twoFactorKeyProblem(value: string | undefined): string | null {
   if (isPlaceholderSecret(v) || key.every((b) => b >= 0x20 && b < 0x7f) || new Set(key).size < 8) {
     return `${name} is a placeholder; generate one with: openssl rand -base64 32`;
   }
+  return null;
+}
+
+/**
+ * Why TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS is unusable in any environment, or null. Optional (empty outside a
+ * rotation); when set it must be a well-formed key and differ from the current one, which must be set too
+ * (otherwise new secrets would go under the public development key while the real one sits unused).
+ */
+export function twoFactorPreviousKeyProblem(current: string | undefined, previous: string | undefined): string | null {
+  const name = "TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS";
+  const p = (previous ?? "").trim();
+  if (!p) return null;
+  const prevKey = decodeEncryptionKey(p);
+  if (!prevKey) return `${name} must be 32 bytes, as base64 or 64 hex characters (the key being rotated out)`;
+  const c = (current ?? "").trim();
+  if (!c) return `${name} is set but TWO_FACTOR_ENCRYPTION_KEY is not; set the new key in TWO_FACTOR_ENCRYPTION_KEY`;
+  const curKey = decodeEncryptionKey(c);
+  if (curKey && curKey.equals(prevKey)) return `${name} is the same key as TWO_FACTOR_ENCRYPTION_KEY; set it to the old key, or leave it empty`;
   return null;
 }
 
@@ -123,6 +140,7 @@ export function productionSecurityProblem(source: NodeJS.ProcessEnv, appUrl: str
     s3SecretProblem(source.S3_SECRET_ACCESS_KEY) ??
     turnstileSecretProblem(source.TURNSTILE_SECRET_KEY) ??
     twoFactorKeyProblem(source.TWO_FACTOR_ENCRYPTION_KEY) ??
+    ((source.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS ?? "").trim() ? twoFactorKeyProblem(source.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS, "TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS") : null) ??
     cspReportOnlyProblem(source.CSP_REPORT_ONLY)
   );
 }

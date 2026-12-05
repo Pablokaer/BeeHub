@@ -272,15 +272,45 @@ export function ChoiceChips<T extends string>({
   );
 }
 
-export function Checkbox({ name, label, description, defaultChecked }: { name: string; label: ReactNode; description?: ReactNode; defaultChecked?: boolean }) {
+export function Checkbox({
+  name,
+  label,
+  description,
+  defaultChecked,
+  required,
+}: {
+  name: string;
+  label: ReactNode;
+  description?: ReactNode;
+  defaultChecked?: boolean;
+  required?: boolean;
+}) {
   const id = useId();
+  const error = useFieldError(name);
+  const errorId = error ? `${id}-error` : undefined;
   return (
-    <div className="flex items-start gap-2.5">
-      <input id={id} type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 rounded border-line-strong accent-[var(--c-accent)]" />
-      <label htmlFor={id} className="text-sm">
-        <span className="font-medium text-ink">{label}</span>
-        {description && <span className="block text-xs text-muted">{description}</span>}
-      </label>
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-start gap-2.5">
+        <input
+          id={id}
+          type="checkbox"
+          name={name}
+          defaultChecked={defaultChecked}
+          required={required}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={errorId}
+          className="mt-0.5 size-4 rounded border-line-strong accent-[var(--c-accent)]"
+        />
+        <label htmlFor={id} className="text-sm">
+          <span className="font-medium text-ink">{label}</span>
+          {description && <span className="block text-xs text-muted">{description}</span>}
+        </label>
+      </div>
+      {error && (
+        <p id={errorId} className="text-xs font-medium text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
