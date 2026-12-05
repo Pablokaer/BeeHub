@@ -9,6 +9,22 @@ on:
   merge_group:
 
 jobs:
+  # Destructive-migration guard (scripts/ci/check-migrations.mjs): fails when a migration folder that is new
+  # compared with main drops, renames or tightens something the previous release still uses, or edits a
+  # migration already on main. Migrations already on main are never re-checked. Needs the full history for
+  # the merge base; no npm install (Node built-ins only).
+  migrations:
+    name: Migration guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node scripts/ci/check-migrations.mjs --base origin/main
+
   test:
     runs-on: ubuntu-latest
     services:
