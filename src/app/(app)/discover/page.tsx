@@ -9,7 +9,7 @@ import type { Viewer } from "@/server/auth/types";
 import {
   availabilityLabels, collaborationLabels, enumKeys, experienceLabels, orgSizeLabels, orgTypeLabels, projectCategoryLabels, projectStageLabels,
 } from "@/lib/constants";
-import { bool, enumList, list, page, str, type SP } from "@/lib/search-params";
+import { bool, cursor, enumList, list, page, str, type SP } from "@/lib/search-params";
 import { OrgCard, PersonCard, ProjectCard } from "@/components/entity-cards";
 import { OpportunityCard } from "@/components/opportunity-card";
 import { PostList } from "@/components/post-card";
@@ -40,7 +40,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
       <form action="/discover" role="search" className="mb-4 flex gap-2">
         {type !== "all" && <input type="hidden" name="type" value={type} />}
         {Object.entries(sp).flatMap(([key, value]) =>
-          key === "q" || key === "type" || key === "page" ? [] :
+          key === "q" || key === "type" || key === "page" || key === "cursor" ? [] :
             (Array.isArray(value) ? value : [value]).map((item, index) =>
               item ? <input key={`${key}-${index}`} type="hidden" name={key} value={item} /> : null,
             ),
@@ -166,7 +166,7 @@ function Layout({ filters, children, results, sp, base }: { filters: React.React
           {resultCountLabel(results, "result", "results")}
         </p>
         {children}
-        <Pagination page={results.page} hasMore={results.hasMore} baseHref={base} params={sp} />
+        <Pagination page={results.page} hasMore={results.hasMore} nextCursor={results.nextCursor} baseHref={base} params={sp} />
       </section>
     </div>
   );
@@ -235,7 +235,7 @@ async function Projects({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
     beginnerFriendly: bool(sp, "beginners"),
     openSource: bool(sp, "oss"),
     sort: (["recent", "new", "name"] as const).find((s) => s === str(sp, "sort")),
-    page: page(sp),
+    cursor: cursor(sp),
   };
   const r = await searchProjects(viewer, f);
   return (
@@ -291,7 +291,7 @@ async function Organizations({ sp }: { sp: SP }) {
     industry: str(sp, "industry"),
     location: str(sp, "location"),
     tags: list(sp, "tags"),
-    page: page(sp),
+    cursor: cursor(sp),
   };
   const r = await searchOrganizations(f);
   return (
@@ -331,12 +331,12 @@ async function Organizations({ sp }: { sp: SP }) {
 }
 
 async function Posts({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
-  const r = await searchPosts(viewer, { q: str(sp, "q"), tag: str(sp, "tag"), page: page(sp) });
+  const r = await searchPosts(viewer, { q: str(sp, "q"), tag: str(sp, "tag"), cursor: cursor(sp) });
   return (
     <div className="mx-auto max-w-2xl">
       <p className="mb-3 text-[13px] text-muted">{resultCountLabel(r, "post", "posts")}</p>
       {r.items.length === 0 ? <EmptyState title="No posts found" /> : <PostList posts={r.items} signedIn={!!viewer} />}
-      <Pagination page={r.page} hasMore={r.hasMore} baseHref="/discover" params={sp} />
+      <Pagination page={r.page} hasMore={r.hasMore} nextCursor={r.nextCursor} baseHref="/discover" params={sp} />
     </div>
   );
 }

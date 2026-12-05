@@ -13,6 +13,7 @@ import type {
   WorkMode,
 } from "@/generated/prisma/enums";
 import { PAGE_SIZE } from "@/lib/constants";
+import { cursorOrderBy, decodeCursor, encodeCursor, seekWhere, type CursorSort } from "@/lib/cursor";
 import { tagSlug } from "@/lib/tags";
 import { scoreMatch, type MatchResult } from "@/lib/matching-engine";
 import { db } from "./db";
@@ -49,8 +50,16 @@ function slugs(list: string[] | undefined) {
  * One page of results. There is no exact total: a COUNT(*) over the same filters costs as
  * much as the search itself, so each query reads one extra row to learn whether a next page exists.
  */
-export type Page<T> = { items: T[]; page: number; hasMore: boolean };
+export type Page<T> = {
+  items: T[];
+  /** 1-based page number, for the result-count label. */
+  page: number;
+  hasMore: boolean;
+  /** Keyset listings: the cursor of the next page (null on the last). Absent on page-number listings. */
+  nextCursor?: string | null;
+};
 
+/** Page-number paging, kept only for people search and the opportunity "match" sort (see #66, #62). */
 function paged(page: number | undefined) {
   const p = Math.max(1, Math.min(500, page ?? 1));
   // `take` reads one row past the page; pageOf drops it and reports it as hasMore.
@@ -59,6 +68,42 @@ function paged(page: number | undefined) {
 
 function pageOf<T>(rows: T[], page: number): Page<T> {
   return { items: rows.slice(0, PAGE_SIZE), page, hasMore: rows.length > PAGE_SIZE };
+}
+
+// Every keyset sort ends with `id` so rows sharing a timestamp or name still have one fixed order.
+const id = (dir: "asc" | "desc") => ({ field: "id", dir, type: "string" }) as const;
+export const SORTS = {
+  projectRecent: { tag: "project:recent", keys: [{ field: "updatedAt", dir: "desc", type: "date" }, id("desc")] },
+  projectNew: { tag: "project:new", keys: [{ field: "createdAt", dir: "desc", type: "date" }, id("desc")] },
+  projectName: { tag: "project:name", keys: [{ field: "name", dir: "asc", type: "string" }, id("asc")] },
+  orgRecent: { tag: "org:recent", keys: [{ field: "updatedAt", dir: "desc", type: "date" }, id("desc")] },
+  // publishedAt is nullable; DESC NULLS FIRST is Postgres' default for DESC and lets the (status, publishedAt) index serve it.
+  opportunityRecent: { tag: "opportunity:recent", keys: [{ field: "publishedAt", dir: "desc", type: "date", nulls: "first" }, id("desc")] },
+  opportunityDeadline: {
+    tag: "opportunity:deadline",
+    keys: [{ field: "deadline", dir: "asc", type: "date", nulls: "last" }, { field: "publishedAt", dir: "desc", type: "date", nulls: "first" }, id("desc")],
+  },
+  postNew: { tag: "post:new", keys: [{ field: "createdAt", dir: "desc", type: "date" }, id("desc")] },
+} satisfies Record<string, CursorSort>;
+
+/**
+ * Keyset page: seek past the cursor's row, read PAGE_SIZE + 1 rows in the sort's order, and mint
+ * the next cursor from the last row shown. A missing, malformed or foreign cursor means page 1.
+ */
+async function keysetPage<T extends Record<string, unknown>>(
+  sort: CursorSort,
+  cursor: string | undefined,
+  run: (q: { seek: Record<string, unknown> | undefined; orderBy: Record<string, unknown>[]; take: number }) => Promise<T[]>,
+): Promise<Page<T> & { nextCursor: string | null }> {
+  const at = decodeCursor(sort, cursor);
+  const page = at?.page ?? 1;
+  const rows = await run({ seek: at ? seekWhere(sort, at.values) : undefined, orderBy: cursorOrderBy(sort), take: PAGE_SIZE + 1 });
+  const { items, hasMore } = pageOf(rows, page);
+  return { items, page, hasMore, nextCursor: hasMore ? encodeCursor(sort, page + 1, items[items.length - 1]) : null };
+}
+
+function withSeek<W>(and: W[], seek: Record<string, unknown> | undefined): { AND: W[] } {
+  return { AND: seek ? [...and, seek as W] : and };
 }
 
 // ───────────── People ─────────────
@@ -124,11 +169,11 @@ export type ProjectFilters = {
   beginnerFriendly?: boolean;
   openSource?: boolean;
   sort?: "recent" | "new" | "name";
-  page?: number;
+  /** Opaque keyset cursor from a previous page's `nextCursor`. */
+  cursor?: string;
 };
 
 export async function searchProjects(viewer: Viewer | null, f: ProjectFilters) {
-  const { page, skip, take } = paged(f.page);
   const openOpp = publicOpportunityWhere();
   const and: Prisma.ProjectWhereInput[] = [{ status: "ACTIVE", visibility: "PUBLIC" }];
   for (const t of terms(f.q)) {
@@ -151,27 +196,26 @@ export async function searchProjects(viewer: Viewer | null, f: ProjectFilters) {
   if (f.openOpportunities) and.push({ opportunities: { some: openOpp } });
   if (f.beginnerFriendly) and.push({ OR: [{ acceptsBeginners: true }, { opportunities: { some: { ...openOpp, experienceLevel: { in: ["BEGINNER", "JUNIOR"] } } } }] });
   if (f.openSource) and.push({ isOpenSource: true });
-  const orderBy: Prisma.ProjectOrderByWithRelationInput = f.sort === "new" ? { createdAt: "desc" } : f.sort === "name" ? { name: "asc" } : { updatedAt: "desc" };
-  const where = { AND: and };
-  const rows = await db.project.findMany({
-    where,
-    orderBy,
-    skip,
-    take,
-    select: {
-      ...projectCardSelect,
-      opportunities: { where: openOpp, take: 3, orderBy: { publishedAt: "desc" }, select: { id: true, title: true } },
-    },
-  });
-  return pageOf(rows, page);
+  const sort = f.sort === "new" ? SORTS.projectNew : f.sort === "name" ? SORTS.projectName : SORTS.projectRecent;
+  return keysetPage(sort, f.cursor, ({ seek, orderBy, take }) =>
+    db.project.findMany({
+      where: withSeek(and, seek),
+      orderBy: orderBy as Prisma.ProjectOrderByWithRelationInput[],
+      take,
+      select: {
+        ...projectCardSelect,
+        createdAt: true,
+        opportunities: { where: openOpp, take: 3, orderBy: { publishedAt: "desc" }, select: { id: true, title: true } },
+      },
+    }),
+  );
 }
 
 // ───────────── Organizations ─────────────
 
-export type OrgFilters = { q?: string; type?: OrgType[]; size?: OrgSize[]; industry?: string; location?: string; tags?: string[]; page?: number };
+export type OrgFilters = { q?: string; type?: OrgType[]; size?: OrgSize[]; industry?: string; location?: string; tags?: string[]; cursor?: string };
 
 export async function searchOrganizations(f: OrgFilters) {
-  const { page, skip, take } = paged(f.page);
   const and: Prisma.OrganizationWhereInput[] = [{ status: "ACTIVE" }];
   for (const t of terms(f.q)) {
     and.push({
@@ -189,9 +233,9 @@ export async function searchOrganizations(f: OrgFilters) {
   if (f.industry) and.push({ industry: { contains: f.industry.trim(), mode: "insensitive" } });
   if (f.location) and.push({ location: { contains: f.location.trim(), mode: "insensitive" } });
   for (const s of slugs(f.tags)) and.push({ tags: { some: { tag: { slug: s } } } });
-  const where = { AND: and };
-  const rows = await db.organization.findMany({ where, orderBy: { updatedAt: "desc" }, skip, take, select: orgCardSelect });
-  return pageOf(rows, page);
+  return keysetPage(SORTS.orgRecent, f.cursor, ({ seek, orderBy, take }) =>
+    db.organization.findMany({ where: withSeek(and, seek), orderBy: orderBy as Prisma.OrganizationOrderByWithRelationInput[], take, select: { ...orgCardSelect, updatedAt: true } }),
+  );
 }
 
 // ───────────── Opportunities ─────────────
@@ -210,11 +254,13 @@ export type OpportunityFilters = {
   owner?: "project" | "org" | "person";
   location?: string;
   sort?: "recent" | "deadline" | "match";
+  /** Keyset cursor for the "recent" and "deadline" sorts. */
+  cursor?: string;
+  /** Page number, used only by the in-memory "match" sort (issue #62 replaces it). */
   page?: number;
 };
 
 export async function searchOpportunities(viewer: Viewer | null, f: OpportunityFilters) {
-  const { page, skip, take } = paged(f.page);
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
   const and: Prisma.OpportunityWhereInput[] = [publicOpportunityWhere()];
   if (blocked.length) and.push({ OR: [{ createdById: null }, { createdById: { notIn: blocked } }] });
@@ -245,10 +291,11 @@ export async function searchOpportunities(viewer: Viewer | null, f: OpportunityF
   if (f.owner === "org") and.push({ organizationId: { not: null } });
   if (f.owner === "person") and.push({ projectId: null, organizationId: null });
   if (f.location) and.push({ location: { contains: f.location.trim(), mode: "insensitive" } });
-  const where = { AND: and };
   const select = { ...opportunityCardSelect, description: true, duration: true, commitment: true, tags: { select: { kind: true, tag: { select: { slug: true, name: true } } } } } as const;
 
   if (f.sort === "match" && viewer) {
+    const { page, skip, take } = paged(f.page);
+    const where = { AND: and };
     const [person, rows] = await Promise.all([
       db.user.findUnique({
         where: { id: viewer.id },
@@ -284,25 +331,25 @@ export async function searchOpportunities(viewer: Viewer | null, f: OpportunityF
     return pageOf(scored.slice(skip, skip + take), page);
   }
 
-  const orderBy: Prisma.OpportunityOrderByWithRelationInput[] =
-    f.sort === "deadline" ? [{ deadline: { sort: "asc", nulls: "last" } }, { publishedAt: "desc" }] : [{ publishedAt: "desc" }];
-  const rows = await db.opportunity.findMany({ where, orderBy, skip, take, select });
-  return pageOf(rows.map((r) => ({ ...r, match: null as MatchResult | null })), page);
+  const sort = f.sort === "deadline" ? SORTS.opportunityDeadline : SORTS.opportunityRecent;
+  const r = await keysetPage(sort, f.cursor, ({ seek, orderBy, take }) =>
+    db.opportunity.findMany({ where: withSeek(and, seek), orderBy: orderBy as Prisma.OpportunityOrderByWithRelationInput[], take, select }),
+  );
+  return { ...r, items: r.items.map((o) => ({ ...o, match: null as MatchResult | null })) };
 }
 
 // ───────────── Posts ─────────────
 
-export async function searchPosts(viewer: Viewer | null, f: { q?: string; tag?: string; page?: number }) {
-  const { page, skip, take } = paged(f.page);
+export async function searchPosts(viewer: Viewer | null, f: { q?: string; tag?: string; cursor?: string }) {
   const blocked = viewer ? await blockedUserIds(viewer.id) : [];
   const and: Prisma.PostWhereInput[] = [visiblePostWhere(blocked), { repostOfId: null }];
   for (const t of terms(f.q)) and.push({ OR: [{ body: { contains: t, mode: "insensitive" } }, { tags: { some: tagMatch(t) } }] });
   if (f.tag) and.push({ tags: { some: { tag: { slug: tagSlug(f.tag) } } } });
-  const where = { AND: and };
-  const rows = await db.post.findMany({ where, orderBy: { createdAt: "desc" }, skip, take, select: postSelect });
-  // Hydrate only the visible page, not the look-ahead row.
-  const { items, hasMore } = pageOf(rows, page);
-  return { items: await hydratePosts(viewer, items), page, hasMore };
+  // keysetPage drops the look-ahead row, so only the visible page is hydrated.
+  const r = await keysetPage(SORTS.postNew, f.cursor, ({ seek, orderBy, take }) =>
+    db.post.findMany({ where: withSeek(and, seek), orderBy: orderBy as Prisma.PostOrderByWithRelationInput[], take, select: postSelect }),
+  );
+  return { ...r, items: await hydratePosts(viewer, r.items) };
 }
 
 /** Small mixed result set for the global search dropdown / overview. No totals: `more` says whether "see all" has more to show. */

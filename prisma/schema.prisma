@@ -633,6 +633,7 @@ model Organization {
 
   @@index([status])
   @@index([type])
+  @@index([updatedAt, id])
 }
 
 model OrganizationMember {
@@ -692,6 +693,7 @@ model Project {
   @@index([stage])
   @@index([organizationId])
   @@index([createdAt])
+  @@index([updatedAt, id])
 }
 
 model ProjectMember {
