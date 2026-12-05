@@ -1,4 +1,5 @@
 import "server-only";
+import { eraseStoredMedia } from "../auth/erasure";
 import { deliverOutboxEmail, failOutboxEmail } from "../mail/outbox";
 import { notifyMatchingMembers } from "../matching";
 import { deliverEntityFollowerNotifications, deliverMentionNotifications } from "../posts";
@@ -36,6 +37,10 @@ export const jobHandlers: JobHandlers = {
     const { runScheduledJob } = await import("./scheduler");
     await runScheduledJob(p, ctx);
   },
+  // Throws on storage failure, so an outage is retried with backoff (deleting a missing file is not an error).
+  "erase-media": async (p) => {
+    await eraseStoredMedia(p.keys);
+  },
 };
 
 /**
@@ -46,8 +51,12 @@ export const jobDeadHandlers: JobDeadHandlers = {
   "send-email": async (p) => {
     await failOutboxEmail(p.outboxId);
   },
-  // Every retry of this slot failed. The next slot enqueues a fresh run; alerting on this line is OPS-01.
+  // Every retry of this slot failed (the runner already reported `job.dead`). The next slot enqueues a fresh run.
   "scheduled-task": async (p) => {
     logger.error("scheduled_task.dead", { task: p.task, slot: p.slot });
+  },
+  // Files of a deleted account are still in the storage: the DEAD job keeps their keys for a manual retry.
+  "erase-media": async (p) => {
+    logger.error("media.erase_dead", { files: p.keys.length });
   },
 };
