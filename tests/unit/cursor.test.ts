@@ -11,6 +11,14 @@ const deadline: CursorSort = {
     { field: "id", dir: "desc", type: "string" },
   ],
 };
+const match: CursorSort = {
+  tag: "t:match",
+  keys: [
+    { field: "score", dir: "desc", type: "int" },
+    { field: "publishedAt", dir: "desc", type: "date", nulls: "last" },
+    { field: "id", dir: "desc", type: "string" },
+  ],
+};
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 
 describe("keyset cursors", () => {
@@ -64,6 +72,34 @@ describe("keyset cursors", () => {
     // 0001-01-01 and 9999-12-31 are the edges that still decode (Date.UTC maps years 0-99 to 19xx).
     expect(decodeCursor(recent, b64({ s: "t:recent", p: 2, k: [-62135596800000, "a"] }))).not.toBeNull();
     expect(decodeCursor(recent, b64({ s: "t:recent", p: 2, k: [Date.UTC(9999, 11, 31), "a"] }))).not.toBeNull();
+  });
+
+  it("round-trips integer keys and rejects anything else", () => {
+    const at = new Date(1000);
+    const c = encodeCursor(match, 2, { score: 87, publishedAt: at, id: "cm1" });
+    expect(decodeCursor(match, c)).toEqual({ page: 2, values: [87, at, "cm1"] });
+    expect(decodeCursor(match, encodeCursor(match, 3, { score: 0, publishedAt: null, id: "cm2" }))).toEqual({ page: 3, values: [0, null, "cm2"] });
+    for (const score of ["87", 8.5, null, 2 ** 31, -(2 ** 31) - 1, 1e300, { $gt: 0 }]) {
+      expect(decodeCursor(match, b64({ s: "t:match", p: 2, k: [score, 0, "a"] }))).toBeNull();
+    }
+    expect(decodeCursor(match, b64({ s: "t:match", p: 2, k: [-5, 0, "a"] }))?.values[0]).toBe(-5);
+  });
+
+  it("seeks past an integer score, then the publish date (nulls last), then the id", () => {
+    const p = new Date(1000);
+    expect(seekWhere(match, [50, p, "m"])).toEqual({
+      AND: [
+        { score: { lte: 50 } },
+        {
+          OR: [
+            { score: { lt: 50 } },
+            { score: 50, publishedAt: { lt: p } },
+            { score: 50, publishedAt: null },
+            { score: 50, publishedAt: p, id: { lt: "m" } },
+          ],
+        },
+      ],
+    });
   });
 
   it("ignores a cursor minted for another sort", () => {

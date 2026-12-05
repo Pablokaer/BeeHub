@@ -43,6 +43,9 @@ export const RATE_RULES = {
   // Rewrites the search vector and tags.
   profileUpdate: { limit: 60, windowSec: 60 * 60 },
   upload: { limit: 60, windowSec: 60 * 60 },
+  // Background re-scoring of every visible opportunity, queued by a "Best match" search that finds
+  // missing scores (src/server/match-scores.ts). Skipped, not refused, once exceeded.
+  matchScoreFill: { limit: 30, windowSec: 60 * 60 },
   report: { limit: 20, windowSec: 60 * 60 },
   appeal: { limit: 5, windowSec: 24 * 60 * 60 },
   invitation: { limit: 50, windowSec: 24 * 60 * 60 },

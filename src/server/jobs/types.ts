@@ -23,6 +23,8 @@ export type JobPayloads = {
   };
   /** OPPORTUNITY_MATCH notifications for the best-matching members of a newly published opportunity. */
   "notify-matching-members": { opportunityId: string; actorId: string };
+  /** Computes the member's missing "Best match" scores (src/server/match-scores.ts). Deduplicated per member while it waits. */
+  "fill-match-scores": { userId: string };
   /**
    * Renders and delivers one EmailOutbox row (src/server/mail/outbox.ts). Only the row id: never put
    * addresses, bodies or tokens in a payload, which staff can see.
