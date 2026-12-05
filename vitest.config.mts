@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { staticRouteSegments } from "./src/lib/route-segments";
 
 export default defineConfig({
   test: {
@@ -9,6 +10,8 @@ export default defineConfig({
     setupFiles: ["tests/setup.ts"],
     fileParallelism: false,
     testTimeout: 30_000,
+    // Same as next.config.ts: the static route segments that CSP reports keep (src/server/csp-reports.ts).
+    env: { BEEHUB_ROUTE_SEGMENTS: staticRouteSegments(path.resolve(import.meta.dirname, "src/app")).join(",") },
     hookTimeout: 120_000,
     // `npm run test:coverage` (CI) measures the server and shared library code. The thresholds sit a point
     // below the measured numbers (lines 87.5%, branches 73.2%, functions 81.6%, statements 83.1%)
