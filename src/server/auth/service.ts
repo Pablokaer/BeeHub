@@ -12,6 +12,7 @@ import { cancelQueuedEmails, queueEmail } from "../mail/outbox";
 import { flushInlineJobs } from "../jobs/queue";
 import { logger } from "../logger";
 import { assertHandleAvailable } from "../handles";
+import { recordFunnelEvent } from "../funnel";
 import { eraseMedia, eraseTraces, releaseEngagement } from "./erasure";
 import { USERNAME_FALLBACK, usernameBase } from "@/lib/slug";
 import { MINIMUM_AGE, PRIVACY_VERSION, TERMS_VERSION, hasAcceptedCurrentTerms } from "@/lib/legal";
@@ -125,6 +126,7 @@ export async function signup(raw: SignupInput, ctx: RequestContext = {}) {
         return u;
       });
       await audit({ actorId: user.id, action: "auth.signup", entityType: "User", entityId: user.id, ip: ctx.ip });
+      await recordFunnelEvent(user.id, "SIGNUP");
       await flushInlineJobs();
       return user;
     } catch (e) {
@@ -406,6 +408,7 @@ export async function verifyEmail(token: string) {
     await tx.user.update({ where: { id: record.userId }, data: { emailVerifiedAt: new Date() } });
   });
   await audit({ actorId: record.userId, action: "auth.email_verified", entityType: "User", entityId: record.userId });
+  await recordFunnelEvent(record.userId, "EMAIL_VERIFIED");
   return record.userId;
 }
 
@@ -464,6 +467,7 @@ export async function resetPassword(token: string, password: string, ctx: Reques
   await resetRateLimit("loginAccount", user.email);
   await resetRateLimit("twoFactor", user.id);
   await audit({ actorId: user.id, action: "auth.password_reset", entityType: "User", entityId: user.id, ip: ctx.ip });
+  await recordFunnelEvent(user.id, "EMAIL_VERIFIED"); // the emailed link verified the address
   await flushInlineJobs();
   return user;
 }
@@ -808,6 +812,7 @@ export async function eraseAccount(userId: string, now = new Date()) {
     await tx.twoFactor.deleteMany({ where: { userId } });
     await tx.recoveryCode.deleteMany({ where: { userId } });
     await tx.notificationPreference.deleteMany({ where: { userId } });
+    await tx.funnelEvent.deleteMany({ where: { userId } });
     await tx.profile.deleteMany({ where: { userId } });
     await tx.handle.deleteMany({ where: { userId } });
     const { email } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });

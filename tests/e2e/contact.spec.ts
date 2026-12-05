@@ -18,7 +18,7 @@ test("a visitor finds the contact page from the footer and sends a takedown requ
   await L(page, "Your name").fill("Visitor Example");
   await L(page, "Your email").fill(email);
   await L(page, "Subject").fill("Please remove this post");
-  await L(page, "Message").fill("This post shows my photo without my consent. Please take it down.");
+  await L(page, "Message", { exact: true }).fill("This post shows my photo without my consent. Please take it down.");
   // A takedown notice must name the content.
   await form.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByText("Give the link to the content you want removed")).toBeVisible();
