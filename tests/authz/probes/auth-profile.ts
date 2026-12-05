@@ -393,14 +393,14 @@ const profile: ProbeTable = {
       return p.author.username === "" ? "R" : "N";
     }),
     custom: {
-      // "mostly A*": blocked users stay visible in team lists (§20a); their posts are hidden.
+      // Blocked either way: hidden from team member lists (SEC-08, #53) and their posts are hidden.
       "BLK (T↔viewer)": async () => {
         for (const k of ["BLK_BY", "BLK_OF"]) {
           const t = await mkUser({ profile: { visibility: "MEMBERS" } });
           const v = await profileViewer(k, t);
           const project = await db.project.create({ data: { slug: uniq("team"), name: "Team", summary: "Team list", members: { create: { userId: t.id, role: "MEMBER" } } } });
           const page = await getProjectPage(v as never, project.slug);
-          expect(page?.project.members.some((m) => m.user.id === t.id), k).toBe(true);
+          expect(page?.project.members.some((m) => m.user.id === t.id), k).toBe(false);
           const post = await mkPost({ authorId: t.id });
           expect(await getPost(v as never, post.id), k).toBeNull();
         }
