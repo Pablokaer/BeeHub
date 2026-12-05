@@ -40,6 +40,7 @@ const viewer = (emailVerified: boolean): Viewer => ({
   avatarKey: null,
   avatarArt: null,
   headline: null,
+  twoFactorEnabled: false,
 });
 
 function upload(body: BodyInit, headers: Record<string, string> = {}) {

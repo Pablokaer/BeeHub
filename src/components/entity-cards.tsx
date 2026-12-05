@@ -6,6 +6,8 @@ import { availabilityLabels, orgSizeLabels, orgTypeLabels, projectCategoryLabels
 import type { Availability } from "@/generated/prisma/enums";
 import { Avatar, EntityLogo } from "./ui/avatar";
 import { Badge, TagList } from "./ui/misc";
+import { PersonLink } from "./person-link";
+import { personName } from "@/lib/people";
 
 type Person = {
   id: string;
@@ -15,17 +17,17 @@ type Person = {
 };
 
 export function PersonCard({ user, actions, note, compact }: { user: Person; actions?: ReactNode; note?: ReactNode; compact?: boolean }) {
-  const name = user.profile?.displayName ?? user.username;
+  const name = personName(user);
   const available = user.profile?.availability.filter((a) => a !== "UNAVAILABLE") ?? [];
   return (
     <article className={compact ? "flex items-center gap-3 py-2" : "panel flex gap-4 p-5"}>
-      <Link href={`/u/${user.username}`} tabIndex={-1} aria-hidden>
+      <PersonLink person={user} tabIndex={-1} aria-hidden>
         <Avatar seed={user.username} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size={compact ? "sm" : "md"} />
-      </Link>
+      </PersonLink>
       <div className="min-w-0 flex-1">
-        <Link href={`/u/${user.username}`} className="block truncate text-sm font-semibold hover:underline">
+        <PersonLink person={user} className="block truncate text-sm font-semibold hover:underline">
           {name}
-        </Link>
+        </PersonLink>
         {user.profile?.headline && <p className="line-clamp-2 text-[13px] text-ink-2">{user.profile.headline}</p>}
         {!compact && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -68,7 +70,7 @@ export function ProjectCard({ project: p, footer }: { project: ProjectCardData &
             {p.organization && (
               <>
                 {" · "}
-                <Link href={`/o/${p.organization.slug}`} className="hover:text-ink hover:underline">
+                <Link href={`/o/${p.organization.slug}`} className="link-subtle">
                   {p.organization.name}
                 </Link>
               </>

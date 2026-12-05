@@ -23,8 +23,8 @@ jobs:
       E2E_DATABASE_URL: postgresql://hub:hub@localhost:5432/collab_hub_e2e
       CI: "true"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -48,7 +48,7 @@ jobs:
           docker exec minio mc mb --ignore-existing local/beehub-test
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      - run: npm run test:coverage
         env:
           S3_TEST_ENDPOINT: http://localhost:9000
           S3_TEST_BUCKET: beehub-test
@@ -57,10 +57,16 @@ jobs:
           S3_TEST_SECRET_ACCESS_KEY: minioadmin
           # Fail instead of silently skipping the S3 contract tests if the variables above go missing.
           S3_TEST_REQUIRED: "1"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-results

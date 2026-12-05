@@ -11,6 +11,7 @@ export type ErrorCode =
   | "RATE_LIMITED"
   | "EMAIL_NOT_VERIFIED"
   | "PAYLOAD_TOO_LARGE"
+  | "STEP_UP_REQUIRED"
   | "INTERNAL";
 
 export class AppError extends Error {
@@ -66,6 +67,13 @@ export class EmailNotVerifiedError extends AppError {
 export class PayloadTooLargeError extends AppError {
   constructor(message = "That request is too large.") {
     super("PAYLOAD_TOO_LARGE", message, 413);
+  }
+}
+
+/** Staff tools need two-factor authentication turned on and a code entered in the last few minutes. */
+export class StepUpRequiredError extends AppError {
+  constructor(message = "Confirm it's you with your authenticator code to use moderation tools.") {
+    super("STEP_UP_REQUIRED", message, 403);
   }
 }
 

@@ -41,9 +41,10 @@ type SweptRow = {
 /**
  * Deletes uploads that were never attached, or are no longer attached, to anything, once they are
  * older than the grace period: the `MediaAsset` row, its file and its private original (`sourceKey`).
- * This is also how a deleted account's uploads go: once its profile and posts are gone, nothing
- * references their images, and the sweep removes them after the grace period. Images still shown by an
- * organization or project stay.
+ * A deleted account's uploads are erased by the deletion itself (`eraseMedia`); the images it keeps
+ * for an organization or project lose their owner and are swept here once nothing shows them. Both
+ * paths delete a file only when no `MediaAsset` row uses it, and deleting a missing file is not an
+ * error, so they do not conflict.
  *
  * Each batch deletes the rows first, re-checking in the same statement that nothing references them
  * and that they are still old (attaching an image restarts its `createdAt` under a row lock, see

@@ -1,5 +1,5 @@
 import { db } from "@/server/db";
-import { signup } from "@/server/auth/service";
+import { eraseAccount, requestAccountDeletion, signup } from "@/server/auth/service";
 import type { Actor } from "@/server/auth/types";
 import { updateProfile } from "@/server/profiles";
 import { drainJobs as drain } from "@/server/jobs/runner";
@@ -57,4 +57,13 @@ export async function drainJobs() {
   return drain({ workerId: "test" });
 }
 
-export const viewerOf = (u: TestUser) => ({ ...u, displayName: u.username, avatarKey: null, avatarArt: null, headline: null });
+/** A staff actor whose session entered a second factor just now (what staff tools require, SEC-09). */
+export const withRecentTwoFactor = <T extends Actor>(u: T): T => ({ ...u, twoFactorVerifiedAt: new Date() });
+
+export const viewerOf = (u: TestUser) => ({ ...u, displayName: u.username, avatarKey: null, avatarArt: null, headline: null, twoFactorEnabled: false });
+
+/** Deletes the account and erases it at once, as the `erase-deleted-accounts` task does when the grace period ends. */
+export async function deleteAccountNow(actor: Actor, password: string) {
+  const { scheduledFor } = await requestAccountDeletion(actor, password);
+  if (!(await eraseAccount(actor.id, scheduledFor))) throw new Error("account was not erased");
+}

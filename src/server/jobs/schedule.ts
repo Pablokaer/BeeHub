@@ -1,6 +1,9 @@
 import "server-only";
 import { purgeExpiredAuth } from "../auth/purge";
+import { COUNTER_RECENT_WINDOW_MS, reconcilePostCounters } from "../counters";
+import { eraseDueAccounts } from "../auth/service";
 import { queueNotificationDigests } from "../notification-email";
+import { clearAuditLogIps, purgeAuditLog, purgeEmailOutbox, purgeReadNotifications, purgeResolvedReports } from "../retention";
 import { purgeStaleRateLimits } from "../security/rate-limit";
 import { purgeOrphanMedia } from "../storage/orphans";
 import { purgeDeadScheduledJobs, purgeDoneJobs } from "./runner";
@@ -32,6 +35,14 @@ export const SCHEDULE: readonly ScheduledTask[] = [
   { name: "notification-digest", everyMs: HOUR, description: "Queue notification email digests", run: () => queueNotificationDigests() },
   { name: "purge-rate-limits", everyMs: HOUR, description: "Delete expired rate-limit counters", run: () => purgeStaleRateLimits() },
   { name: "purge-jobs", everyMs: HOUR, description: "Delete DONE jobs older than 7 days and dead scheduled-task jobs older than 30", run: async () => ({ done: (await purgeDoneJobs()).purged, deadScheduled: (await purgeDeadScheduledJobs()).purged }) },
+  { name: "reconcile-post-counters", everyMs: HOUR, description: "Recount likes, comments and shares of posts touched in the last 2 hours", run: () => reconcilePostCounters({ since: new Date(Date.now() - COUNTER_RECENT_WINDOW_MS) }) },
+  { name: "reconcile-all-post-counters", everyMs: DAY, description: "Recount likes, comments and shares of every post", run: () => reconcilePostCounters() },
   { name: "purge-expired-auth", everyMs: DAY, description: "Delete expired sessions and spent sign-in tokens", run: () => purgeExpiredAuth() },
+  { name: "erase-deleted-accounts", everyMs: HOUR, description: "Erase accounts whose deletion grace period has ended", run: () => eraseDueAccounts() },
+  { name: "purge-email-outbox", everyMs: DAY, description: "Delete finished outbox emails queued more than 30 days ago", run: () => purgeEmailOutbox() },
+  { name: "purge-read-notifications", everyMs: DAY, description: "Delete notifications read more than 180 days ago", run: () => purgeReadNotifications() },
+  { name: "purge-audit-log", everyMs: DAY, description: "Delete audit log entries past AUDIT_LOG_RETENTION_DAYS", run: () => purgeAuditLog() },
+  { name: "purge-resolved-reports", everyMs: DAY, description: "Delete reports resolved more than 365 days ago", run: () => purgeResolvedReports() },
+  { name: "clear-audit-log-ips", everyMs: DAY, description: "Clear the IP address of audit log entries older than 183 days", run: () => clearAuditLogIps() },
   { name: "purge-orphan-media", everyMs: HOUR, description: "Delete uploads nothing has referenced for 24 hours, and their files", run: () => purgeOrphanMedia() },
 ];

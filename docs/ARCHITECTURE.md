@@ -31,7 +31,7 @@ Browser ──► Next.js (App Router)
 - Forms submit through a transition (`ActionForm`) so React does not clear what the user typed when validation fails; they still work without JavaScript through the native `action` attribute.
 - Toasts are raised when an action settles, so feedback survives even when the button that triggered it disappears from the refreshed page.
 - `proxy.ts` (formerly middleware) does an optimistic redirect to `/login` for member-only paths when no session cookie is present; the real session check happens in every page/action.
-- Streaming starts with a `200`, so "not found" for private resources renders the 404 UI with `noindex` rather than a 404 status (documented framework behavior). No private data is sent.
+- Streaming starts with a `200` (with Cache Components the prerendered shell is sent before any request-time `notFound()`), so `proxy.ts` also gates entity pages (`/u`, `/p`, `/o`, `/posts`, `/opportunities`, `/tags`): `src/server/entity-gate.ts` runs a lean existence and visibility check with the pages' own rules (`profileAccess`, `canViewProject`, …) and rewrites misses to an unmatched path, which answers a real `404`. Private entities get the same 404 as missing ones. Pages keep their own `notFound()` (UI with `noindex`) as the fallback if the gate fails open.
 
 ## 3. Data model
 
@@ -51,9 +51,9 @@ Prisma schema: `prisma/schema.prisma`. Constraints Prisma can't express live in 
 | Notifications | `Notification`, `NotificationPreference` | Snapshot text + link, so notifications stay readable after edits. `emailStatus` queues email delivery. |
 | Ops | `Report`, `AuditLog`, `MediaAsset`, `EmailOutbox`, `RateLimit` | |
 
-**Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived.
+**Deletion policy.** Content uses soft states where history matters (opportunities, applications, moderated posts/comments, archived projects/orgs). Account deletion deactivates the account at once and, after a grace period (`ACCOUNT_DELETION_GRACE_DAYS`) in which signing in or the emailed link cancels it, erases personal data and authored content but keeps an anonymous `User` tombstone so other people's history stays consistent; projects/orgs solely owned by the user are handed to another admin or archived. Posts made as an org or project stay with it, on the tombstone, and are shown without a byline; likes, comments and shares are removed with the post counters adjusted, and other members' replies to the user's comments are kept. Uploads are erased (files by a retried `erase-media` job), except images an org or project still shows; mentions of the user, notifications naming them, their emails, audit-log IPs, report text and rate-limit counters are purged (`src/server/auth/erasure.ts`). The deletion holds the user row `FOR UPDATE`; uploads and likes take it `FOR SHARE` and fail once the account is deleted. Retention periods: `docs/privacy/retention.md`.
 
-**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed.
+**Indexes.** Foreign keys and status/date columns used by listings are indexed; free-text fields used by search have `pg_trgm` GIN indexes so `ILIKE '%term%'` stays index-backed. Posts have a weighted `searchVector` (`tsvector`, GIN) and `PostTag.createdAt` (a copy of the post's), both maintained by triggers in the `post_search_vector` migration.
 
 ## 4. Authorization
 
@@ -74,6 +74,7 @@ Project roles are **delegated** from the owning organization: org owners/admins 
 `src/server/search.ts`: per-entity search functions with combinable filters and page-based pagination.
 
 - Free text is split into terms; every term must match a name/description field **or** a tag (AND of ORs). This makes “AI projects frontend” work without a separate search engine.
+- Posts are searched with Postgres full text (`searchVector @@ websearch_to_tsquery('simple', q)`) in raw SQL, because Prisma cannot express it; `visiblePostSql` mirrors `visiblePostWhere` and must stay in sync with it.
 - Filters are typed (enums validated against label maps) and composable: e.g. projects by category, stage, technology, “looking for” skills (skills of open opportunities), collaboration type offered, beginner-friendly, open source.
 - Privacy is enforced in the queries: non-searchable or members-only profiles, hidden locations, private/archived/removed projects and blocked users are filtered out.
 - Opportunities can be sorted by **best match** for the viewer.
@@ -94,8 +95,8 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 
 `src/server/feed.ts` with weights in `src/config/feed.ts`.
 
-- **For you**: candidates from the last 21 days, scored by `RuleBasedRanker`: relationship relevance (own, connections, follows, team projects/orgs, followed projects/orgs, opportunity posts matching your skills, shared tags) plus engagement, multiplied by recency decay (36h half-life). Each item carries the reason shown above it (“From your network”).
-- **Latest**: reverse-chronological posts from your network and follows.
+- **For you**: candidates from the last 21 days, drawn as a union of capped, indexed pools (`FEED_CONFIG.candidates`): the newest posts from your network and follows, the newest posts tagged with your profile tags (skills, interests, your projects' tags), the posts of the newest open opportunities tagged with them, a small trending pool (most engaged in 72h) and the newest posts site-wide. A busy site therefore cannot push your network or profile matches out of the set. Candidates are scored by `RuleBasedRanker`: relationship relevance (own, connections, follows, team projects/orgs, followed projects/orgs, opportunity posts matching your skills, shared tags) plus engagement, multiplied by recency decay (36h half-life). Each item carries the reason shown above it (“From your network”). Pages continue from an opaque cursor that pins the first page's clock and the last post's rank, so paging is stable: later pages repeat or skip posts only if engagement or the viewer's follow graph changes between pages. Posts made meanwhile appear on the next visit. A malformed cursor, or one whose clock is outside the 21-day window, starts again from the first page.
+- **Latest**: reverse-chronological posts from your network and follows. The network is read in SQL (joins on `Connection`, `Follow` and the membership tables), never loaded into the app or sent as an `IN` list, so its size cannot hit the bind-parameter limit. A network of up to `FEED_CONFIG.networkPerSourceMax` people, projects and orgs is read source by source from the `(authorId | projectId | organizationId, createdAt)` indexes; a larger one walks the newest posts and keeps the network's, looking back at most `FEED_CONFIG.networkScanDays` (90) from the top of the page, so a deep page never scans the whole `Post` table (a large network's Latest ends at the first 90-day gap in its posts). Pages continue from an opaque `(createdAt, id)` cursor, so a deep page costs the same as the first and new posts never shift or repeat later pages. A malformed cursor starts again from the first page. The For you network pool uses the same query, and the ranker looks up connections and follows only for the authors it ranks.
 - `FeedRanker` is an interface: a learned ranker can be dropped in later without touching pages.
 
 ## 8. Messaging and notifications
@@ -103,7 +104,7 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 - Starting a conversation requires: neither side blocked, recipient active, and the recipient's setting allows it (everyone, or connections only, where teammates and people linked through an application also qualify). New conversations are rate-limited per day.
 - The conversation view polls `/api/messages/:id?after=` every 4s while visible; reading marks the conversation and its notification read.
 - `notify()` checks recipient status, blocks and per-type preferences. One unread NEW_MESSAGE notification per conversation; one like notification per actor and post.
-- Email: preferences mark rows `QUEUED`; `deliverQueuedNotificationEmails()` sends one digest per user (cron via `npm run notifications:email` or `POST /api/cron/notification-emails` with `CRON_SECRET`).
+- Email: preferences mark rows `QUEUED`; `queueNotificationDigests()` queues one digest email per user, which a `send-email` job then sends (cron via `npm run notifications:email` or `POST /api/cron/notification-emails` with `CRON_SECRET`).
 
 ## 9. Security
 
@@ -112,19 +113,29 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 | Passwords | scrypt (N=2¹⁵, r=8, p=3) with per-user salt; parameters stored with the hash; constant-time compare; dummy hash for unknown emails to equalize timing. |
 | Sessions | HttpOnly, SameSite=Lax, Secure (production) cookie with a random token; only its SHA-256 is stored; revocable per device; password change/reset revokes other sessions. |
 | CSRF | Server Actions check Origin vs Host; cookie-authenticated route handlers (`/api/uploads`) check Origin explicitly; SameSite=Lax cookies. |
-| XSS | User content is never rendered as HTML. A tokenizer turns text into escaped text, `http(s)` links, resolved @mentions and #hashtags. CSP restricts scripts/frames/objects; `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS. |
+| XSS | User content is never rendered as HTML. A tokenizer turns text into escaped text, `http(s)` links, resolved @mentions and #hashtags. A strict, nonce-based CSP (no `'unsafe-inline'` scripts) restricts scripts/styles/frames/objects (see *Content Security Policy* below); `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS. |
 | Uploads | Verified email required (configurable); request bodies over the size limit rejected from `Content-Length` or while streaming, before parsing; decode with sharp (non-images rejected regardless of declared type), pixel limit, resize, metadata (EXIF/GPS) stripped, re-encoded as WebP under random keys; references must be the uploader's own assets; per-member storage and image-count quotas (`UPLOAD_QUOTA_MB`, `UPLOAD_QUOTA_FILES`); unattached uploads deleted after 24 hours (`purge-orphan-media`); served with `nosniff` and a locked-down CSP. |
 | Abuse | Postgres-backed fixed-window rate limits for login, signup, password reset, verification, posts, comments, messages, new conversations, connection requests, applications, uploads, reports and invitations. Email verification required before publishing (configurable). |
 | Authorization | Service-level checks (section 4); not-found for resources the viewer may not know exist. |
 | Moderation | Reports on users, posts, comments, projects, organizations, opportunities and messages; staff console to remove/restore content, suspend accounts and dismiss reports. Removed content is filtered from every public query. |
-| Audit | Sign-ins, failed logins, password/email changes, deactivation/deletion, data exports, role changes, invitations, ownership transfers, archiving, partnerships, blocks and every moderation decision are written to `AuditLog` and emitted as JSON log lines. |
-| Privacy / GDPR | Profile visibility (public/members), hidden location, connection-list audience, message permission, follow approval, opt-out of search; data export (JSON); deactivation; erasure. |
+| Audit | Sign-ins, failed logins, password/email changes, deactivation/deletion, data exports, role changes, invitations, ownership transfers, archiving, partnerships, blocks and every moderation decision are written to `AuditLog` and emitted as JSON log lines. Each entry keeps the request's `x-request-id` and user agent when written during a request; failed logins for unknown emails are keyed by a SHA-256 of the address. The table is append-only (database trigger): entries can only be redacted (actor, IP and user agent cleared, metadata keys removed) and only entries older than 180 days can be deleted. The trigger guards against bugs; it is not a privilege boundary, since the app role owns the table and could drop it. |
+| Privacy / GDPR | Profile visibility (public/members), hidden location, connection-list audience, message permission, follow approval, opt-out of search; data export (JSON, `src/server/account-export.ts`: every model and User field has an export-or-exclude decision in `account-export-policy.ts`, enforced against `schema.prisma` by a unit test; uploads are listed with metadata and an owner-only `/api/media` URL rather than zipped); deactivation; erasure. |
+
+### Content Security Policy
+
+`src/proxy.ts` builds the page policy per request (`src/lib/csp.ts`) with a fresh nonce, set on the request (Next.js reads it from the CSP header and stamps it on its inline bootstrap and RSC payload scripts) and on the response. API routes skip the proxy and get a fixed `default-src 'none'` policy from `next.config.ts`, except the avatar and media routes, which set their own.
+
+- **Scripts**: `'self'`, the nonce, and the SHA-256 hash of the theme script in the root layout (a constant string, allowed by hash so the root layout never reads headers). React's shell timing script (`<script id="_R_">`, written into every prerendered shell without a nonce and never re-emitted on resume) is also allowed by hash (`REACT_SHELL_TIME_SCRIPT` in `src/lib/csp.ts`); a unit test checks it against the bundled React, so re-check it on Next.js/React upgrades. No `'unsafe-inline'`; `'unsafe-eval'` only in development. `'strict-dynamic'` is not used: it would ignore `'self'`, and the chunk `<script src>` tags in the prerendered static shells carry no nonce.
+- **Styles**: `<style>` elements and stylesheets need `'self'` or the nonce. Only `style-src-attr` keeps `'unsafe-inline'`, for React `style` props rendered as attributes in server HTML (cover focal points, match bars, per-project tints). These are data-driven, and CSP can't allow a dynamic attribute any other way (nonces never apply to attributes; hashes need `'unsafe-hashes'` and fixed values). Attribute styles can't run script or use selectors, and `url()` loads still go through `img-src`/`font-src`. Browsers without `style-src-attr` fall back to `style-src` and drop those styles (layout degrades, nothing is loosened).
+- **Rendering trade-off**: a nonce exists only per request, so no page may be stored complete at build time (its inline scripts would carry no nonce and be blocked). The root layout renders `<RequestHole />` (awaits `connection()` inside `<Suspense>`), so every route is partially prerendered: the static shell, which has no inline scripts, is still built once and served immediately, and the inline RSC payload is streamed per request with the nonce. Pages that used to be fully static (privacy, terms, the sign-in forms) now need a per-request render pass and can't be served whole from a CDN; personalized pages were already per request.
+- **Error page**: `src/app/global-error.tsx` replaces Next.js's built-in one, which inlines a `<style>` element the policy would block.
+- **Rollout**: `CSP_REPORT_ONLY=true` sends the same policy as `Content-Security-Policy-Report-Only` (violations are logged in the browser console, nothing is blocked). The default is enforced; the first production deploy should start report-only, then enforce once the console is clean. The e2e suite fails on any violation on the main routes.
 
 ## 10. Operations
 
 - Configuration is validated at startup by zod (`src/server/env.ts`); see `.env.example`.
 - Structured JSON logs (`src/server/logger.ts`).
-- `/api/health` checks the database and is never prerendered.
+- Health probes are never prerendered: `/api/health/live` is liveness (no database access; the Docker `HEALTHCHECK` and the Playwright `webServer` wait use it, the latter because the e2e database is migrated only after the server starts), `/api/health/ready` is readiness (database + no unfinished migration; for load balancers), and `/api/health` is an alias of `ready` (`src/server/health.ts`).
 - Docker: standalone output, non-root user, migrations as a separate one-off job (`docker-compose.yml`).
 - Uploads go through the `Storage` interface (`src/server/storage/`): local disk under `UPLOAD_DIR` by default (single instance with a volume), or a private S3-compatible bucket with `STORAGE_DRIVER=s3` for several instances. `/api/media` authorizes before fetching and streams the object; `npm run storage:migrate` copies existing files to the bucket.
 
@@ -136,4 +147,4 @@ Uses: opportunities for you (feed sidebar), best-match sorting, suggested people
 - Posts are public to signed-in members and visitors (no per-post audience yet); private project updates are visible to the team only through the admin pages.
 - Group conversations, comment reactions, post editing and link previews (which need SSRF-safe fetching) are not implemented.
 - OAuth sign-in is prepared in the data model but not wired to providers.
-- 404s for streamed pages return status 200 with `noindex`; a proxy-level existence check could return real 404s if analytics require it.
+- Entity pages pay one extra lean lookup per request (and per prefetch) for the proxy's 404 gate. Other streamed pages that call `notFound()` (e.g. `/messages/[id]`, manage pages) still answer 200 with `noindex`.

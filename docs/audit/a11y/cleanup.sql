@@ -26,8 +26,8 @@ DELETE FROM "Connection" c USING "User" a, "User" e
 WHERE a.username = 'ana' AND e.username = 'elena' AND c.status = 'PENDING' AND c."requesterId" = a.id
   AND ((c."userAId" = a.id AND c."userBId" = e.id) OR (c."userAId" = e.id AND c."userBId" = a.id));
 
--- Notifications / audit-log rows raised by ana's actions during the run.
+-- Notifications raised by ana's actions during the run.
 DELETE FROM "Notification" n USING "User" a WHERE a.username = 'ana' AND n."actorId" = a.id AND n."createdAt" >= :since::timestamp;
-DELETE FROM "AuditLog" l USING "User" a WHERE a.username = 'ana' AND l."actorId" = a.id AND l."createdAt" >= :since::timestamp;
+-- Audit-log rows from the run stay: the table is append-only and rejects deleting recent entries.
 
 COMMIT;
