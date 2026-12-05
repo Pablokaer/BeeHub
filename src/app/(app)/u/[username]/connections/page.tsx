@@ -29,14 +29,15 @@ export default async function ProfileConnectionsPage({ params, searchParams }: P
           { href: `${base}?tab=following`, label: "Following", active: tab === "following", count: p.followingCount },
         ]}
       />
-      {tab === "connections" &&
-        (p.connectionCount === null ? (
-          <EmptyState title="Connections are private">{p.displayName} only shares their connections with selected people.</EmptyState>
-        ) : (
-          <ConnectionsList userId={p.id} />
-        ))}
-      {tab === "followers" && <Followers userId={p.id} />}
-      {tab === "following" && <Following userId={p.id} />}
+      {!p.networkVisible ? (
+        <EmptyState title="Network is private">{p.displayName} only shares their network with selected people.</EmptyState>
+      ) : tab === "connections" ? (
+        <ConnectionsList userId={p.id} />
+      ) : tab === "followers" ? (
+        <Followers userId={p.id} />
+      ) : (
+        <Following userId={p.id} />
+      )}
     </div>
   );
 }

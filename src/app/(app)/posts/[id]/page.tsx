@@ -15,7 +15,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
   const viewer = await getViewer();
   const post = await getPost(viewer, id);
   if (!post) notFound();
-  const [comments, likers] = await Promise.all([listComments(viewer, post.id), listLikers(post.id, 12)]);
+  const [comments, likers] = await Promise.all([listComments(viewer, post.id), listLikers(viewer, post.id, 12)]);
   return (
     <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
       <div className="flex min-w-0 flex-col gap-4">

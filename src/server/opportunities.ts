@@ -7,7 +7,7 @@ import { collaborationLabels } from "@/lib/constants";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError } from "./errors";
-import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedEitherWay } from "./authz";
+import { assertOrgPermission, assertProjectPermission, getOrgRole, getProjectRole, hasRank, resolveActingAs, isBlockedWithAny } from "./authz";
 import { setOpportunityTags } from "./tags";
 import { explainMatch, notifyMatchingMembers } from "./matching";
 import { logger } from "./logger";
@@ -203,7 +203,8 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
     if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return null;
     if (o.organization && o.organization.status !== "ACTIVE") return null;
     if (o.createdBy && o.createdBy.status !== "ACTIVE" && !o.project && !o.organization) return null;
-    if (viewer && o.createdById && (await isBlockedEitherWay(viewer.id, o.createdById))) return null;
+    // Same rule as applying: blocked either way with the creator or any current manager hides it.
+    if (viewer && (await isBlockedWithAny(viewer.id, [...(o.createdById ? [o.createdById] : []), ...(await opportunityManagers(o))]))) return null;
   }
   const [myApplication, match] = await Promise.all([
     viewer ? db.application.findUnique({ where: { opportunityId_applicantId: { opportunityId, applicantId: viewer.id } }, select: { id: true, status: true, createdAt: true } }) : null,

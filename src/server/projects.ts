@@ -5,7 +5,7 @@ import type { projectSchema } from "@/lib/validation";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { assertOrgPermission, assertProjectPermission, canManageMember, getProjectRole } from "./authz";
+import { assertOrgPermission, assertProjectPermission, blockedUserIds, canManageMember, getProjectRole } from "./authz";
 import { assertHandleAvailable } from "./handles";
 import { setProjectTags } from "./tags";
 import { assertOwnedMedia } from "./uploads";
@@ -114,6 +114,7 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
   const canView = project.visibility === "PUBLIC" || !!viewerRole || isStaff(viewer);
   if (!canView) return null;
   if (project.status === "ARCHIVED" && !viewerRole && !isStaff(viewer)) return null;
+  const blocked = new Set(viewer ? await blockedUserIds(viewer.id) : []);
 
   const [opportunities, partners, followers, followStatus] = await Promise.all([
     db.opportunity.findMany({
@@ -127,7 +128,7 @@ export async function getProjectPage(viewer: Viewer | null, slug: string) {
   ]);
 
   return {
-    project: { ...project, members: project.members.filter((m) => m.user.status === "ACTIVE") },
+    project: { ...project, members: project.members.filter((m) => m.user.status === "ACTIVE" && !blocked.has(m.user.id)) },
     viewerRole,
     opportunities,
     partners,

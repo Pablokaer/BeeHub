@@ -523,11 +523,13 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: require `isStaff(viewer)` plus an explicit `DEV_MAILBOX=1` flag, or move it out of the app routes.
 
 ### F-05 (P3) Sharing a share bypasses the block and visibility checks on the original
+- Status: **fixed** (SEC-08): the resolved original goes through `visiblePostWhere` and `isBlockedEitherWay` in `createPost`.
 - Location: `src/server/posts.ts:154-160`. Only the intermediate share is checked; the original fetched at `:159` is not re-checked against `visiblePostWhere` or `isBlockedEitherWay`.
 - Scenario: A blocked B. C shares A's post. B shares C's share: B's post is created with `repostOfId` = A's post and A's `shareCount` is incremented (the POST_SHARE notification is suppressed by `notify`). The same path lets anyone create shares of a REMOVED/DELETED or private-project original that has an older share (it renders as unavailable through `hydratePosts`, but counters change).
 - Fix: run the same visibility and block checks on the resolved original.
 
 ### F-06 (P3) Any user can attach any OPEN opportunity to a post
+- Status: **fixed** (SEC-08): `assertAttachableOpportunity` in `posts.ts` requires `publicOpportunityWhere` and an opportunity owned by the acting org/project (or managed by the user when posting as themselves).
 - Location: `src/server/posts.ts:162-165` (status check only, no `canManageOpportunity`, no owner visibility check); the embedded card is selected at `posts.ts:36-41`.
 - Scenario: (a) Users publish `OPPORTUNITY`-type posts that present another team's opportunity as their own. (b) Together with F-07, an OPEN opportunity of a project that was switched to PRIVATE can be embedded in a public post, exposing its title, skills and collaboration type.
 - Fix: require `canManageOpportunity`, or at least `publicOpportunityWhere` for the attached opportunity; re-check visibility when rendering.
@@ -542,20 +544,24 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Fix: one `opportunityOwnerActive(o)` predicate used by publish, reopen, apply and detail; close OPEN opportunities when a project goes PRIVATE; let any project role view the detail page.
 
 ### F-08 (P3) Org MEMBERs see the org's private projects
+- Status: **fixed** (SEC-08): private projects are listed only for org EDITOR+ or the project's own members.
 - Location: `src/server/organizations.ts:110` (`viewerRole ? {}` includes MEMBER), rendered at `src/app/(app)/o/[slug]/page.tsx:116`; but org MEMBER gets no delegated project role (`src/server/authz.ts:65-66`), so the project page is a 404 for them.
 - Fix: filter private projects by `hasRank(viewerRole, "EDITOR")` or by actual project role.
 
 ### F-09 (P3) Blocks are not applied on several surfaces (see §20a)
+- Status: **fixed** (SEC-08) on the surfaces listed here except third-party connection/follower lists (`graph.ts`, out of scope): likers (`listLikers(viewer, …)`), project/org member lists and opportunity-page suggestions (`suggestCandidatesFor`) drop users blocked either way; the received-applications list hides blocked applicants; applying is refused when blocked either way with the creator or any current manager (`opportunityManagers`); `addComment` refuses replies into a thread whose parent or top-level author is blocked either way; `requestPartnership` is refused when the requester is blocked either way with any OWNER/ADMIN of the target. The mentions API already excluded blocked and non-searchable users before SEC-08 (`src/app/api/mentions/route.ts:11,16`).
 - Location: `src/app/api/mentions/route.ts:12-30` (also ignores `searchable=false`); `src/app/(app)/opportunities/[id]/page.tsx:225` → `src/server/matching.ts:120` (suggested people); `src/server/posts.ts:390-396` (likers); `src/server/social/graph.ts:127-139,255-276` (third-party lists); `src/server/projects.ts:103-109`, `src/server/organizations.ts:95-101` (member lists); `src/server/applications.ts:157-176` (received applications); `applications.ts:40` (apply when blocked with a non-creator manager); `src/server/posts.ts:296-300` (reply to a blocker's comment); `src/server/partnerships.ts:46-79` (no user-level check).
 - Scenario: V blocked X; V still gets X suggested as a candidate for V's opportunity, sees X in the mention picker, and X can reply under V's comments on a third party's post (V doesn't see it, but everyone else does). Notifications are suppressed centrally by `notify`.
 - Fix: pass `blockedUserIds(viewer)` into these queries; block-check the parent comment author in `addComment`.
 
 ### F-10 (P3) Hidden location is used and disclosed in candidate suggestions
+- Status: **fixed** (SEC-08): `toPerson(…, { forOthers: true })` in `recommendCandidates` passes `null` when `showLocation` is false; a member's own matches still use it.
 - Location: `src/server/matching.ts:17,33` load `profile.location` regardless of `showLocation`; `src/lib/matching-engine.ts:128` emits "Based near <city>"; shown to managers at `src/app/(app)/opportunities/[id]/page.tsx:245`.
 - Scenario: A manager publishes an on-site role in each candidate city and reads the "Based near …" reasons to learn the hidden location of members who opted out. People search explicitly prevents this (`src/server/search.ts:92`; test `tests/integration/collaboration.test.ts:221`).
 - Fix: set `location: showLocation ? location : null` in `toPerson` for anyone other than the person themselves.
 
 ### F-11 (P3) Followers/following lists ignore the connections-audience setting
+- Status: **fixed** (SEC-08): `getPublicProfile` returns `networkVisible` (the `connectionsVisible` audience) and the page gates all three tabs on it.
 - Location: `src/app/(app)/u/[username]/connections/page.tsx:32-39` gates only the connections tab; `listFollowers`/`listFollowing` (`graph.ts:255-276`) have no audience check.
 - Fix: decide whether `connectionsVisible` covers follow lists (likely yes for ONLY_ME) and enforce it in the service.
 
@@ -603,6 +609,7 @@ Severity: P0 critical (exploitable takeover/data breach), P1 high, P2 medium, P3
 - Impact: org admins can delete org-project posts/comments only by crafting the action. Not a security issue, but table-driven tests must assert the server rule, not the UI.
 
 ### F-20 (P3) Posting as a PRIVATE project fans out notifications
+- Status: **fixed** (SEC-08): no follower fan-out, and MENTION notifications carry no excerpt, for posts published as a PRIVATE project.
 - Location: `src/server/authz.ts:120-124` (status checked, visibility not); `src/server/posts.ts:198-199,203-213`.
 - Scenario: A team member posts as the private project; followers (who followed while it was public) get "<Project> posted an update" and mentioned outsiders get an 80-character excerpt, while the post itself is invisible to everyone (`posts.ts:60`).
 - Fix: skip follower fan-out and mention notifications for non-public entities, or reject posting as a private project.
