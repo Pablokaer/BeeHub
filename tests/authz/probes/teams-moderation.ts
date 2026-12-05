@@ -29,6 +29,7 @@ import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as healthLiveRoute } from "@/app/api/health/live/route";
 import { GET as healthReadyRoute } from "@/app/api/health/ready/route";
 import { POST as cronRoute } from "@/app/api/cron/notification-emails/route";
+import { POST as cspReportRoute } from "@/app/api/csp-report/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
 import { block, mkOpportunity, mkOrg, mkPost, mkProject, mkUser, uniq, who, type OrgLadder, type U } from "../world";
 import { same, type ProbeTable } from "./types";
@@ -372,6 +373,17 @@ const endpoints: ProbeTable = {
   },
   "EP-03": { custom: { ANON: () => checkCron("ANON"), MBR: () => checkCron("MBR") } },
   "EP-04": { run: async (k) => pageOutcome(k === "ANON" ? null : await who({}, k), () => DevMailboxPage()) },
+  "EP-05": {
+    run: async (k) => {
+      await db.rateLimit.deleteMany({ where: { key: { startsWith: "cspReport" } } });
+      const req = new NextRequest("http://localhost/api/csp-report", {
+        method: "POST",
+        headers: { "content-type": "application/csp-report" },
+        body: JSON.stringify({ "csp-report": { "document-uri": "http://localhost/feed", "blocked-uri": "inline", "violated-directive": "script-src" } }),
+      });
+      return (await routeAs(k, () => cspReportRoute(req))).status === 204 ? "A" : "D";
+    },
+  },
 };
 
 export const teamsModerationProbes: ProbeTable = { ...partnerships, ...invitations, ...moderation, ...media, ...endpoints };

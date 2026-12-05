@@ -52,13 +52,28 @@ export function buildCsp(nonce: string, { isDev = false }: { isDev?: boolean } =
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    // Violations go to /api/csp-report: `report-to` names the Reporting-Endpoints entry (below),
+    // `report-uri` is the fallback for browsers without the Reporting API (ignored when report-to works).
+    `report-uri ${CSP_REPORT_PATH}`,
+    `report-to ${CSP_REPORT_GROUP}`,
   ].join("; ");
 }
 
+/** Where browsers send CSP violation reports (src/app/api/csp-report/route.ts). */
+export const CSP_REPORT_PATH = "/api/csp-report";
+/** The Reporting-Endpoints name the policy's `report-to` refers to. */
+export const CSP_REPORT_GROUP = "csp";
+/**
+ * The Reporting-Endpoints header sent with every page next to the policy. The URL is relative: the
+ * browser resolves it against the page, so it always points at the origin that served the page.
+ */
+export const REPORTING_ENDPOINTS = `${CSP_REPORT_GROUP}="${CSP_REPORT_PATH}"`;
+
 /**
  * `CSP_REPORT_ONLY=true` sends the policy as Content-Security-Policy-Report-Only, for a staged
- * rollout: violations show in the browser console without blocking anything. Next.js reads the
- * nonce from either header.
+ * rollout: violations show in the browser console without blocking anything, and either way the
+ * browser reports them to /api/csp-report (logged and counted). Next.js reads the nonce from either
+ * header.
  */
 export function cspHeaderName(reportOnly = process.env.CSP_REPORT_ONLY === "true"): string {
   return reportOnly ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy";

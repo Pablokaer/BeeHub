@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { buildCsp, createNonce, cspHeaderName } from "@/lib/csp";
+import { buildCsp, createNonce, cspHeaderName, REPORTING_ENDPOINTS } from "@/lib/csp";
 import { REQUEST_ID_HEADER, requestIdFrom } from "@/lib/request-id";
 import { gatedEntityFor, isEntityVisible } from "@/server/entity-gate";
 import { logger } from "@/server/logger";
@@ -11,7 +11,8 @@ import { logger } from "@/server/logger";
  *
  * Per-request Content Security Policy: a fresh nonce goes into the CSP header on both the
  * request (Next.js reads it from there and stamps it on its inline scripts while rendering)
- * and the response (the browser enforces it). See `src/lib/csp.ts`.
+ * and the response (the browser enforces it), with the Reporting-Endpoints header that sends
+ * violations to /api/csp-report. See `src/lib/csp.ts`.
  *
  * Optimistic auth gate: signed-out visitors hitting member-only pages are redirected
  * to /login before rendering. The real check (session lookup) still happens on the
@@ -79,6 +80,7 @@ export async function proxy(req: NextRequest) {
     }
   }
   res.headers.set(header, csp);
+  res.headers.set("Reporting-Endpoints", REPORTING_ENDPOINTS);
   res.headers.set(REQUEST_ID_HEADER, requestId);
   return res;
 }
