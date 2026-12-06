@@ -101,19 +101,12 @@ async function assertOwnersCanPublish(o: { projectId: string | null; organizatio
 const PENDING_APPLICATION = ["RECEIVED", "IN_REVIEW", "CONTACTED"] as const;
 
 /**
- * Closes every OPEN opportunity of a project or organization that is going private or being
- * archived (`{ project: { organizationId } }` targets the projects an organization owns), and
- * tells applicants still waiting on a decision.
+ * Tells applicants still waiting on a decision that these opportunities have closed. The text
+ * never says why: a moderation close reads exactly like an owner's, and passes no actor so the
+ * moderator stays anonymous. Delivered through `notify`, so per-type preferences, the email
+ * digest and its unsubscribe link apply as usual.
  */
-export async function closeOpenOpportunities(
-  owner: { projectId: string } | { organizationId: string } | { project: { organizationId: string } },
-  actorId: string,
-) {
-  const closed = await db.opportunity.updateManyAndReturn({
-    where: { ...owner, status: "OPEN" },
-    data: { status: "CLOSED", closedAt: new Date() },
-    select: { id: true, title: true },
-  });
+export async function notifyPendingApplicantsOfClose(closed: { id: string; title: string }[], actorId: string | null) {
   if (closed.length === 0) return;
   const titles = new Map(closed.map((o) => [o.id, o.title]));
   const pending = await db.application.findMany({
@@ -129,6 +122,24 @@ export async function closeOpenOpportunities(
       text: `“${titles.get(a.opportunityId)}” has closed and no longer accepts applications.`,
     });
   }
+}
+
+/**
+ * Closes every OPEN opportunity of a project or organization that is going private, being
+ * archived or being removed by a moderator (`{ project: { organizationId } }` targets the
+ * projects an organization owns), and tells applicants still waiting on a decision. A
+ * moderation close passes `actorId: null`.
+ */
+export async function closeOpenOpportunities(
+  owner: { projectId: string } | { organizationId: string } | { project: { organizationId: string } },
+  actorId: string | null,
+) {
+  const closed = await db.opportunity.updateManyAndReturn({
+    where: { ...owner, status: "OPEN" },
+    data: { status: "CLOSED", closedAt: new Date() },
+    select: { id: true, title: true },
+  });
+  await notifyPendingApplicantsOfClose(closed, actorId);
 }
 
 export async function createOpportunity(actor: Actor, input: OpportunityInput, opts: { announce?: boolean } = {}) {
@@ -263,6 +274,20 @@ type OpportunityVisibilityRef = OpportunityOwnerRef & {
  * Whether a non-manager, non-staff viewer may open an opportunity: published, owner visible,
  * creator and managers not blocked either way. Shared by the detail page and the Proxy's 404 gate (src/server/entity-gate.ts).
  */
+/**
+ * Whether the viewer is on the team of the project that owns the opportunity (any role, direct
+ * or delegated) and so may open its published opportunities even while the project is private
+ * or archived, like the project page itself (OPP-05). Drafts stay with the managers.
+ */
+export async function isOpportunityVisibleToTeam(
+  viewer: Pick<Viewer, "id"> | null,
+  o: { status: OpportunityStatus; projectId: string | null; project: { status: string } | null },
+) {
+  if (!viewer || !o.projectId || !o.project) return false;
+  if (o.status === "REMOVED" || o.status === "DRAFT" || o.project.status === "REMOVED") return false;
+  return !!(await getProjectRole(viewer.id, o.projectId));
+}
+
 export async function isOpportunityVisibleToOutsider(viewer: Pick<Viewer, "id"> | null, o: OpportunityVisibilityRef) {
   if (o.status === "REMOVED" || o.status === "DRAFT") return false;
   if (o.project && (o.project.visibility !== "PUBLIC" || o.project.status !== "ACTIVE")) return false;
@@ -293,7 +318,7 @@ export async function getOpportunity(viewer: Viewer | null, opportunityId: strin
   });
   if (!o || o.status === "REMOVED") return null;
   const canManage = await canManageOpportunity(viewer, o);
-  if (!canManage && !hasStaffAccess(viewer) && !(await isOpportunityVisibleToOutsider(viewer, o))) return null;
+  if (!canManage && !hasStaffAccess(viewer) && !(await isOpportunityVisibleToTeam(viewer, o)) && !(await isOpportunityVisibleToOutsider(viewer, o))) return null;
   const [myApplication, match] = await Promise.all([
     viewer ? db.application.findUnique({ where: { opportunityId_applicantId: { opportunityId, applicantId: viewer.id } }, select: { id: true, status: true, createdAt: true } }) : null,
     viewer && !canManage ? explainMatch(viewer.id, opportunityId) : null,

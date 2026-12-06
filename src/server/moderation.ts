@@ -14,7 +14,7 @@ import { jobCountsByStatus, listDeadJobs } from "./jobs/runner";
 import { scheduledTasksOverview } from "./jobs/scheduler";
 import { getOrgRole, getProjectRole } from "./authz";
 import { visiblePostWhere } from "./posts";
-import { canManageOpportunity } from "./opportunities";
+import { canManageOpportunity, closeOpenOpportunities, notifyPendingApplicantsOfClose } from "./opportunities";
 import { publicOpportunityWhere } from "./opportunity-visibility";
 import { required } from "@/lib/invariant";
 
@@ -331,15 +331,31 @@ async function changeStatus(type: Exclude<ReportTarget, "USER" | "MESSAGE">, id:
       return (await db.post.updateMany({ where: { id, status: restore ? "REMOVED" : "PUBLISHED" }, data: { status: restore ? "PUBLISHED" : "REMOVED" } })).count === 1;
     case "COMMENT":
       return (await db.comment.updateMany({ where: { id, status: restore ? "REMOVED" : "PUBLISHED" }, data: { status: restore ? "PUBLISHED" : "REMOVED" } })).count === 1;
+    // A removal closes the OPEN opportunities it takes down and tells their pending applicants, as
+    // an owner's close does: without an actor (the moderator stays anonymous) or the reason.
     case "PROJECT": {
       const { count } = await db.project.updateMany({ where: { id, status: restore ? "REMOVED" : { in: ["ACTIVE", "ARCHIVED"] } }, data: { status: restore ? "ACTIVE" : "REMOVED" } });
-      if (count === 1 && !restore) await db.opportunity.updateMany({ where: { projectId: id, status: "OPEN" }, data: { status: "CLOSED", closedAt: new Date() } });
+      if (count === 1 && !restore) await closeOpenOpportunities({ projectId: id }, null);
       return count === 1;
     }
-    case "ORGANIZATION":
-      return (await db.organization.updateMany({ where: { id, status: restore ? "REMOVED" : { in: ["ACTIVE", "ARCHIVED"] } }, data: { status: restore ? "ACTIVE" : "REMOVED" } })).count === 1;
-    case "OPPORTUNITY":
-      return (await db.opportunity.updateMany({ where: { id, status: restore ? "REMOVED" : { not: "REMOVED" } }, data: { status: restore ? "CLOSED" : "REMOVED" } })).count === 1;
+    case "ORGANIZATION": {
+      const { count } = await db.organization.updateMany({ where: { id, status: restore ? "REMOVED" : { in: ["ACTIVE", "ARCHIVED"] } }, data: { status: restore ? "ACTIVE" : "REMOVED" } });
+      if (count === 1 && !restore) {
+        await closeOpenOpportunities({ organizationId: id }, null);
+        await closeOpenOpportunities({ project: { organizationId: id } }, null);
+      }
+      return count === 1;
+    }
+    case "OPPORTUNITY": {
+      if (restore) return (await db.opportunity.updateMany({ where: { id, status: "REMOVED" }, data: { status: "CLOSED" } })).count === 1;
+      // Only an OPEN opportunity was still taking applications, so only its removal is news to applicants.
+      const wasOpen = await db.opportunity.updateManyAndReturn({ where: { id, status: "OPEN" }, data: { status: "REMOVED", closedAt: new Date() }, select: { id: true, title: true } });
+      if (wasOpen.length === 1) {
+        await notifyPendingApplicantsOfClose(wasOpen, null);
+        return true;
+      }
+      return (await db.opportunity.updateMany({ where: { id, status: { not: "REMOVED" } }, data: { status: "REMOVED" } })).count === 1;
+    }
   }
 }
 
