@@ -7,6 +7,8 @@ import { saveLocalePreference } from "@/server/locale-preference";
 import { RATE_RULES } from "@/server/security/rate-limit";
 import { setLocaleAction } from "@/app/actions/locale";
 import { LOCALE_COOKIE } from "@/lib/i18n/locales";
+import { notify } from "@/server/notifications";
+import { renderNotificationText } from "@/server/notification-text";
 import { createUser, resetDb } from "../helpers";
 
 // A fake request: its cookies and headers, read through the `next/headers` mock.
@@ -113,5 +115,49 @@ describe("interface language (I18N-01)", () => {
     await db.user.update({ where: { id: me.id }, data: { locale: "pt-BR" } });
     await startSession(me.id);
     expect(scope.cookies.get(LOCALE_COOKIE)).toBe("pt-BR");
+  });
+
+  describe("adopting the browser's language at sign-in (I18N-07, #243)", () => {
+    it("saves the cookie's language for a member who has none, so later notifications use it", async () => {
+      const me = await createUser();
+      const actor = await createUser();
+      scope.cookies.set(LOCALE_COOKIE, "pt-BR");
+      await startSession(me.id);
+      expect(await savedLocale(me.id)).toBe("pt-BR");
+      expect(await savedLocale(actor.id)).toBeNull();
+      await notify({ userId: me.id, type: "POST_LIKE", actorId: actor.id, href: "/feed", text: { key: "like", values: { name: "Ana" } } });
+      const n = await db.notification.findFirstOrThrow({ where: { userId: me.id } });
+      expect(n.text).toBe(renderNotificationText({ key: "like", values: { name: "Ana" } }, "pt-BR"));
+    });
+
+    it("falls back to a supported Accept-Language, and saves nothing without either", async () => {
+      const fromHeader = await createUser();
+      scope.headers = { origin: SITE, "accept-language": "fr-FR, pt;q=0.8" };
+      await startSession(fromHeader.id);
+      expect(await savedLocale(fromHeader.id)).toBe("pt-BR");
+
+      const silent = await createUser();
+      scope.cookies.clear();
+      scope.headers = { origin: SITE, "accept-language": "fr-FR, de" };
+      await startSession(silent.id);
+      expect(await savedLocale(silent.id)).toBeNull();
+    });
+
+    it("never overwrites a saved language", async () => {
+      const me = await createUser();
+      await db.user.update({ where: { id: me.id }, data: { locale: "en" } });
+      scope.cookies.set(LOCALE_COOKIE, "pt-BR");
+      await startSession(me.id);
+      expect(await savedLocale(me.id)).toBe("en");
+      // The saved language also wins in this browser.
+      expect(scope.cookies.get(LOCALE_COOKIE)).toBe("en");
+    });
+
+    it("is a createSession option that only fills an unset language", async () => {
+      const me = await createUser();
+      expect((await createSession(me.id, {}, { adoptLocale: "pt-BR" })).locale).toBe("pt-BR");
+      expect((await createSession(me.id, {}, { adoptLocale: "en" })).locale).toBe("pt-BR");
+      expect(await savedLocale(me.id)).toBe("pt-BR");
+    });
   });
 });

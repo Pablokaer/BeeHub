@@ -208,12 +208,12 @@ async function People({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
             {enumKeys(availabilityLabels)
               .filter((a) => a !== "UNAVAILABLE")
               .map((v) => (
-                <FilterCheck key={v} name="availability" value={v} label={availabilityLabels[v]} checked={f.availability.includes(v)} />
+                <FilterCheck key={v} name="availability" value={v} label={messages.profiles.labels.availability[v]} checked={f.availability.includes(v)} />
               ))}
           </FilterGroup>
           <FilterGroup legend={l.experience}>
             {enumKeys(experienceLabels).map((v) => (
-              <FilterCheck key={v} name="level" value={v} label={experienceLabels[v]} checked={f.experience.includes(v)} />
+              <FilterCheck key={v} name="level" value={v} label={messages.profiles.labels.experience[v]} checked={f.experience.includes(v)} />
             ))}
           </FilterGroup>
           <FilterText name="location" label={l.location} defaultValue={f.location} />
@@ -266,18 +266,18 @@ async function Projects({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
           </FilterGroup>
           <FilterGroup legend={l.stage}>
             {enumKeys(projectStageLabels).map((v) => (
-              <FilterCheck key={v} name="stage" value={v} label={projectStageLabels[v]} checked={f.stage.includes(v)} />
+              <FilterCheck key={v} name="stage" value={v} label={messages.projects.labels.projectStage[v]} checked={f.stage.includes(v)} />
             ))}
           </FilterGroup>
           <FilterGroup legend={l.category}>
             {enumKeys(projectCategoryLabels).map((v) => (
-              <FilterCheck key={v} name="category" value={v} label={projectCategoryLabels[v]} checked={f.category.includes(v)} />
+              <FilterCheck key={v} name="category" value={v} label={messages.projects.labels.projectCategory[v]} checked={f.category.includes(v)} />
             ))}
           </FilterGroup>
           <FilterText name="tech" label={l.technologies} defaultValue={f.tech.join(", ")} placeholder="python, react" />
           <FilterGroup legend={l.collaboration}>
             {enumKeys(collaborationLabels).map((v) => (
-              <FilterCheck key={v} name="collab" value={v} label={collaborationLabels[v]} checked={f.collaborationType.includes(v)} />
+              <FilterCheck key={v} name="collab" value={v} label={messages.projects.labels.collaboration[v]} checked={f.collaborationType.includes(v)} />
             ))}
           </FilterGroup>
         </FilterPanel>
@@ -318,12 +318,12 @@ async function Organizations({ sp }: { sp: SP }) {
         <FilterPanel action="/discover" hidden={{ type: "organizations", q: f.q }}>
           <FilterGroup legend={l.type}>
             {enumKeys(orgTypeLabels).map((v) => (
-              <FilterCheck key={v} name="orgType" value={v} label={orgTypeLabels[v]} checked={f.type.includes(v)} />
+              <FilterCheck key={v} name="orgType" value={v} label={messages.projects.labels.orgType[v]} checked={f.type.includes(v)} />
             ))}
           </FilterGroup>
           <FilterGroup legend={l.size}>
             {enumKeys(orgSizeLabels).map((v) => (
-              <FilterCheck key={v} name="size" value={v} label={orgSizeLabels[v]} checked={f.size.includes(v)} />
+              <FilterCheck key={v} name="size" value={v} label={messages.projects.labels.orgSize[v]} checked={f.size.includes(v)} />
             ))}
           </FilterGroup>
           <FilterText name="industry" label={l.sector} defaultValue={f.industry} />

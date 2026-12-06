@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { tagSlug, tagDisplayName, normalizeTagList } from "@/lib/tags";
 import { extractHashtags, extractMentions, safeUrl, tokenize } from "@/lib/text";
-import { scoreMatch, type MatchPerson, type MatchOpportunity } from "@/lib/matching-engine";
+import { matchLabel, matchReasonText, scoreMatch, type MatchPerson, type MatchOpportunity } from "@/lib/matching-engine";
+import { projectsEn, projectsPtBR } from "@/lib/i18n/messages/projects";
 import { isValidHandle, slugify, usernameBase } from "@/lib/slug";
 import { availablePresets, INTEREST_PRESETS, LANGUAGE_PRESETS, SKILL_PRESETS } from "@/lib/profile-presets";
 import { formToObject, opportunitySchema, signupSchema } from "@/lib/validation";
@@ -115,6 +116,22 @@ describe("matching engine", () => {
     const far = scoreMatch(base, onsite);
     const near = scoreMatch({ ...base, location: "Porto, Portugal" }, onsite);
     expect(near.score).toBeGreaterThan(far.score);
+  });
+  it("words every reason in the viewer's language from its key and values (I18N-07, #243)", () => {
+    const pt = { reasons: projectsPtBR.match.reasons, labels: projectsPtBR.labels };
+    const en = { reasons: projectsEn.match.reasons, labels: projectsEn.labels };
+    const r = scoreMatch(base, opp);
+    for (const reason of r.reasons) expect(matchReasonText(reason, en)).toBe(reason.text);
+    expect(matchReasonText(r.reasons[0]!, pt)).toBe("Tem 2 de 2 habilidades pedidas: React, TypeScript");
+    const texts = r.reasons.map((x) => matchReasonText(x, pt));
+    expect(texts).toContain("Prefere: voluntariado");
+    expect(texts).toContain("Prefere trabalho remoto");
+    const far = scoreMatch(base, { ...opp, workMode: "ONSITE", location: "Porto" });
+    const roleIn = far.reasons.find((x) => x.key === "roleIn");
+    expect(roleIn?.text).toBe("On-site role in Porto");
+    expect(roleIn && matchReasonText(roleIn, pt)).toBe("Vaga em Porto (Presencial)");
+    expect(matchLabel(80)).toBe("Strong match");
+    expect(matchLabel(80, projectsPtBR.match)).toBe("Combinação forte");
   });
 });
 

@@ -2,7 +2,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Lock, MapPin, Users } from "lucide-react";
 import type { OrgCardData, ProjectCardData } from "@/server/selects";
-import { availabilityLabels, orgSizeLabels, orgTypeLabels, projectCategoryLabels, projectStageLabels } from "@/lib/constants";
+import { fill } from "@/lib/i18n/text";
+import { getI18n } from "@/server/i18n";
 import type { Availability } from "@/generated/prisma/enums";
 import { Avatar, EntityLogo } from "./ui/avatar";
 import { Badge, TagList } from "./ui/misc";
@@ -16,7 +17,9 @@ type Person = {
   skills?: { tag: { slug: string; name: string } }[];
 };
 
-export function PersonCard({ user, actions, note, compact }: { user: Person; actions?: ReactNode; note?: ReactNode; compact?: boolean }) {
+/** The shared cards read the request's language themselves (I18N-07, #243), so the pages that render them pass no strings. */
+export async function PersonCard({ user, actions, note, compact }: { user: Person; actions?: ReactNode; note?: ReactNode; compact?: boolean }) {
+  const availabilityLabels = (await getI18n()).t.profiles.labels.availability;
   const name = personName(user);
   const available = user.profile?.availability.filter((a) => a !== "UNAVAILABLE") ?? [];
   return (
@@ -51,7 +54,9 @@ export function PersonCard({ user, actions, note, compact }: { user: Person; act
   );
 }
 
-export function ProjectCard({ project: p, footer }: { project: ProjectCardData & { opportunities?: { id: string; title: string }[] }; footer?: ReactNode }) {
+export async function ProjectCard({ project: p, footer }: { project: ProjectCardData & { opportunities?: { id: string; title: string }[] }; footer?: ReactNode }) {
+  const { t, fmt } = await getI18n();
+  const { labels, cards } = t.projects;
   const tech = p.tags.filter((t) => t.kind === "TECH").map((t) => t.tag);
   const topics = p.tags.filter((t) => t.kind === "TOPIC").map((t) => t.tag);
   return (
@@ -63,10 +68,10 @@ export function ProjectCard({ project: p, footer }: { project: ProjectCardData &
             <Link href={`/p/${p.slug}`} className="truncate hover:underline">
               {p.name}
             </Link>
-            {p.visibility === "PRIVATE" && <Lock className="size-3.5 text-muted" aria-label="Private" />}
+            {p.visibility === "PRIVATE" && <Lock className="size-3.5 text-muted" aria-label={cards.private} />}
           </h3>
           <p className="text-[13px] text-muted">
-            {projectCategoryLabels[p.category]}
+            {labels.projectCategory[p.category]}
             {p.organization && (
               <>
                 {" · "}
@@ -80,20 +85,20 @@ export function ProjectCard({ project: p, footer }: { project: ProjectCardData &
       </div>
       <p className="mt-3 line-clamp-2 text-sm text-ink-2">{p.summary}</p>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        <Badge tone="accent">{projectStageLabels[p.stage]}</Badge>
-        {p.isOpenSource && <Badge>Open source</Badge>}
-        {p.acceptsBeginners && <Badge>Beginner-friendly</Badge>}
+        <Badge tone="accent">{labels.projectStage[p.stage]}</Badge>
+        {p.isOpenSource && <Badge>{cards.openSource}</Badge>}
+        {p.acceptsBeginners && <Badge>{cards.beginnerFriendly}</Badge>}
         <Badge>
           <Users className="size-3" aria-hidden /> {p._count.members}
         </Badge>
-        {p._count.opportunities > 0 && <Badge tone="signal">{p._count.opportunities} open {p._count.opportunities === 1 ? "role" : "roles"}</Badge>}
+        {p._count.opportunities > 0 && <Badge tone="signal">{fmt.count(p._count.opportunities, cards.openRoles)}</Badge>}
       </div>
       {(tech.length > 0 || topics.length > 0) && <TagList tags={[...tech, ...topics]} max={6} className="mt-2.5" />}
       {p.opportunities && p.opportunities.length > 0 && (
         <ul className="mt-3 flex flex-col gap-1 border-t border-line pt-2.5">
           {p.opportunities.map((o) => (
             <li key={o.id} className="truncate text-[13px]">
-              <span className="text-signal">Looking for </span>
+              <span className="text-signal">{cards.lookingFor}</span>
               <Link href={`/opportunities/${o.id}`} className="font-medium hover:underline">
                 {o.title}
               </Link>
@@ -106,7 +111,9 @@ export function ProjectCard({ project: p, footer }: { project: ProjectCardData &
   );
 }
 
-export function OrgCard({ org: o }: { org: OrgCardData }) {
+export async function OrgCard({ org: o }: { org: OrgCardData }) {
+  const { t, fmt } = await getI18n();
+  const { labels, cards } = t.projects;
   return (
     <article className="panel flex gap-4 p-5 transition-colors hover:border-line-strong">
       <EntityLogo name={o.name} imageKey={o.logoKey} kind="org" size="md" />
@@ -117,15 +124,15 @@ export function OrgCard({ org: o }: { org: OrgCardData }) {
           </Link>
         </h3>
         <p className="text-[13px] text-muted">
-          {orgTypeLabels[o.type]}
+          {labels.orgType[o.type]}
           {o.industry ? ` · ${o.industry}` : ""}
           {o.location ? ` · ${o.location}` : ""}
         </p>
         {o.tagline && <p className="mt-1 line-clamp-2 text-sm text-ink-2">{o.tagline}</p>}
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {o.size && <Badge>{orgSizeLabels[o.size]} people</Badge>}
-          <Badge>{o._count.projects} projects</Badge>
-          <Badge>{o._count.members} members</Badge>
+          {o.size && <Badge>{fill(cards.sizePeople, { size: labels.orgSize[o.size] })}</Badge>}
+          <Badge>{fmt.count(o._count.projects, cards.projects)}</Badge>
+          <Badge>{fmt.count(o._count.members, cards.members)}</Badge>
         </div>
         {o.tags.length > 0 && <TagList tags={o.tags.map((t) => t.tag)} max={5} className="mt-2" />}
       </div>

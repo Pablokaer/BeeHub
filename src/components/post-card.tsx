@@ -2,7 +2,6 @@ import Link from "next/link";
 import { Briefcase } from "lucide-react";
 import { PixelIcon } from "./colmeia/pixel-icon";
 import type { HydratedPost, PostCore } from "@/server/posts";
-import { collaborationLabels, workModeLabels } from "@/lib/constants";
 import type { Formatter } from "@/lib/format";
 import type { Messages } from "@/lib/i18n/messages/en";
 import { fill, rich } from "@/lib/i18n/text";
@@ -86,7 +85,7 @@ function Images({ images }: { images: { key: string; alt: string | null }[] }) {
   );
 }
 
-function Content({ post, t }: { post: PostCore; t: Text }) {
+function Content({ post, t, labels }: { post: PostCore; t: Text; labels: Messages["projects"]["labels"] }) {
   const link = safeUrl(post.linkUrl);
   return (
     <>
@@ -105,7 +104,7 @@ function Content({ post, t }: { post: PostCore; t: Text }) {
           </p>
           <p className="mt-0.5 font-semibold text-ink">{post.opportunity.title}</p>
           <p className="text-xs text-muted">
-            {collaborationLabels[post.opportunity.collaborationType]} · {workModeLabels[post.opportunity.workMode]}
+            {labels.collaboration[post.opportunity.collaborationType]} · {labels.workMode[post.opportunity.workMode]}
             {post.opportunity.isPaid ? ` · ${t.post.paid}` : ""}
             {post.opportunity.status !== "OPEN" ? ` · ${t.post.notOpen}` : ""}
           </p>
@@ -169,12 +168,12 @@ export async function PostCard({ post, signedIn, reason, standalone, className }
       {isPlainShare && post.repostUnavailable ? (
         <p className="mt-3 border border-dashed border-line-strong p-3 text-sm text-muted">{t.post.unavailable}</p>
       ) : (
-        <Content post={main} t={t} />
+        <Content post={main} t={t} labels={messages.projects.labels} />
       )}
       {!isPlainShare && post.repostOf && (
         <div className="mt-3 border border-line-strong bg-sunken p-3">
           <Byline post={post.repostOf} t={t} fmt={fmt} size="sm" />
-          <Content post={post.repostOf} t={t} />
+          <Content post={post.repostOf} t={t} labels={messages.projects.labels} />
         </div>
       )}
       {!isPlainShare && post.repostUnavailable && <p className="mt-3 border border-dashed border-line-strong p-3 text-sm text-muted">{t.post.sharedUnavailable}</p>}
@@ -195,7 +194,7 @@ export async function PostCard({ post, signedIn, reason, standalone, className }
           quotePreview={
             <>
               <Byline post={main} t={t} fmt={fmt} size="sm" />
-              <Content post={main} t={t} />
+              <Content post={main} t={t} labels={messages.projects.labels} />
             </>
           }
         />

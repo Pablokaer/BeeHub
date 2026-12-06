@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { findPosition, isPositionId, POSITION_AREAS, POSITIONS, positionCategory, positionIdsMatchingText, searchPositions } from "@/lib/positions";
+import {
+  findPosition, isPositionId, isPositionLabel, POSITION_AREAS, positionAreaLabel, positionLabel, positionLabelOf, POSITIONS, positionCategory, positionIdsMatchingText, searchPositions,
+} from "@/lib/positions";
+import { positionsPtBR } from "@/lib/i18n/messages/positions";
 import { opportunitySchema } from "@/lib/validation";
 
 describe("position catalog", () => {
@@ -37,5 +40,40 @@ describe("position catalog", () => {
     // No category given: the position's area decides it.
     expect(ok.success && ok.data.category).toBe("ENGINEERING");
     expect(isPositionId("frontend-developer")).toBe(true);
+  });
+});
+
+describe("position catalog in Brazilian Portuguese (I18N-07, #243)", () => {
+  it("translates every position and area, and lists nothing else", () => {
+    expect(Object.keys(positionsPtBR.labels).sort()).toEqual(POSITIONS.map((p) => p.label).sort());
+    expect(Object.keys(positionsPtBR.areas).sort()).toEqual(Object.keys(POSITION_AREAS).sort());
+    const pt = Object.values(positionsPtBR.labels);
+    expect(new Set(pt).size).toBe(pt.length);
+    for (const value of [...pt, ...Object.values(positionsPtBR.areas)]) expect(value.trim()).not.toBe("");
+  });
+
+  it("labels positions per locale, keeping the English ids", () => {
+    const p = findPosition("frontend-developer");
+    expect(p && positionLabel(p, "pt-BR")).toBe("Desenvolvedor(a) frontend");
+    expect(p && positionLabel(p)).toBe("Frontend developer");
+    expect(positionLabelOf("data-scientist", "pt-BR")).toBe("Cientista de dados");
+    expect(positionLabelOf("nope", "pt-BR")).toBeNull();
+    expect(positionAreaLabel("design", "pt-BR")).toBe("Design e criação");
+    expect(positionAreaLabel("design", "en")).toBe("Design & creative");
+  });
+
+  it("searches Portuguese and English labels alike", () => {
+    expect(searchPositions("cientista", 50, "pt-BR")[0]?.id).toBe("data-scientist");
+    expect(searchPositions("desenvolvedor(a) front", 50, "pt-BR")[0]?.id).toBe("frontend-developer");
+    expect(searchPositions("frontend", 50, "pt-BR").map((p) => p.id)).toContain("frontend-developer");
+    expect(searchPositions("sre", 50, "pt-BR").map((p) => p.id)).toContain("site-reliability-engineer");
+    expect(positionIdsMatchingText("cientista dados")).toContain("data-scientist");
+  });
+
+  it("recognizes a default title in either language", () => {
+    expect(isPositionLabel("data-scientist", "Data scientist")).toBe(true);
+    expect(isPositionLabel("data-scientist", "Cientista de dados")).toBe(true);
+    expect(isPositionLabel("data-scientist", "Cientista de dados sênior")).toBe(false);
+    expect(isPositionLabel(null, "Data scientist")).toBe(false);
   });
 });

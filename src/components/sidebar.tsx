@@ -95,12 +95,13 @@ export async function RecommendedOpportunities({ viewer }: { viewer: Viewer }) {
 }
 
 export async function PeopleYouMayKnow({ viewer }: { viewer: Viewer }) {
-  const [people, t] = await Promise.all([suggestPeople(viewer.id, 4), railText()]);
+  const [people, t, { t: messages, fmt }] = await Promise.all([suggestPeople(viewer.id, 4), railText(), getI18n()]);
   if (people.length === 0) return null;
+  const network = messages.profiles.network;
   return (
     <Module id="rail-people" title={t.peopleToMeet} icon="users" more={{ href: "/network", label: t.myNetwork }}>
       <ul>
-        {people.map(({ user, reason }) => {
+        {people.map(({ user, mutual, shared }) => {
           const name = user.profile?.displayName ?? user.username;
           return (
             <li key={user.id} className="cm-row cm-person">
@@ -109,7 +110,7 @@ export async function PeopleYouMayKnow({ viewer }: { viewer: Viewer }) {
                 <Avatar seed={user.username} imageKey={user.profile?.avatarKey} art={user.profile?.avatarArt} size="sm" />
                 <span className="min-w-0">
                   <strong className="block text-sm leading-tight">{name}</strong>
-                  <span className="block text-xs text-muted">{reason}</span>
+                  <span className="block text-xs text-muted">{mutual > 0 ? fmt.count(mutual, network.reasonMutual) : fmt.count(shared, network.reasonShared)}</span>
                 </span>
               </Link>
               {viewer.emailVerified && (

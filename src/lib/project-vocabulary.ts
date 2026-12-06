@@ -110,3 +110,11 @@ export const TOPIC_QUICK_PICKS = ["Artificial Intelligence", "Education", "Susta
 
 export const TECH_VOCABULARY: readonly string[] = TECH_GROUPS.flatMap((g) => g.items);
 export const TOPIC_VOCABULARY: readonly string[] = TOPIC_GROUPS.flatMap((g) => g.items);
+
+/**
+ * The groups with their headings in a language (`projects.labels.vocabularyGroups`, keyed by the English
+ * heading; I18N-07). The items are tags' canonical names and stay as they are.
+ */
+export function localizedGroups(groups: readonly VocabularyGroup[], headings: Record<string, string>): VocabularyGroup[] {
+  return groups.map((g) => ({ label: headings[g.label] ?? g.label, items: g.items }));
+}
