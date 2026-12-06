@@ -4,6 +4,8 @@
  * filtered out, 401 unauthenticated, V email not verified, R restricted stub.
  */
 import type { ActionState } from "@/lib/action-state";
+import { LOCALES } from "@/lib/i18n/locales";
+import { localizeServerText } from "@/lib/i18n/server-text";
 import type { SiteRole } from "@/generated/prisma/enums";
 import { createSession } from "@/server/auth/service";
 import { isStaff } from "@/server/auth/types";
@@ -97,8 +99,13 @@ export type Gate =
   | { page: () => Promise<unknown> }
   | { route: () => Promise<Response> };
 
-const UNAUTHENTICATED = new UnauthenticatedError().message;
-const NOT_VERIFIED = new EmailNotVerifiedError().message;
+/**
+ * Action errors reach the member in their language (I18N-05), and AUTH-23's probe saves pt-BR for the
+ * shared test accounts, so a gate message is recognized in every language.
+ */
+const inEveryLanguage = (message: string) => LOCALES.map((locale) => localizeServerText(locale, message));
+const UNAUTHENTICATED = inEveryLanguage(new UnauthenticatedError().message);
+const NOT_VERIFIED = inEveryLanguage(new EmailNotVerifiedError().message);
 
 /**
  * Calls the entry point as `user` (null = signed out) and reports only what its
@@ -112,8 +119,8 @@ export async function gateOutcome(gate: Gate, user: { id: string } | null): Prom
       const fd = new FormData();
       for (const [k, v] of Object.entries(gate.fields ?? {})) fd.set(k, v);
       const r = await gate.action(null, fd);
-      if (r && !r.ok && r.message === UNAUTHENTICATED) return "401";
-      if (r && !r.ok && r.message === NOT_VERIFIED) return "V";
+      if (r && !r.ok && UNAUTHENTICATED.includes(r.message ?? "")) return "401";
+      if (r && !r.ok && NOT_VERIFIED.includes(r.message ?? "")) return "V";
       return "A";
     }
     if ("route" in gate) {
