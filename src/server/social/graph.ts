@@ -11,6 +11,10 @@ import { accountTrust, limitedAccountRateLimit } from "../security/spam";
 import type { Actor } from "../auth/types";
 import { userCardSelect, type UserCardData } from "../selects";
 import { redactPeople } from "../person-visibility";
+import { profilesEn } from "@/lib/i18n/messages/profiles";
+
+/** English; the actions translate it (src/server/profiles-i18n.ts). */
+const E = profilesEn.server.errors;
 
 export { userCardSelect };
 
@@ -28,7 +32,7 @@ async function activeUser(userId: string, tx: Tx = db) {
     where: { id: userId },
     select: { id: true, username: true, status: true, profile: { select: { displayName: true, followApproval: true } } },
   });
-  if (!u || u.status !== "ACTIVE") throw new NotFoundError("This member is not available.");
+  if (!u || u.status !== "ACTIVE") throw new NotFoundError(E.memberUnavailable);
   return u;
 }
 
@@ -50,9 +54,9 @@ export async function areConnected(a: string, b: string, tx: Tx = db) {
 }
 
 export async function sendConnectionRequest(actor: Actor, targetUserId: string, message?: string) {
-  if (actor.id === targetUserId) throw new ValidationError("You can't connect with yourself.");
+  if (actor.id === targetUserId) throw new ValidationError(E.connectSelf);
   const target = await activeUser(targetUserId);
-  if (await isBlockedEitherWay(actor.id, targetUserId)) throw new NotFoundError("This member is not available.");
+  if (await isBlockedEitherWay(actor.id, targetUserId)) throw new NotFoundError(E.memberUnavailable);
   await rateLimit("connectionRequest", actor.id);
   await limitedAccountRateLimit(await accountTrust(actor), "connectionRequest", actor.id);
   const key = pair(actor.id, targetUserId);
@@ -60,9 +64,9 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
 
   const result = await db.$transaction(async (tx) => {
     const existing = await tx.connection.findUnique({ where: { userAId_userBId: key } });
-    if (existing?.status === "ACCEPTED") throw new ConflictError("You're already connected.");
+    if (existing?.status === "ACCEPTED") throw new ConflictError(E.alreadyConnected);
     if (existing?.status === "PENDING") {
-      if (existing.requesterId === actor.id) throw new ConflictError("Your request is already pending.");
+      if (existing.requesterId === actor.id) throw new ConflictError(E.alreadyPending);
       // The other person already asked: treat a mirror request as acceptance.
       await tx.connection.update({ where: { userAId_userBId: key }, data: { status: "ACCEPTED", respondedAt: new Date() } });
       await notify({ userId: targetUserId, type: "CONNECTION_ACCEPTED", actorId: actor.id, href: `/u/${actor.username}`, text: { key: "connectionAccepted", values: { name: me } } }, tx);
@@ -71,7 +75,7 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
     if (existing?.status === "DECLINED") {
       const cooldown = RE_REQUEST_COOLDOWN_DAYS * 86400 * 1000;
       if (existing.requesterId === actor.id && existing.respondedAt && Date.now() - existing.respondedAt.getTime() < cooldown) {
-        throw new ConflictError("You can send a new request to this member later.");
+        throw new ConflictError(E.requestLater);
       }
       await tx.connection.update({
         where: { userAId_userBId: key },
@@ -83,7 +87,7 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
     await notify({ userId: targetUserId, type: "CONNECTION_REQUEST", actorId: actor.id, href: "/network/requests", text: { key: "connectionRequest", values: { name: me } } }, tx);
     return "requested" as const;
   }).catch((e) => {
-    if (isUniqueViolation(e)) throw new ConflictError("Your request is already pending.");
+    if (isUniqueViolation(e)) throw new ConflictError(E.alreadyPending);
     throw e;
   });
   return { status: result, target: target.username };
@@ -92,7 +96,7 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
 export async function respondToConnectionRequest(actor: Actor, otherUserId: string, accept: boolean) {
   const key = pair(actor.id, otherUserId);
   const row = await db.connection.findUnique({ where: { userAId_userBId: key } });
-  if (!row || row.status !== "PENDING" || row.requesterId === actor.id) throw new NotFoundError("This request is no longer available.");
+  if (!row || row.status !== "PENDING" || row.requesterId === actor.id) throw new NotFoundError(E.requestGone);
   await db.$transaction(async (tx) => {
     await tx.connection.update({
       where: { userAId_userBId: key },
@@ -108,13 +112,13 @@ export async function respondToConnectionRequest(actor: Actor, otherUserId: stri
 export async function cancelConnectionRequest(actor: Actor, otherUserId: string) {
   const key = pair(actor.id, otherUserId);
   const deleted = await db.connection.deleteMany({ where: { ...key, status: "PENDING", requesterId: actor.id } });
-  if (deleted.count === 0) throw new NotFoundError("There is no pending request to cancel.");
+  if (deleted.count === 0) throw new NotFoundError(E.nothingToCancel);
 }
 
 export async function removeConnection(actor: Actor, otherUserId: string) {
   const key = pair(actor.id, otherUserId);
   const deleted = await db.connection.deleteMany({ where: { ...key, status: "ACCEPTED" } });
-  if (deleted.count === 0) throw new NotFoundError("You're not connected with this member.");
+  if (deleted.count === 0) throw new NotFoundError(E.notConnected);
 }
 
 export async function connectionIds(userId: string, tx: Tx = db): Promise<string[]> {
@@ -306,17 +310,17 @@ export async function follow(actor: Actor, target: FollowTarget) {
   let notifyUser: { userId: string; type: "NEW_FOLLOWER" | "FOLLOW_REQUEST" } | null = null;
 
   if ("userId" in target) {
-    if (target.userId === actor.id) throw new ValidationError("You can't follow yourself.");
+    if (target.userId === actor.id) throw new ValidationError(E.followSelf);
     const u = await activeUser(target.userId);
-    if (await isBlockedEitherWay(actor.id, target.userId)) throw new NotFoundError("This member is not available.");
+    if (await isBlockedEitherWay(actor.id, target.userId)) throw new NotFoundError(E.memberUnavailable);
     if (u.profile?.followApproval && !(await areConnected(actor.id, target.userId))) status = "PENDING";
     notifyUser = { userId: target.userId, type: status === "PENDING" ? "FOLLOW_REQUEST" : "NEW_FOLLOWER" };
   } else if ("organizationId" in target) {
     const org = await db.organization.findUnique({ where: { id: target.organizationId }, select: { status: true } });
-    if (!org || org.status !== "ACTIVE") throw new NotFoundError("Organization not found.");
+    if (!org || org.status !== "ACTIVE") throw new NotFoundError(E.orgNotFound);
   } else {
     const p = await db.project.findUnique({ where: { id: target.projectId }, select: { status: true, visibility: true } });
-    if (!p || p.status !== "ACTIVE" || p.visibility !== "PUBLIC") throw new NotFoundError("Project not found.");
+    if (!p || p.status !== "ACTIVE" || p.visibility !== "PUBLIC") throw new NotFoundError(E.projectNotFound);
   }
 
   const existing = await db.follow.findUnique({ where: targetWhere(actor.id, target) });
@@ -349,7 +353,7 @@ export async function unfollow(actor: Actor, target: FollowTarget) {
 
 export async function respondToFollowRequest(actor: Actor, followerId: string, accept: boolean) {
   const row = await db.follow.findUnique({ where: { followerId_userId: { followerId, userId: actor.id } } });
-  if (!row || row.status !== "PENDING") throw new NotFoundError("This request is no longer available.");
+  if (!row || row.status !== "PENDING") throw new NotFoundError(E.requestGone);
   if (accept) await db.follow.update({ where: { id: row.id }, data: { status: "ACTIVE" } });
   else await db.follow.delete({ where: { id: row.id } });
 }
@@ -444,10 +448,10 @@ export async function listFollowing(viewer: Pick<Actor, "id"> | null, ownerId: s
 // ───────────── Blocks ─────────────
 
 export async function blockUser(actor: Actor, targetUserId: string) {
-  if (targetUserId === actor.id) throw new ValidationError("You can't block yourself.");
+  if (targetUserId === actor.id) throw new ValidationError(E.blockSelf);
   const target = await db.user.findUnique({ where: { id: targetUserId }, select: { id: true, role: true } });
   if (!target) throw new NotFoundError();
-  if (target.role !== "USER") throw new ForbiddenError("Staff accounts can't be blocked. Report a problem instead.");
+  if (target.role !== "USER") throw new ForbiddenError(E.blockStaff);
   await db.$transaction(async (tx) => {
     await tx.block.upsert({
       where: { blockerId_blockedId: { blockerId: actor.id, blockedId: targetUserId } },

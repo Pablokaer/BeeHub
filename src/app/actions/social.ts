@@ -20,10 +20,14 @@ import { getI18n } from "@/server/i18n";
 import { localizeState } from "@/server/localize-action";
 import { feedEn } from "@/lib/i18n/messages/feed";
 import type { Messages } from "@/lib/i18n/messages/en";
+import { localizedAction } from "@/server/profiles-i18n";
+import { profilesEn } from "@/lib/i18n/messages/profiles";
 
 /** Post, comment and notification results are worded in feedEn.server and shown in the request's language. */
 const say = feedEn.server;
 const feedServer = (m: Messages) => m.feed.server;
+/** Toasts of the network and message actions, in English; localizedAction translates them. */
+const T = profilesEn.server.toasts;
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "");
 
@@ -33,81 +37,81 @@ function followTarget(fd: FormData): FollowTarget {
   if (kind === "user") return { userId: id };
   if (kind === "org") return { organizationId: id };
   if (kind === "project") return { projectId: id };
-  throw new ValidationError("Unknown target.");
+  throw new ValidationError(profilesEn.server.errors.unknownTarget);
 }
 
 // ───────────── Graph ─────────────
 
 export async function connectAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireVerifiedViewer();
     const r = await sendConnectionRequest(viewer, str(formData, "userId"), str(formData, "message").trim().slice(0, 300) || undefined);
     refresh();
-    return { ok: true, message: r.status === "accepted" ? "You're now connected." : "Connection request sent." };
+    return { ok: true, message: r.status === "accepted" ? T.nowConnected : T.requestSent };
   });
 }
 
 export async function respondConnectionAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     const accept = str(formData, "accept") === "true";
     await respondToConnectionRequest(viewer, str(formData, "userId"), accept);
     refresh();
-    return { ok: true, message: accept ? "Connected." : "Request declined." };
+    return { ok: true, message: accept ? T.connected : T.requestDeclined };
   });
 }
 
 export async function cancelConnectionAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await cancelConnectionRequest(viewer, str(formData, "userId"));
     refresh();
-    return { ok: true, message: "Request canceled." };
+    return { ok: true, message: T.requestCanceled };
   });
 }
 
 export async function removeConnectionAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await removeConnection(viewer, str(formData, "userId"));
     refresh();
-    return { ok: true, message: "Connection removed." };
+    return { ok: true, message: T.connectionRemoved };
   });
 }
 
 export async function followAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     const status = await follow(viewer, followTarget(formData));
     refresh();
-    return { ok: true, message: status === "PENDING" ? "Follow request sent." : "Following." };
+    return { ok: true, message: status === "PENDING" ? T.followRequestSent : T.following };
   });
 }
 
 export async function unfollowAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await unfollow(viewer, followTarget(formData));
     refresh();
-    return { ok: true, message: "Unfollowed." };
+    return { ok: true, message: T.unfollowed };
   });
 }
 
 export async function respondFollowAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     const accept = str(formData, "accept") === "true";
     await respondToFollowRequest(viewer, str(formData, "userId"), accept);
     refresh();
-    return { ok: true, message: accept ? "Follow request approved." : "Follow request declined." };
+    return { ok: true, message: accept ? T.followApproved : T.followDeclined };
   });
 }
 
 export async function blockAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await blockUser(viewer, str(formData, "userId"));
-    await setFlash("Blocked. They can't see your profile, message you or interact with you.", "info");
+    await setFlash((await getI18n()).t.profiles.server.toasts.blocked, "info");
     redirect("/settings/blocked");
   });
 }
@@ -117,11 +121,11 @@ export async function blockAction(_prev: ActionState, formData: FormData): Promi
  * then the thread re-renders closed (main's block rules) instead of leaving for /settings/blocked.
  */
 export async function blockInConversationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await blockConversationMember(viewer, str(formData, "conversationId"));
     refresh();
-    return { ok: true, message: "Blocked. They can't message you or see your profile. You can unblock them in Settings." };
+    return { ok: true, message: T.blockedInConversation };
   });
 }
 
@@ -195,7 +199,7 @@ export async function deleteCommentAction(_prev: ActionState, formData: FormData
 // ───────────── Messages ─────────────
 
 export async function startConversationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireVerifiedViewer();
     const id = await startConversation(viewer, str(formData, "userId"));
     redirect(`/messages/${id}`);
@@ -203,7 +207,7 @@ export async function startConversationAction(_prev: ActionState, formData: Form
 }
 
 export async function sendMessageAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireVerifiedViewer();
     const input = parseForm(messageSchema, formData);
     await sendMessage(viewer, str(formData, "conversationId"), input.body);

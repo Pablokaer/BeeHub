@@ -333,6 +333,11 @@ export const noticesEn = {
     subject: "The subject",
     yourMessage: "Your message",
     message: "Message",
+    /** Profile, experience and education forms (I18N-03, #231). */
+    title: "Title",
+    company: "Company",
+    school: "School",
+    linkLabel: "Label",
   },
 };
 
@@ -644,6 +649,10 @@ export const noticesPtBR: NoticesMessages = {
     subject: "O assunto",
     yourMessage: "Sua mensagem",
     message: "Mensagem",
+    title: "Título",
+    company: "Empresa",
+    school: "Instituição",
+    linkLabel: "Nome do link",
   },
 };
 
