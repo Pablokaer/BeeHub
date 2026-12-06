@@ -64,14 +64,14 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <Suspense fallback={null}>
           <SkipLink />
         </Suspense>
-        <Suspense fallback={null}>
-          <I18nRoot>
-            <ToastProvider>{children}</ToastProvider>
-            <Suspense fallback={null}>
-              <HtmlLang />
-            </Suspense>
-          </I18nRoot>
-        </Suspense>
+        {/* No Suspense around the page itself: React outlines a large boundary's content with an inline
+            script, which a prerendered shell can't give the CSP nonce (the e2e CSP test checks /privacy). */}
+        <I18nRoot>
+          <ToastProvider>{children}</ToastProvider>
+          <Suspense fallback={null}>
+            <HtmlLang />
+          </Suspense>
+        </I18nRoot>
         {/* Keeps every page's inline scripts per-request so they carry the CSP nonce. */}
         <Suspense fallback={null}>
           <RequestHole />

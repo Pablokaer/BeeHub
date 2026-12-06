@@ -48,7 +48,8 @@ export function trustedOrigins(config: Pick<Env, "APP_URL" | "ALLOWED_ORIGINS"> 
  * X-Forwarded-Host are not consulted, since a client or a misconfigured proxy can set them.
  */
 export function assertSameOrigin(source: Request | Pick<Headers, "get">) {
-  const origin = ("headers" in source ? source.headers : source).get("origin");
+  // `instanceof`, not `"headers" in`: the ReadonlyHeaders from next/headers answers `in` checks.
+  const origin = (source instanceof Request ? source.headers : source).get("origin");
   const normalized = origin ? originOf(origin) : null;
   if (!normalized || !trustedOrigins().has(normalized)) throw new ForbiddenError("Cross-site request blocked.");
 }
