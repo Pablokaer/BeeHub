@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { findPosition } from "@/lib/positions";
+import { positionLabelOf } from "@/lib/positions";
 import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 import { CalendarClock, Pencil, Users } from "lucide-react";
@@ -18,7 +18,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Badge, KeyValue, Panel, SectionTitle, Skeleton, TagList } from "@/components/ui/misc";
 import { ButtonLink } from "@/components/ui/button";
 import { RichText } from "@/components/rich-text";
-import { MatchBadge, MatchExplainer } from "@/components/match";
+import { MatchBadge, MatchExplainer, reasonTexts } from "@/components/match";
 import { ownerOf } from "@/components/opportunity-card";
 import { MaybeLink } from "@/components/person-link";
 import { ReportButton } from "@/components/report-dialog";
@@ -47,13 +47,14 @@ export async function generateMetadata({ params }: PageProps<"/opportunities/[id
 export default async function OpportunityPage({ params }: PageProps<"/opportunities/[id]">) {
   const { id } = await params;
   const viewer = await getViewer();
-  const [data, { t, fmt }] = await Promise.all([loadOpportunity(viewer, id), getI18n()]);
+  const [data, { t, fmt, locale }] = await Promise.all([loadOpportunity(viewer, id), getI18n()]);
   if (!data) notFound();
   const { opportunity: o, canManage, accepting, myApplication, match } = data;
   const op = t.projects.opportunityPage;
   const c = t.projects.common;
   const L = t.projects.labels;
   const owner = ownerOf(o, c.aMember);
+  const position = positionLabelOf(o.position, locale);
   const skills = o.tags.filter((t) => t.kind === "SKILL").map((t) => t.tag);
   const topics = o.tags.filter((t) => t.kind === "TOPIC").map((t) => t.tag);
   const orgs = viewer && !canManage ? (await listPublishIdentities(viewer.id)).orgs : [];
@@ -69,11 +70,11 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
           </MaybeLink>
           <p className="eyebrow mt-4 !normal-case !tracking-normal text-signal">
             {c.lookingFor}
-            {findPosition(o.position) && (
+            {position && (
               <>
                 {" · "}
                 <Link href={`/opportunities?position=${o.position}`} className="font-semibold underline underline-offset-2 hover:text-ink">
-                  {findPosition(o.position)?.label}
+                  {position}
                 </Link>
               </>
             )}
@@ -254,6 +255,7 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
 async function Candidates({ viewerId, opportunityId }: { viewerId: string; opportunityId: string }) {
   const [people, { t }] = await Promise.all([suggestCandidatesFor(viewerId, opportunityId, 6), getI18n()]);
   const op = t.projects.opportunityPage;
+  const whys = await Promise.all(people.map(async ({ match }) => (await reasonTexts(match.reasons.filter((r) => r.positive).slice(0, 2))).join(" · ")));
   return (
     <Panel>
       <SectionTitle>{op.suggested}</SectionTitle>
@@ -261,7 +263,7 @@ async function Candidates({ viewerId, opportunityId }: { viewerId: string; oppor
         <p className="text-[13px] text-muted">{op.suggestedEmpty}</p>
       ) : (
         <ul className="flex flex-col gap-3">
-          {people.map(({ user, match }) => {
+          {people.map(({ user, match }, i) => {
             const name = user.profile?.displayName ?? user.username;
             return (
               <li key={user.id} className="flex items-start gap-2.5">
@@ -273,7 +275,7 @@ async function Candidates({ viewerId, opportunityId }: { viewerId: string; oppor
                     </Link>
                     <MatchBadge score={match.score} />
                   </div>
-                  <p className="text-xs text-muted">{match.reasons.filter((r) => r.positive).slice(0, 2).map((r) => r.text).join(" · ")}</p>
+                  <p className="text-xs text-muted">{whys[i]}</p>
                 </div>
               </li>
             );

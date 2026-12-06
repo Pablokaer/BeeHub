@@ -1,9 +1,12 @@
 import "server-only";
-import { findPosition } from "@/lib/positions";
+import { findPosition, positionLabel } from "@/lib/positions";
 import type { z } from "zod";
 import type { OpportunityStatus } from "@/generated/prisma/enums";
 import type { opportunitySchema } from "@/lib/validation";
-import { collaborationLabels } from "@/lib/constants";
+import { fill } from "@/lib/i18n/text";
+import { projectsEn, projectsPtBR } from "@/lib/i18n/messages/projects";
+import type { Locale } from "@/lib/i18n/locales";
+import { recipientLocale } from "./notification-text";
 import { db, type Tx } from "./db";
 import { audit } from "./audit";
 import { recordFunnelEvent } from "./funnel";
@@ -32,11 +35,19 @@ function assertPosition(input: OpportunityInput) {
   if (!findPosition(input.position)) throw new ValidationError("Choose a position from the list", { position: "Choose a position from the list" });
 }
 
-function fields(input: OpportunityInput) {
+const projectsText: Record<Locale, typeof projectsEn> = { en: projectsEn, "pt-BR": projectsPtBR };
+
+/** The author's saved language (a signed-in `Viewer` carries it), English when unset. */
+function authorLocale(actor: Actor | Viewer): Locale {
+  return recipientLocale("locale" in actor ? actor.locale : null);
+}
+
+/** An empty title becomes the position's name, in the author's saved language (English when unset). */
+function fields(input: OpportunityInput, actor: Actor) {
   const position = required(findPosition(input.position), "position checked by assertPosition");
   return {
     position: position.id,
-    title: input.title?.trim() || position.label,
+    title: input.title?.trim() || positionLabel(position, authorLocale(actor)),
     description: input.description,
     category: input.category,
     collaborationType: input.collaborationType,
@@ -160,7 +171,7 @@ export async function createOpportunity(actor: Actor, input: OpportunityInput, o
   const opp = await db.$transaction(async (tx) => {
     const o = await tx.opportunity.create({
       data: {
-        ...fields(input),
+        ...fields(input, actor),
         status,
         publishedAt: status === "OPEN" ? new Date() : null,
         createdById: actor.id,
@@ -189,6 +200,7 @@ async function afterPublish(actor: Actor, opportunityId: string, announce: boole
   await recordFunnelEvent(actor.id, "OPPORTUNITY_PUBLISHED");
   const o = await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId }, select: { title: true, collaborationType: true, projectId: true, organizationId: true } });
   if (announce) {
+    const t = projectsText[authorLocale(actor)];
     await db.post.create({
       data: {
         authorId: actor.id,
@@ -196,7 +208,8 @@ async function afterPublish(actor: Actor, opportunityId: string, announce: boole
         organizationId: o.organizationId,
         type: "OPPORTUNITY",
         opportunityId,
-        body: `Looking for: ${o.title} · ${collaborationLabels[o.collaborationType]}`,
+        // Stored post text, written once in the author's saved language.
+        body: fill(t.stored.announcement, { title: o.title, collaboration: t.labels.collaboration[o.collaborationType] }),
       },
     });
   }
@@ -217,7 +230,7 @@ export async function updateOpportunity(actor: Actor, opportunityId: string, inp
   await db.$transaction(async (tx) => {
     await tx.opportunity.update({
       where: { id: opportunityId },
-      data: { ...fields(input), ...(publishNow ? { status: "OPEN", publishedAt: new Date() } : {}) },
+      data: { ...fields(input, actor), ...(publishNow ? { status: "OPEN", publishedAt: new Date() } : {}) },
     });
     await setOpportunityTags(opportunityId, "SKILL", input.skills, tx, tagUsage);
     await setOpportunityTags(opportunityId, "TOPIC", input.topics, tx, tagUsage);

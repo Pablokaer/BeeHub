@@ -2,7 +2,10 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
-import { findPosition, POSITION_AREAS, POSITIONS, searchPositions, type Position } from "@/lib/positions";
+import { findPosition, positionAreaLabel, positionLabel, positionLabelOf, POSITIONS, searchPositions, type Position } from "@/lib/positions";
+import { fill } from "@/lib/i18n/text";
+import { useLocale } from "./i18n/client-i18n";
+import { useUiMessages } from "./i18n/use-ui";
 import { useControlProps } from "./ui/form";
 import { cn } from "./ui/cn";
 
@@ -22,13 +25,18 @@ type Props = {
 /**
  * Autocomplete over the position catalog (src/lib/positions.ts). Typing filters by label and
  * aliases; the list is a WAI-ARIA combobox (arrow keys, Enter, Escape). Only catalog positions
- * can be chosen, so they work as filters everywhere.
+ * can be chosen, so they work as filters everywhere. Labels show in the request's language, and
+ * typing matches them in that language or in English (I18N-07, #243).
  */
-export function PositionPicker({ name, multiple = false, defaultValue, onChange, placeholder = "Type to search positions…", label, className }: Props) {
+export function PositionPicker({ name, multiple = false, defaultValue, onChange, placeholder, label, className }: Props) {
+  const locale = useLocale();
+  const ui = useUiMessages().positionPicker;
+  const labelOf = (id: string | undefined) => positionLabelOf(id, locale);
   const initial = (Array.isArray(defaultValue) ? defaultValue : defaultValue ? [defaultValue] : []).filter((id) => findPosition(id));
   const [selected, setSelected] = useState<string[]>(initial);
   const single = !multiple ? findPosition(selected[0]) : null;
-  const [text, setText] = useState(single?.label ?? "");
+  const singleLabel = single ? positionLabel(single, locale) : null;
+  const [text, setText] = useState(singleLabel ?? "");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -38,11 +46,11 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
   const listId = `${uid}-list`;
 
   // Typing a new query in single mode clears the choice until a position is picked again.
-  const query = !multiple && single && text === single.label ? "" : text;
+  const query = !multiple && singleLabel && text === singleLabel ? "" : text;
   const options = useMemo(() => {
-    const list = query.trim() ? searchPositions(query, 60) : POSITIONS;
+    const list = query.trim() ? searchPositions(query, 60, locale) : POSITIONS;
     return list.filter((p) => !(multiple && selected.includes(p.id)));
-  }, [query, multiple, selected]);
+  }, [query, multiple, selected, locale]);
   const grouped = !query.trim();
 
   useEffect(() => {
@@ -61,7 +69,7 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
       setText("");
     } else {
       commit([p.id]);
-      setText(p.label);
+      setText(positionLabel(p, locale));
       setOpen(false);
     }
   }
@@ -79,7 +87,7 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
       if (open && options[active]) {
         e.preventDefault();
         choose(options[active]);
-      } else if (!multiple && text && text !== single?.label) {
+      } else if (!multiple && text && text !== singleLabel) {
         e.preventDefault();
         setOpen(true);
       }
@@ -87,7 +95,7 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
       if (open) {
         e.preventDefault();
         setOpen(false);
-        if (!multiple) setText(single?.label ?? "");
+        if (!multiple) setText(singleLabel ?? "");
       }
     } else if (e.key === "Backspace" && multiple && !text && selected.length) {
       commit(selected.slice(0, -1));
@@ -97,11 +105,11 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
   return (
     <div className={cn("relative", className)}>
       {multiple && selected.length > 0 && (
-        <ul className="mb-1.5 flex flex-wrap gap-1.5" aria-label="Selected positions">
+        <ul className="mb-1.5 flex flex-wrap gap-1.5" aria-label={ui.selected}>
           {selected.map((id) => (
             <li key={id} className="inline-flex min-h-8 items-center gap-1 border border-line-strong bg-sunken pl-2 text-[12.5px] font-semibold">
-              {findPosition(id)?.label}
-              <button type="button" onClick={() => commit(selected.filter((x) => x !== id))} aria-label={`Remove ${findPosition(id)?.label}`} className="grid size-8 place-items-center text-muted hover:text-danger">
+              {labelOf(id)}
+              <button type="button" onClick={() => commit(selected.filter((x) => x !== id))} aria-label={fill(ui.remove, { position: labelOf(id) ?? "" })} className="grid size-8 place-items-center text-muted hover:text-danger">
                 <X className="size-3.5" aria-hidden />
               </button>
             </li>
@@ -120,7 +128,7 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
           aria-label={label}
           autoComplete="off"
           value={text}
-          placeholder={placeholder}
+          placeholder={placeholder ?? ui.placeholder}
           onChange={(e) => {
             setText(e.target.value);
             setActive(0);
@@ -131,7 +139,7 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
           onClick={() => setOpen(true)}
           onBlur={() => {
             setOpen(false);
-            if (!multiple) setText(findPosition(selected[0])?.label ?? text);
+            if (!multiple) setText(labelOf(selected[0]) ?? text);
           }}
           onKeyDown={onKeyDown}
           className="h-10 w-full rounded-md border border-line-strong bg-surface pl-3 pr-9 text-sm text-ink placeholder:text-muted focus:border-accent aria-[invalid=true]:border-danger"
@@ -144,12 +152,12 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
           ref={listRef}
           id={listId}
           role="listbox"
-          aria-label="Positions"
+          aria-label={ui.list}
           className="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-y-auto border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]"
         >
-          {options.length === 0 && <li className="px-3 py-2 text-[13px] text-muted">No matching position. Try another word, or choose “Other role”.</li>}
+          {options.length === 0 && <li className="px-3 py-2 text-[13px] text-muted">{ui.none}</li>}
           {options.map((p, i) => {
-            const header = grouped && (i === 0 || options[i - 1]?.area !== p.area) ? POSITION_AREAS[p.area].label : null;
+            const header = grouped && (i === 0 || options[i - 1]?.area !== p.area) ? positionAreaLabel(p.area, locale) : null;
             return (
               <li key={p.id} role="presentation">
                 {header && (
@@ -167,8 +175,8 @@ export function PositionPicker({ name, multiple = false, defaultValue, onChange,
                   onClick={() => choose(p)}
                   className={cn("flex min-h-10 cursor-pointer items-center justify-between gap-3 px-3 py-1.5 text-sm", i === active ? "bg-gold text-gold-ink" : "text-ink")}
                 >
-                  <span className="font-medium">{p.label}</span>
-                  {!grouped && <span className={cn("shrink-0 text-[11.5px]", i === active ? "text-gold-ink" : "text-muted")}>{POSITION_AREAS[p.area].label}</span>}
+                  <span className="font-medium">{positionLabel(p, locale)}</span>
+                  {!grouped && <span className={cn("shrink-0 text-[11.5px]", i === active ? "text-gold-ink" : "text-muted")}>{positionAreaLabel(p.area, locale)}</span>}
                 </div>
               </li>
             );

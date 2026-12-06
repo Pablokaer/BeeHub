@@ -1,3 +1,4 @@
+import type { ReportReason } from "@/generated/prisma/enums";
 import type { Locale } from "../locales";
 
 /**
@@ -51,6 +52,34 @@ export const uiEn = {
       crossSite: "Cross-site request blocked.",
     },
   },
+  /** The report dialog (src/components/report-dialog.tsx), opened from posts, comments, profiles, messages… (I18N-07, #243). */
+  report: {
+    button: "Report",
+    title: "Report",
+    problem: "What's the problem?",
+    details: "Details",
+    detailsHint: "Visible only to moderators.",
+    cancel: "Cancel",
+    send: "Send report",
+    reasons: {
+      SPAM: "Spam",
+      HARASSMENT: "Harassment or bullying",
+      HATE: "Hateful content",
+      MISINFORMATION: "Misinformation",
+      INAPPROPRIATE: "Inappropriate content",
+      IMPERSONATION: "Impersonation",
+      SCAM: "Scam or fraud",
+      OTHER: "Something else",
+    } satisfies Record<ReportReason, string>,
+  },
+  /** The position autocomplete (src/components/position-picker.tsx); the catalog's labels are in positions.ts. */
+  positionPicker: {
+    placeholder: "Type to search positions…",
+    selected: "Selected positions",
+    remove: "Remove {position}",
+    list: "Positions",
+    none: "No matching position. Try another word, or choose “Other role”.",
+  },
 };
 
 export type UiMessages = typeof uiEn;
@@ -96,6 +125,32 @@ export const uiPtBR: UiMessages = {
       rateLimited: "Muitas tentativas. Espere um pouco e tente de novo.",
       crossSite: "Pedido de outro site bloqueado.",
     },
+  },
+  report: {
+    button: "Denunciar",
+    title: "Denunciar",
+    problem: "Qual é o problema?",
+    details: "Detalhes",
+    detailsHint: "Visível apenas para a moderação.",
+    cancel: "Cancelar",
+    send: "Enviar denúncia",
+    reasons: {
+      SPAM: "Spam ou conteúdo indesejado",
+      HARASSMENT: "Assédio ou intimidação",
+      HATE: "Discurso de ódio",
+      MISINFORMATION: "Desinformação",
+      INAPPROPRIATE: "Conteúdo impróprio",
+      IMPERSONATION: "Falsa identidade",
+      SCAM: "Golpe ou fraude",
+      OTHER: "Outro motivo",
+    },
+  },
+  positionPicker: {
+    placeholder: "Digite para buscar posições…",
+    selected: "Posições selecionadas",
+    remove: "Remover {position}",
+    list: "Posições",
+    none: "Nenhuma posição encontrada. Tente outra palavra ou escolha “Outra função”.",
   },
 };
 

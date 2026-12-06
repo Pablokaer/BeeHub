@@ -36,3 +36,13 @@ export const getI18n = cache(async () => {
   const locale = await getLocale();
   return { locale, t: catalogs[locale], fmt: formatterFor(locale) };
 });
+
+/**
+ * The locale of a request answered the same way for everyone who sends the same cookie and
+ * Accept-Language (share images, I18N-07): no session lookup, so a cache keyed by those two headers
+ * (`Vary`) stays correct. Crawlers and chat apps send no cookie, so their Accept-Language decides.
+ */
+export async function getAnonymousLocale(): Promise<Locale> {
+  const [jar, h] = await Promise.all([cookies(), headers()]);
+  return resolveLocale({ cookie: jar.get(LOCALE_COOKIE)?.value, acceptLanguage: h.get("accept-language") });
+}

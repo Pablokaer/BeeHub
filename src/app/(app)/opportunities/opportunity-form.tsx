@@ -7,9 +7,10 @@ import { fill } from "@/lib/i18n/text";
 import type { ProjectsMessages } from "@/lib/i18n/messages/projects";
 import { ActionForm, Checkbox, Field, FormActions, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
 import { TagInput } from "@/components/ui/tag-input";
-import { TOPIC_GROUPS, TOPIC_QUICK_PICKS } from "@/lib/project-vocabulary";
+import { localizedGroups, TOPIC_GROUPS, TOPIC_QUICK_PICKS } from "@/lib/project-vocabulary";
 import { PositionPicker } from "@/components/position-picker";
-import { findPosition, positionCategory } from "@/lib/positions";
+import { isPositionLabel, positionCategory, positionLabelOf } from "@/lib/positions";
+import { useLocale } from "@/components/i18n/client-i18n";
 
 export type OpportunityFormValues = {
   id?: string;
@@ -34,7 +35,7 @@ export type OpportunityFormValues = {
 
 /** Catalog strings (I18N-04) the form needs, passed down by the server page. */
 export type OpportunityFormText = Pick<ProjectsMessages, "opportunityForm" | "common"> & {
-  labels: Pick<ProjectsMessages["labels"], "collaboration" | "opportunityCategory" | "workMode" | "experience" | "duration" | "commitment" | "compensation">;
+  labels: Pick<ProjectsMessages["labels"], "collaboration" | "opportunityCategory" | "workMode" | "experience" | "duration" | "commitment" | "compensation" | "vocabularyGroups">;
 };
 
 export function OpportunityForm({ action, owners, values, t }: { action: (p: ActionState, f: FormData) => Promise<ActionState>; owners: { value: string; label: string }[]; values?: OpportunityFormValues; t: OpportunityFormText }) {
@@ -45,7 +46,8 @@ export function OpportunityForm({ action, owners, values, t }: { action: (p: Act
   const [comp, setComp] = useState(values?.compensationType ?? "NONE");
   const [position, setPosition] = useState(values?.position ?? null);
   const [category, setCategory] = useState(values?.category ?? "ENGINEERING");
-  const positionLabel = findPosition(position)?.label;
+  const locale = useLocale();
+  const positionLabel = positionLabelOf(position, locale);
   const isDraft = !values?.status || values.status === "DRAFT";
   return (
     <ActionForm action={action} className="panel flex flex-col gap-5 p-5">
@@ -79,7 +81,7 @@ export function OpportunityForm({ action, owners, values, t }: { action: (p: Act
       <Field label={common.title} name="title" optional hint={f.titleHint}>
         <Input
           name="title"
-          defaultValue={values?.title && values.title !== findPosition(values.position)?.label ? values.title : ""}
+          defaultValue={values?.title && !isPositionLabel(values.position, values.title) ? values.title : ""}
           maxLength={120}
           placeholder={positionLabel ? fill(f.titlePlaceholderFor, { position: positionLabel }) : f.titlePlaceholder}
         />
@@ -109,7 +111,7 @@ export function OpportunityForm({ action, owners, values, t }: { action: (p: Act
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <TagInput name="skills" label={f.skills} defaultValue={values?.skills} max={15} hint={f.skillsHint} />
-        <TagInput name="topics" label={common.topics} defaultValue={values?.topics} max={10} presets={TOPIC_QUICK_PICKS} vocabulary={TOPIC_GROUPS} hint={f.topicsHint} />
+        <TagInput name="topics" label={common.topics} defaultValue={values?.topics} max={10} presets={TOPIC_QUICK_PICKS} vocabulary={localizedGroups(TOPIC_GROUPS, t.labels.vocabularyGroups)} hint={f.topicsHint} />
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label={f.workMode} name="workMode">

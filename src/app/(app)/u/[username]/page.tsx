@@ -7,7 +7,7 @@ import { getViewer } from "@/server/auth/viewer";
 import { getPublicProfile, profileCompleteness } from "@/server/profiles";
 import { canMessage } from "@/server/messaging";
 import { listPostsFor } from "@/server/posts";
-import { siteConfig, memberRoleLabels, projectCategoryLabels, projectStageLabels } from "@/lib/constants";
+import { siteConfig } from "@/lib/constants";
 import type { Formatter } from "@/lib/format";
 import { fill, rich } from "@/lib/i18n/text";
 import type { Messages } from "@/lib/i18n/messages/en";
@@ -180,7 +180,7 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
             </Suspense>
           </section>
         )}
-        {tab === "projects" && <ProjectsTab p={p} t={t} />}
+        {tab === "projects" && <ProjectsTab p={p} t={t} labels={messages.projects.labels} />}
         {tab === "about" && <AboutTab p={p} m={m} fmt={fmt} />}
       </div>
 
@@ -225,7 +225,7 @@ function TileTitle({ children, id }: { children: React.ReactNode; id?: string })
   );
 }
 
-function ProjectsTab({ p, t }: { p: Profile; t: ProfileMessages["profile"] }) {
+function ProjectsTab({ p, t, labels }: { p: Profile; t: ProfileMessages["profile"]; labels: Messages["projects"]["labels"] }) {
   const projects = [...p.projectsCreated, ...p.projectsParticipating];
   if (projects.length === 0 && p.organizations.length === 0) return <EmptyTile>{t.noProjects}</EmptyTile>;
   return (
@@ -241,7 +241,7 @@ function ProjectsTab({ p, t }: { p: Profile; t: ProfileMessages["profile"] }) {
                 </Link>
               </TileTitle>
               <p className="mt-0.5 text-xs text-muted">
-                {m.title ?? memberRoleLabels[m.role]} · {projectStageLabels[m.project.stage]} · {projectCategoryLabels[m.project.category]}
+                {m.title ?? labels.memberRole[m.role]} · {labels.projectStage[m.project.stage]} · {labels.projectCategory[m.project.category]}
                 {m.project.visibility === "PRIVATE" && ` · ${t.privateProject}`}
               </p>
               <p className="mt-1.5 line-clamp-3 text-sm text-ink-2">{m.project.summary}</p>
@@ -259,7 +259,7 @@ function ProjectsTab({ p, t }: { p: Profile; t: ProfileMessages["profile"] }) {
                   <EntityLogo name={m.organization.name} imageKey={m.organization.logoKey} kind="org" size="sm" />
                   <span className="min-w-0">
                     <strong className="block truncate text-sm">{m.organization.name}</strong>
-                    <span className="block text-xs text-muted">{m.title ?? memberRoleLabels[m.role]}</span>
+                    <span className="block text-xs text-muted">{m.title ?? labels.memberRole[m.role]}</span>
                   </span>
                 </Link>
               </li>

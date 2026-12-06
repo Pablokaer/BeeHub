@@ -13,6 +13,8 @@ import type { ReportTarget } from "@/generated/prisma/enums";
 export const noticesEn = {
   meta: {
     description: "BeeHub connects people, projects and organizations with complementary skills so they can form teams, partnerships and new projects.",
+    /** The site's share image when a page has none of its own (src/components/og/share-card.tsx). */
+    tagline: "Turn skills, ideas and needs into real collaboration.",
     /** `og:locale` (language_TERRITORY). */
     ogLocale: "en_US",
   },
@@ -359,6 +361,7 @@ export type NoticesMessages = typeof noticesEn;
 export const noticesPtBR: NoticesMessages = {
   meta: {
     description: "O BeeHub conecta pessoas, projetos e organizações com habilidades complementares para formarem equipes, parcerias e novos projetos.",
+    tagline: "Transforme habilidades, ideias e necessidades em colaboração de verdade.",
     ogLocale: "pt_BR",
   },
   verifyEmail: {

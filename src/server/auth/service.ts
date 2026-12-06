@@ -22,6 +22,7 @@ import { randomInt } from "node:crypto";
 import { requirePassword } from "./password";
 import { issueLoginChallenge } from "./two-factor";
 import type { Actor, RequestContext, Viewer } from "./types";
+import type { Locale } from "@/lib/i18n/locales";
 
 // Serialize credential transitions, token issuance and status changes for the same account.
 export async function lockCredentials(tx: Tx, userId: string) {
@@ -270,19 +271,21 @@ export function sessionExpiry(createdAt: Date, lastSeenAt: Date) {
  * Starts a session right after a password check. `previousToken` is the session cookie this browser
  * already carried: it is deleted in the same transaction, so signing in again (or as someone else)
  * never leaves the old session usable. `twoFactorVerified`: the sign-in included a second factor, so
- * staff tools are open for a few minutes.
+ * staff tools are open for a few minutes. `adoptLocale`: the language picked in this browser
+ * (I18N-07, #243); a member with no saved language keeps it, so the notifications and emails written
+ * for them later (in `User.locale`) match what they saw. A saved language always wins.
  */
 export async function createSession(
   userId: string,
   ctx: RequestContext = {},
-  opts: { twoFactorVerified?: boolean | undefined; previousToken?: string | null | undefined } = {},
+  opts: { twoFactorVerified?: boolean | undefined; previousToken?: string | null | undefined; adoptLocale?: Locale | null | undefined } = {},
 ) {
   const token = randomToken(32);
   const now = new Date();
   const { expiresAt, absoluteExpiresAt } = sessionExpiry(now, now);
   const session = await db.$transaction(async (tx) => {
     if (opts.previousToken) await tx.session.deleteMany({ where: { tokenHash: sha256(opts.previousToken) } });
-    return tx.session.create({
+    const created = await tx.session.create({
       data: {
         userId,
         tokenHash: sha256(token),
@@ -296,6 +299,12 @@ export async function createSession(
       // The saved interface language, so signing in can restore it in this browser (startSession).
       select: { id: true, user: { select: { locale: true } } },
     });
+    if (created.user.locale === null && opts.adoptLocale) {
+      // Only while still unset, so a choice saved meanwhile on another device is never overwritten.
+      const adopted = await tx.user.updateMany({ where: { id: userId, locale: null }, data: { locale: opts.adoptLocale } });
+      if (adopted.count === 1) return { ...created, user: { locale: opts.adoptLocale as string | null } };
+    }
+    return created;
   });
   // The cookie may live until the absolute cap; the server enforces the idle timeout.
   return { id: session.id, token, expiresAt, cookieExpiresAt: absoluteExpiresAt, locale: session.user.locale };

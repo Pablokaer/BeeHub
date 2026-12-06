@@ -1,5 +1,7 @@
 import { ImageResponse } from "next/og";
 import { siteConfig } from "@/lib/constants";
+import type { Locale } from "@/lib/i18n/locales";
+import { noticesEn, noticesPtBR } from "@/lib/i18n/messages/notices";
 
 /**
  * Share images for entity pages (LAUNCH-14), drawn by `next/og` in the Colmeia palette.
@@ -8,6 +10,10 @@ import { siteConfig } from "@/lib/constants";
  * routes load them through src/server/seo.ts, never with the viewer's session. They use the
  * font bundled with `next/og` (nothing is fetched), and as images they don't run scripts, so
  * the page CSP doesn't apply to them.
+ *
+ * The text is in the language of the request (cookie, else Accept-Language; never the session, see
+ * `getAnonymousLocale`), and the response varies on those headers so shared caches keep one copy per
+ * language (I18N-07, #243).
  */
 
 export const shareCardSize = { width: 1200, height: 630 };
@@ -30,8 +36,10 @@ export type ShareCard = {
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
-export function shareCardImage(card: ShareCard | null) {
-  const c = card ?? { eyebrow: siteConfig.name, title: siteConfig.tagline, subtitle: siteConfig.description, badges: [] };
+const siteMeta: Record<Locale, { tagline: string; description: string }> = { en: noticesEn.meta, "pt-BR": noticesPtBR.meta };
+
+export function shareCardImage(card: ShareCard | null, locale: Locale) {
+  const c = card ?? { eyebrow: siteConfig.name, title: siteMeta[locale].tagline, subtitle: siteMeta[locale].description, badges: [] };
   return new ImageResponse(
     (
       <div style={{ width: "100%", height: "100%", display: "flex", background: HONEY, padding: 48 }}>
@@ -59,6 +67,6 @@ export function shareCardImage(card: ShareCard | null) {
         </div>
       </div>
     ),
-    { ...shareCardSize, headers: { "Cache-Control": "public, max-age=300" } },
+    { ...shareCardSize, headers: { "Cache-Control": "public, max-age=300", Vary: "Accept-Language, Cookie" } },
   );
 }

@@ -8,7 +8,7 @@ import { slugify } from "@/lib/slug";
 import type { ActionState } from "@/lib/action-state";
 import { ActionForm, Checkbox, Field, FormActions, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
 import { TagInput } from "@/components/ui/tag-input";
-import { TECH_GROUPS, TECH_QUICK_PICKS, TOPIC_GROUPS, TOPIC_QUICK_PICKS } from "@/lib/project-vocabulary";
+import { localizedGroups, TECH_GROUPS, TECH_QUICK_PICKS, TOPIC_GROUPS, TOPIC_QUICK_PICKS } from "@/lib/project-vocabulary";
 import { ImageUpload } from "@/components/ui/image-upload";
 
 export type ProjectFormValues = {
@@ -124,8 +124,8 @@ export function ProjectForm({
         </Field>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <TagInput name="tech" label={common.technologies} defaultValue={values?.tech} max={20} presets={TECH_QUICK_PICKS} vocabulary={TECH_GROUPS} hint={f.techHint} />
-        <TagInput name="topics" label={common.topics} defaultValue={values?.topics} max={15} presets={TOPIC_QUICK_PICKS} vocabulary={TOPIC_GROUPS} hint={f.topicsHint} />
+        <TagInput name="tech" label={common.technologies} defaultValue={values?.tech} max={20} presets={TECH_QUICK_PICKS} vocabulary={localizedGroups(TECH_GROUPS, t.labels.vocabularyGroups)} hint={f.techHint} />
+        <TagInput name="topics" label={common.topics} defaultValue={values?.topics} max={15} presets={TOPIC_QUICK_PICKS} vocabulary={localizedGroups(TOPIC_GROUPS, t.labels.vocabularyGroups)} hint={f.topicsHint} />
       </div>
       <Field label={common.description} name="description" optional>
         <Textarea name="description" defaultValue={values?.description ?? ""} rows={6} maxLength={10000} />

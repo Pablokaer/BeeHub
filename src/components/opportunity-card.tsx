@@ -7,7 +7,8 @@ import { fill } from "@/lib/i18n/text";
 import { Avatar, EntityLogo } from "./ui/avatar";
 import { Badge, TagList } from "./ui/misc";
 import { MatchBadge } from "./match";
-import { findPosition } from "@/lib/positions";
+import { positionLabelOf } from "@/lib/positions";
+import { matchReasonText } from "@/lib/matching-engine";
 import { personHref, personName } from "@/lib/people";
 import { MaybeLink } from "./person-link";
 
@@ -50,8 +51,9 @@ export async function OpportunityRow({ opportunity: o }: { opportunity: Opp }) {
 
 /** Full card for listings and search results. */
 export async function OpportunityCard({ opportunity: o, match, showStatus }: { opportunity: Opp & { description?: string }; match?: MatchResult | null; showStatus?: boolean }) {
-  const { t, fmt } = await getI18n();
+  const { t, fmt, locale } = await getI18n();
   const { labels, common } = t.projects;
+  const position = positionLabelOf(o.position, locale);
   const owner = ownerOf(o, common.aMember);
   const skills = (o.tags ?? []).filter((t) => t.kind === "SKILL").map((t) => t.tag);
   return (
@@ -64,11 +66,11 @@ export async function OpportunityCard({ opportunity: o, match, showStatus }: { o
           <div className="min-w-0">
             <p className="eyebrow !normal-case !tracking-normal text-signal">
               {common.lookingFor}
-              {findPosition(o.position) && (
+              {position && (
                 <>
                   {" · "}
                   <Link href={`/opportunities?position=${o.position}`} className="font-semibold underline underline-offset-2 hover:text-ink" title={t.projects.opportunityCard.seeAllForPosition}>
-                    {findPosition(o.position)?.label}
+                    {position}
                   </Link>
                 </>
               )}
@@ -117,7 +119,7 @@ export async function OpportunityCard({ opportunity: o, match, showStatus }: { o
             {match.reasons
               .filter((r) => r.positive)
               .slice(0, 2)
-              .map((r) => r.text)
+              .map((r) => matchReasonText(r, { reasons: t.projects.match.reasons, labels }))
               .join(" · ")}
           </p>
         )}

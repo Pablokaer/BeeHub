@@ -1,4 +1,6 @@
 import type { OpportunityCategory } from "@/generated/prisma/enums";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/locales";
+import { positionsPtBR } from "@/lib/i18n/messages/positions";
 
 /**
  * Catalog of positions an opportunity can be for. Publishers pick one (autocomplete), and
@@ -352,34 +354,63 @@ export function positionCategory(id: string): OpportunityCategory | null {
 
 const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
+/** A position's label in a language (the English label is the catalog's own; I18N-07, #243). */
+export function positionLabel(p: Position, locale: Locale = DEFAULT_LOCALE): string {
+  return locale === "pt-BR" ? (positionsPtBR.labels[p.label] ?? p.label) : p.label;
+}
+
+/** An area's label in a language. */
+export function positionAreaLabel(area: PositionArea, locale: Locale = DEFAULT_LOCALE): string {
+  return locale === "pt-BR" ? positionsPtBR.areas[area] : POSITION_AREAS[area].label;
+}
+
+/** The label of a position id in a language, or null for an unknown id. */
+export function positionLabelOf(id: string | null | undefined, locale: Locale = DEFAULT_LOCALE): string | null {
+  const p = findPosition(id);
+  return p ? positionLabel(p, locale) : null;
+}
+
+/** Whether `text` is the position's label in any language (an opportunity title that was left to default). */
+export function isPositionLabel(id: string | null | undefined, text: string | null | undefined): boolean {
+  const p = findPosition(id);
+  return !!p && !!text && (text === p.label || text === positionsPtBR.labels[p.label]);
+}
+
+/** Every label a position is known by, the requested language's first. */
+function labelsOf(p: Position, locale: Locale) {
+  const translated = positionLabel(p, locale);
+  return translated === p.label ? [p.label] : [translated, p.label];
+}
+
 /**
  * Positions matching what was typed, best first: label starts with the query, then a word of
  * the label starts with it, then an alias, then the label contains it. Empty query = all.
+ * Labels are matched in the given language and in English, so either finds a position.
  */
-export function searchPositions(query: string, limit = 50): Position[] {
+export function searchPositions(query: string, limit = 50, locale: Locale = DEFAULT_LOCALE): Position[] {
   const q = fold(query.trim());
   if (!q) return POSITIONS.slice(0, limit);
-  const scored: [number, Position][] = [];
+  const scored: [number, number, Position][] = [];
   for (const p of POSITIONS) {
-    const label = fold(p.label);
+    const labels = labelsOf(p, locale).map(fold);
     let score = -1;
-    if (label.startsWith(q)) score = 0;
-    else if (label.split(/[^a-z0-9.#+]+/).some((w) => w.startsWith(q))) score = 1;
+    if (labels.some((l) => l.startsWith(q))) score = 0;
+    else if (labels.some((l) => l.split(/[^a-z0-9.#+]+/).some((w) => w.startsWith(q)))) score = 1;
     else if (p.aliases.some((a) => a === q)) score = 2;
     else if (p.aliases.some((a) => a.startsWith(q) || a.split(/\s+/).some((w) => w.startsWith(q)))) score = 3;
-    else if (label.includes(q)) score = 4;
+    else if (labels.some((l) => l.includes(q))) score = 4;
     else if (p.aliases.some((a) => a.includes(q))) score = 5;
-    if (score >= 0) scored.push([score, p]);
+    if (score >= 0) scored.push([score, positionLabel(p, locale).length, p]);
   }
-  return scored.sort((a, b) => a[0] - b[0] || a[1].label.length - b[1].label.length).slice(0, limit).map(([, p]) => p);
+  return scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, limit).map(([, , p]) => p);
 }
 
-/** Position ids whose label or aliases contain every word of a free-text search. */
+/** Position ids whose label (in any language) or aliases contain every word of a free-text search. */
 export function positionIdsMatchingText(text: string): string[] {
   const words = fold(text).split(/\s+/).filter((w) => w.length >= 2);
   if (!words.length) return [];
   return POSITIONS.filter((p) => {
-    const hay = fold([p.label, ...p.aliases].join(" "));
+    const hay = fold([p.label, positionsPtBR.labels[p.label] ?? "", ...p.aliases].join(" "));
     return words.every((w) => hay.includes(w));
   }).map((p) => p.id);
 }
