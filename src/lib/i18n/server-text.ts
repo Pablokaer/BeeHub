@@ -1,65 +1,80 @@
+import type { ActionState } from "@/lib/action-state";
 import type { Locale } from "./locales";
 import { noticesEn, noticesPtBR, type NoticesMessages } from "./messages/notices";
 import { fill } from "./text";
 
-/**
- * Translates server text written in English (service errors, zod messages, flashes) into the
- * request's language, by matching it whole against `notices.serverText` (I18N-05, #233). Services
- * keep throwing plain English errors, and `runAction` (src/server/action-utils.ts) translates what
- * reaches the member. Text with no entry is returned unchanged, so an untranslated message stays
- * readable English, and text already in Portuguese passes through.
- *
- * `{name}` in an entry matches any text, which is carried over into the translation; a value that is
- * itself one of `fieldLabels` (the `{label}` of the shared zod helpers) is translated too.
- */
-type Rule = { pattern: RegExp; names: string[]; key: keyof NoticesMessages["serverText"] };
+/** A table of English text and its translation, matched by key. */
+export type TextTable = { from: Readonly<Record<string, string>>; to: Readonly<Record<string, string>> };
 
-const PLACEHOLDER = /\{(\w+)\}/g;
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const PLACEHOLDER = /\{(\w+)\}/;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function compile(): { exact: Map<string, Rule["key"]>; rules: Rule[] } {
-  const exact = new Map<string, Rule["key"]>();
-  const rules: Rule[] = [];
-  for (const [key, text] of Object.entries(noticesEn.serverText) as [Rule["key"], string][]) {
-    const names = [...text.matchAll(PLACEHOLDER)].map((m) => m[1] ?? "");
-    if (names.length === 0) {
-      exact.set(text, key);
-      continue;
-    }
-    const source = text
-      .split(PLACEHOLDER)
-      .map((part, i) => (i % 2 === 0 ? escape(part) : "(.+?)"))
-      .join("");
-    rules.push({ pattern: new RegExp(`^${source}$`, "s"), names, key });
+const compiled = new Map<string, { re: RegExp; names: string[] }>();
+function compile(template: string) {
+  let entry = compiled.get(template);
+  if (!entry) {
+    // split() with a capture group alternates literal text and placeholder names.
+    const parts = template.split(new RegExp(PLACEHOLDER, "g"));
+    const names = parts.filter((_, i) => i % 2 === 1);
+    const source = parts.map((part, i) => (i % 2 === 0 ? escapeRe(part) : "(.+?)")).join("");
+    entry = { re: new RegExp(`^${source}$`, "s"), names };
+    compiled.set(template, entry);
   }
-  return { exact, rules };
+  return entry;
 }
 
-let compiled: ReturnType<typeof compile> | undefined;
-
-const catalogs: Record<Exclude<Locale, "en">, NoticesMessages> = { "pt-BR": noticesPtBR };
-
-function label(value: string, target: NoticesMessages): string {
-  for (const [key, english] of Object.entries(noticesEn.fieldLabels) as [keyof NoticesMessages["fieldLabels"], string][]) {
-    if (english === value) return target.fieldLabels[key];
+function translateValue(value: string, values: readonly TextTable[]): string {
+  for (const { from, to } of values) {
+    for (const [key, text] of Object.entries(from)) if (text === value && to[key] !== undefined) return to[key];
   }
   return value;
 }
 
-export function localizeServerText(locale: Locale, text: string): string {
-  if (locale === "en" || !text) return text;
-  const target = catalogs[locale];
-  compiled ??= compile();
-  const key = compiled.exact.get(text);
-  if (key) return target.serverText[key];
-  for (const rule of compiled.rules) {
-    const match = rule.pattern.exec(text);
+/**
+ * Translates English text produced on the server (a service error, a zod message) through a table of
+ * known messages: an exact match first, then templates whose `{name}` placeholders capture the varying
+ * part, which is itself translated when it appears in one of `values` (field labels, statuses). Text
+ * the table doesn't know is returned unchanged.
+ */
+export function translateServerText(text: string, messages: TextTable, values: readonly TextTable[] = []): string {
+  for (const [key, template] of Object.entries(messages.from)) {
+    if (template === text && messages.to[key] !== undefined) return messages.to[key];
+  }
+  for (const [key, template] of Object.entries(messages.from)) {
+    const target = messages.to[key];
+    if (target === undefined || !PLACEHOLDER.test(template)) continue;
+    const { re, names } = compile(template);
+    const match = re.exec(text);
     if (!match) continue;
-    const values: Record<string, string> = {};
-    rule.names.forEach((name, i) => (values[name] = label(match[i + 1] ?? "", target)));
-    return fill(target.serverText[rule.key], values);
+    return fill(target, Object.fromEntries(names.map((name, i) => [name, translateValue(match[i + 1] ?? "", values)])));
   }
   return text;
+}
+
+/** A failed action result with its message and field errors translated; other results unchanged. */
+export function translateActionState<T>(state: ActionState<T>, messages: TextTable, values: readonly TextTable[] = []): ActionState<T> {
+  if (!state || state.ok) return state;
+  const tr = (text: string) => translateServerText(text, messages, values);
+  return {
+    ...state,
+    message: tr(state.message),
+    ...(state.fieldErrors && { fieldErrors: Object.fromEntries(Object.entries(state.fieldErrors).map(([field, text]) => [field, tr(text)])) }),
+  };
+}
+
+const noticeCatalogs: Record<Exclude<Locale, "en">, NoticesMessages> = { "pt-BR": noticesPtBR };
+
+/**
+ * The shared step every action and flash goes through (I18N-05, #233): `runAction` and `setFlash`
+ * (src/server/action-utils.ts) translate English service errors, zod messages and flashes through
+ * `notices.serverText`, with `notices.fieldLabels` for the `{label}` of the shared zod helpers. Text
+ * with no entry, or already translated, comes back unchanged, so an area's own table (for example
+ * `translateActionState` with `projects.server`) still applies afterwards.
+ */
+export function localizeServerText(locale: Locale, text: string): string {
+  if (locale === "en" || !text) return text;
+  const target = noticeCatalogs[locale];
+  return translateServerText(text, { from: noticesEn.serverText, to: target.serverText }, [{ from: noticesEn.fieldLabels, to: target.fieldLabels }]);
 }
 
 /** Field errors ({ field: message }) in the request's language. */

@@ -6,6 +6,7 @@
 import type { ActionState } from "@/lib/action-state";
 import { LOCALES } from "@/lib/i18n/locales";
 import { feedPtBR } from "@/lib/i18n/messages/feed";
+import { projectsPtBR } from "@/lib/i18n/messages/projects";
 import { localizeServerText } from "@/lib/i18n/server-text";
 import type { SiteRole } from "@/generated/prisma/enums";
 import { createSession } from "@/server/auth/service";
@@ -101,12 +102,12 @@ export type Gate =
   | { route: () => Promise<Response> };
 
 /**
- * Actions answer in the request's language (I18N-02's localizeState, I18N-05's runAction step), and a
- * fixture may have saved pt-BR (AUTH-23), so a gate message is recognized in every wording.
+ * Actions answer in the request's language (I18N-02's localizeState, I18N-04's projects table, I18N-05's
+ * runAction step), and a fixture may have saved pt-BR (AUTH-23), so a gate message is recognized in every wording.
  */
 const inEveryLanguage = (message: string, ...more: string[]) => new Set([...LOCALES.map((locale) => localizeServerText(locale, message)), ...more]);
-const UNAUTHENTICATED = inEveryLanguage(new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated);
-const NOT_VERIFIED = inEveryLanguage(new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified);
+const UNAUTHENTICATED = inEveryLanguage(new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated, projectsPtBR.server.messages.signIn);
+const NOT_VERIFIED = inEveryLanguage(new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified, projectsPtBR.server.messages.verifyEmail);
 
 /**
  * Calls the entry point as `user` (null = signed out) and reports only what its

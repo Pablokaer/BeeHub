@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { ManageTabs } from "@/components/manage-tabs";
 import { Skeleton } from "@/components/ui/misc";
+import { getI18n } from "@/server/i18n";
 
 export default function ManageOrgLayout({ children, params }: LayoutProps<"/orgs/[slug]/manage">) {
   return (
@@ -15,7 +16,8 @@ export default function ManageOrgLayout({ children, params }: LayoutProps<"/orgs
 }
 
 async function Header({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
+  const [{ slug }, { t }] = await Promise.all([params, getI18n()]);
+  const m = t.projects.manage;
   return (
     <>
       <p className="eyebrow mb-1">
@@ -23,14 +25,15 @@ async function Header({ params }: { params: Promise<{ slug: string }> }) {
           /o/{slug}
         </Link>
       </p>
-      <h1 className="mb-3 text-[22px] font-semibold">Manage organization</h1>
+      <h1 className="mb-3 text-[22px] font-semibold">{m.orgTitle}</h1>
       <ManageTabs
         base={`/orgs/${slug}/manage`}
+        label={m.tabsLabel}
         items={[
-          { href: "", label: "Details" },
-          { href: "/members", label: "Members" },
-          { href: "/partners", label: "Partners" },
-          { href: "/settings", label: "Settings" },
+          { href: "", label: m.details },
+          { href: "/members", label: m.members },
+          { href: "/partners", label: m.partners },
+          { href: "/settings", label: m.settings },
         ]}
       />
     </>
