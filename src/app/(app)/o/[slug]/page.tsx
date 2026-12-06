@@ -10,7 +10,8 @@ import { canViewOrganization, getOrganizationPage } from "@/server/organizations
 import { listPostsFor } from "@/server/posts";
 import { hasRank, listPublishIdentities } from "@/server/authz";
 import type { Viewer } from "@/server/auth/types";
-import { memberRoleLabels, orgSizeLabels, orgTypeLabels, projectStageLabels } from "@/lib/constants";
+import { getI18n } from "@/server/i18n";
+import { fill } from "@/lib/i18n/text";
 import { mediaUrl } from "@/lib/media";
 import { safeUrl } from "@/lib/text";
 import { Avatar, EntityLogo } from "@/components/ui/avatar";
@@ -31,12 +32,12 @@ const loadOrganization = cache(getOrganizationPage);
 
 export async function generateMetadata({ params }: PageProps<"/o/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  const data = await loadOrganization(await getViewer(), decodeURIComponent(slug));
-  if (!data) return { title: "Organization", robots: NOINDEX };
+  const [data, { t }] = await Promise.all([loadOrganization(await getViewer(), decodeURIComponent(slug)), getI18n()]);
+  if (!data) return { title: t.projects.orgPage.metaTitle, robots: NOINDEX };
   const { org } = data;
   return entityMetadata({
     title: org.name,
-    description: excerpt(org.tagline) ?? excerpt(org.description) ?? `${org.name} · ${orgTypeLabels[org.type]}`,
+    description: excerpt(org.tagline) ?? excerpt(org.description) ?? `${org.name} · ${t.projects.labels.orgType[org.type]}`,
     path: `/o/${encodeURIComponent(org.slug)}`,
     // Archived and removed organizations are open to their members and staff only.
     indexable: canViewOrganization(null, org, null),
@@ -46,8 +47,11 @@ export async function generateMetadata({ params }: PageProps<"/o/[slug]">): Prom
 export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
   const { slug } = await params;
   const viewer = await getViewer();
-  const data = await loadOrganization(viewer, decodeURIComponent(slug));
+  const [data, { t, fmt }] = await Promise.all([loadOrganization(viewer, decodeURIComponent(slug)), getI18n()]);
   if (!data) notFound();
+  const op = t.projects.orgPage;
+  const c = t.projects.common;
+  const { orgType, orgSize, projectStage, memberRole } = t.projects.labels;
   const { org, viewerRole, projects, opportunities, followers, followStatus, partners } = data;
   const canEdit = hasRank(viewerRole, "EDITOR");
   const ids = viewer && !viewerRole ? await listPublishIdentities(viewer.id) : { orgs: [], projects: [] };
@@ -62,7 +66,7 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
           <div className="h-28 bg-gradient-to-r from-sunken to-accent-soft sm:h-36" style={cover ? { backgroundImage: `url(${cover})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined} />
           <div className="px-5 pb-5">
             <EntityLogo name={org.name} imageKey={org.logoKey} kind="org" size="xl" className="-mt-10 border-4 border-surface bg-surface" />
-            <p className="eyebrow mt-2">{orgTypeLabels[org.type]}{org.industry ? ` · ${org.industry}` : ""}</p>
+            <p className="eyebrow mt-2">{orgType[org.type]}{org.industry ? ` · ${org.industry}` : ""}</p>
             <h1 id="org-name" className="text-2xl font-semibold">
               {org.name}
             </h1>
@@ -73,8 +77,8 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
                   <MapPin className="size-3.5" aria-hidden /> {org.location}
                 </span>
               )}
-              {org.size && <span>{orgSizeLabels[org.size]} people</span>}
-              <span>{followers} followers</span>
+              {org.size && <span>{fill(op.sizePeople, { size: orgSize[org.size] })}</span>}
+              <span>{fmt.count(followers, c.followers)}</span>
               {website && (
                 <a href={website} target="_blank" rel="noopener noreferrer" className="link inline-flex items-center gap-1">
                   <Globe className="size-3.5" aria-hidden /> {new URL(website).hostname}
@@ -84,21 +88,21 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {canEdit && (
                 <ButtonLink href={`/orgs/${org.slug}/manage`} variant="secondary" size="sm">
-                  <Settings className="size-4" aria-hidden /> Manage
+                  <Settings className="size-4" aria-hidden /> {c.manage}
                 </ButtonLink>
               )}
               {viewer && !viewerRole && <FollowButton kind="org" id={org.id} status={followStatus} name={org.name} />}
-              {org.status === "ARCHIVED" && <Badge tone="warn">Archived</Badge>}
+              {org.status === "ARCHIVED" && <Badge tone="warn">{c.archived}</Badge>}
               <span className="ml-auto">{viewer && !viewerRole && <ReportButton targetType="ORGANIZATION" targetId={org.id} />}</span>
             </div>
-            {viewer && !viewerRole && <PartnershipRequest targetType="org" targetId={org.id} targetName={org.name} identities={partnerIdentities} />}
+            {viewer && !viewerRole && <PartnershipRequest targetType="org" targetId={org.id} targetName={org.name} identities={partnerIdentities} t={{ ...t.projects.partners, cancel: c.cancel }} />}
           </div>
         </section>
 
         <Panel>
-          <SectionTitle action={canEdit && <ButtonLink href={`/opportunities/new?owner=org:${org.id}`} size="sm" variant="secondary"><Plus className="size-4" aria-hidden /> Publish</ButtonLink>}>Open opportunities</SectionTitle>
+          <SectionTitle action={canEdit && <ButtonLink href={`/opportunities/new?owner=org:${org.id}`} size="sm" variant="secondary"><Plus className="size-4" aria-hidden /> {c.publish}</ButtonLink>}>{op.openOpportunities}</SectionTitle>
           {opportunities.length === 0 ? (
-            <p className="text-sm text-muted">No open opportunities right now.</p>
+            <p className="text-sm text-muted">{c.noOpenOpportunities}</p>
           ) : (
             <div className="flex flex-col gap-3">
               {opportunities.map((o) => (
@@ -110,16 +114,16 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
 
         {org.description && (
           <Panel>
-            <SectionTitle>About</SectionTitle>
+            <SectionTitle>{c.about}</SectionTitle>
             <RichText text={org.description} className="text-sm leading-relaxed text-ink-2" />
             {org.tags.length > 0 && <TagList tags={org.tags.map((t) => t.tag)} max={20} className="mt-3" />}
           </Panel>
         )}
 
         <Panel>
-          <SectionTitle action={canEdit && <ButtonLink href={`/projects/new?org=${org.id}`} size="sm" variant="secondary"><Plus className="size-4" aria-hidden /> New project</ButtonLink>}>Projects</SectionTitle>
+          <SectionTitle action={canEdit && <ButtonLink href={`/projects/new?org=${org.id}`} size="sm" variant="secondary"><Plus className="size-4" aria-hidden /> {op.newProject}</ButtonLink>}>{op.projects}</SectionTitle>
           {projects.length === 0 ? (
-            <p className="text-sm text-muted">No projects yet.</p>
+            <p className="text-sm text-muted">{op.noProjects}</p>
           ) : (
             <ul className="grid gap-3 sm:grid-cols-2">
               {projects.map((p) => (
@@ -128,7 +132,7 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
                     <EntityLogo name={p.name} imageKey={p.logoKey} kind="project" size="sm" />
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium">{p.name}</span>
-                      <span className="block text-xs text-muted">{projectStageLabels[p.stage]}{p.visibility === "PRIVATE" ? " · Private" : ""}</span>
+                      <span className="block text-xs text-muted">{projectStage[p.stage]}{p.visibility === "PRIVATE" ? ` · ${c.private}` : ""}</span>
                       <span className="mt-0.5 line-clamp-2 block text-[13px] text-ink-2">{p.summary}</span>
                     </span>
                   </Link>
@@ -140,10 +144,10 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
 
         <section aria-labelledby="org-updates" className="flex flex-col gap-3">
           <h2 id="org-updates" className="text-[15px] font-semibold">
-            Updates
+            {c.updates}
           </h2>
           {canEdit && viewer?.emailVerified && (
-            <Composer viewerUsername={viewer.username} viewerAvatar={viewer.avatarKey} viewerArt={viewer.avatarArt} identities={[{ value: `org:${org.id}`, label: org.name }, { value: "user", label: viewer.displayName }]} defaultActingAs={`org:${org.id}`} placeholder={`Post as ${org.name}…`} />
+            <Composer viewerUsername={viewer.username} viewerAvatar={viewer.avatarKey} viewerArt={viewer.avatarArt} identities={[{ value: `org:${org.id}`, label: org.name }, { value: "user", label: viewer.displayName }]} defaultActingAs={`org:${org.id}`} placeholder={fill(op.composerPlaceholder, { name: org.name })} />
           )}
           <Suspense fallback={<ListSkeleton rows={2} />}>
             <OrgPosts viewer={viewer} organizationId={org.id} />
@@ -151,9 +155,9 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
         </section>
       </div>
 
-      <aside aria-label="People and partners" className="flex flex-col gap-4">
+      <aside aria-label={op.asideLabel} className="flex flex-col gap-4">
         <Panel>
-          <SectionTitle>People</SectionTitle>
+          <SectionTitle>{op.people}</SectionTitle>
           <ul className="flex flex-col gap-2.5">
             {org.members.slice(0, 12).map((m) => {
               const name = personName(m.user);
@@ -164,7 +168,7 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
                     <PersonLink person={m.user} className="block truncate text-sm font-medium hover:underline">
                       {name}
                     </PersonLink>
-                    <p className="truncate text-xs text-muted">{m.title ? `${m.title} · ` : ""}{memberRoleLabels[m.role]}</p>
+                    <p className="truncate text-xs text-muted">{m.title ? `${m.title} · ` : ""}{memberRole[m.role]}</p>
                   </div>
                 </li>
               );
@@ -172,7 +176,7 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
           </ul>
         </Panel>
         <Panel>
-          <SectionTitle>Partners</SectionTitle>
+          <SectionTitle>{c.partners}</SectionTitle>
           <PartnerList partners={partners} />
         </Panel>
       </aside>
@@ -181,7 +185,7 @@ export default async function OrgPage({ params }: PageProps<"/o/[slug]">) {
 }
 
 async function OrgPosts({ viewer, organizationId }: { viewer: Viewer | null; organizationId: string }) {
-  const { items } = await listPostsFor(viewer, { organizationId }, { take: 10 });
-  if (items.length === 0) return <EmptyState title="No updates yet" />;
+  const [{ items }, { t }] = await Promise.all([listPostsFor(viewer, { organizationId }, { take: 10 }), getI18n()]);
+  if (items.length === 0) return <EmptyState title={t.projects.common.noUpdatesYet} />;
   return <PostList posts={items} signedIn={!!viewer} />;
 }

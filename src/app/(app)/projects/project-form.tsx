@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { enumKeys, projectCategoryLabels, projectStageLabels } from "@/lib/constants";
+import { enumKeys } from "@/lib/constants";
+import { fill } from "@/lib/i18n/text";
+import type { ProjectsMessages } from "@/lib/i18n/messages/projects";
 import { slugify } from "@/lib/slug";
 import type { ActionState } from "@/lib/action-state";
 import { ActionForm, Checkbox, Field, FormActions, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
@@ -37,20 +39,26 @@ export function ProjectForm({
   orgs,
   submitLabel,
   canChangeSlug = true,
+  t,
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   values?: ProjectFormValues | undefined;
   orgs: { id: string; name: string }[];
   submitLabel: string;
   canChangeSlug?: boolean;
+  /** Catalog strings (I18N-04): this form's, the area's common ones and the enum labels. */
+  t: Pick<ProjectsMessages, "projectForm" | "common" | "labels">;
 }) {
+  const f = t.projectForm;
+  const common = t.common;
+  const { projectCategory: categoryLabels, projectStage: stageLabels } = t.labels;
   const [slug, setSlug] = useState(values?.slug ?? "");
   const [slugTouched, setSlugTouched] = useState(!!values?.id);
   return (
     <ActionForm action={action} className="panel flex flex-col gap-5 p-5">
       {values?.id && <input type="hidden" name="projectId" value={values.id} />}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Project name" name="name">
+        <Field label={f.name} name="name">
           <Input
             name="name"
             defaultValue={values?.name}
@@ -61,7 +69,7 @@ export function ProjectForm({
             }}
           />
         </Field>
-        <Field label="Project URL" name="slug" hint={`/p/${slug || "your-project"} · also its @mention handle`}>
+        <Field label={f.url} name="slug" hint={fill(f.urlHint, { slug: slug || f.slugExample })}>
           <Input
             name="slug"
             value={slug}
@@ -74,39 +82,39 @@ export function ProjectForm({
           />
         </Field>
       </div>
-      <Field label="One-line summary" name="summary" hint="Shown on cards and search results (10–200 characters).">
+      <Field label={f.summary} name="summary" hint={f.summaryHint}>
         <Input name="summary" defaultValue={values?.summary} required maxLength={200} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Category" name="category">
+        <Field label={common.category} name="category">
           <Select name="category" defaultValue={values?.category ?? "WEB"}>
-            {enumKeys(projectCategoryLabels).map((c) => (
+            {enumKeys(categoryLabels).map((c) => (
               <option key={c} value={c}>
-                {projectCategoryLabels[c]}
+                {categoryLabels[c]}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Stage" name="stage">
+        <Field label={f.stage} name="stage">
           <Select name="stage" defaultValue={values?.stage ?? "IDEA"}>
-            {enumKeys(projectStageLabels).map((c) => (
+            {enumKeys(stageLabels).map((c) => (
               <option key={c} value={c}>
-                {projectStageLabels[c]}
+                {stageLabels[c]}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Visibility" name="visibility" hint="Private projects are hidden from search and public pages.">
+        <Field label={f.visibility} name="visibility" hint={f.visibilityHint}>
           <Select name="visibility" defaultValue={values?.visibility ?? "PUBLIC"}>
-            <option value="PUBLIC">Public</option>
-            <option value="PRIVATE">Private (team only)</option>
+            <option value="PUBLIC">{f.public}</option>
+            <option value="PRIVATE">{f.private}</option>
           </Select>
         </Field>
       </div>
       {orgs.length > 0 && (
-        <Field label="Organization" name="organizationId" optional hint="Admins of the organization will also be able to manage this project.">
+        <Field label={f.organization} name="organizationId" optional hint={f.organizationHint}>
           <Select name="organizationId" defaultValue={values?.organizationId ?? ""}>
-            <option value="">Personal project</option>
+            <option value="">{f.personal}</option>
             {orgs.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.name}
@@ -116,38 +124,38 @@ export function ProjectForm({
         </Field>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <TagInput name="tech" label="Technologies" defaultValue={values?.tech} max={20} presets={TECH_QUICK_PICKS} vocabulary={TECH_GROUPS} hint="Type to search languages, frameworks, cloud, AI, data, design tools and more, or add your own." />
-        <TagInput name="topics" label="Topics" defaultValue={values?.topics} max={15} presets={TOPIC_QUICK_PICKS} vocabulary={TOPIC_GROUPS} hint="The domain or cause: AI, Fintech, Education, Climate… Type or browse the list." />
+        <TagInput name="tech" label={common.technologies} defaultValue={values?.tech} max={20} presets={TECH_QUICK_PICKS} vocabulary={TECH_GROUPS} hint={f.techHint} />
+        <TagInput name="topics" label={common.topics} defaultValue={values?.topics} max={15} presets={TOPIC_QUICK_PICKS} vocabulary={TOPIC_GROUPS} hint={f.topicsHint} />
       </div>
-      <Field label="Description" name="description" optional>
+      <Field label={common.description} name="description" optional>
         <Textarea name="description" defaultValue={values?.description ?? ""} rows={6} maxLength={10000} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Goals" name="goals" optional>
+        <Field label={f.goals} name="goals" optional>
           <Textarea name="goals" defaultValue={values?.goals ?? ""} rows={4} maxLength={3000} />
         </Field>
-        <Field label="Current needs" name="needs" optional hint="What would help most right now? Publish concrete opportunities too.">
+        <Field label={f.needs} name="needs" optional hint={f.needsHint}>
           <Textarea name="needs" defaultValue={values?.needs ?? ""} rows={4} maxLength={3000} />
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Website" name="websiteUrl" optional>
+        <Field label={common.website} name="websiteUrl" optional>
           <Input name="websiteUrl" type="url" defaultValue={values?.websiteUrl ?? ""} placeholder="https://" />
         </Field>
-        <Field label="Repository" name="repoUrl" optional>
+        <Field label={common.repository} name="repoUrl" optional>
           <Input name="repoUrl" type="url" defaultValue={values?.repoUrl ?? ""} placeholder="https://github.com/…" />
         </Field>
       </div>
       <div className="flex flex-col gap-3">
-        <Checkbox name="isOpenSource" label="Open source" defaultChecked={values?.isOpenSource} />
-        <Checkbox name="acceptsBeginners" label="Welcomes beginners and students" description="Shown as “Beginner-friendly” and used in discovery filters." defaultChecked={values?.acceptsBeginners} />
+        <Checkbox name="isOpenSource" label={f.openSource} defaultChecked={values?.isOpenSource} />
+        <Checkbox name="acceptsBeginners" label={f.beginners} description={f.beginnersDescription} defaultChecked={values?.acceptsBeginners} />
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <ImageUpload name="logoKey" label="Logo" purpose="logo" defaultKey={values?.logoKey} />
-        <ImageUpload name="coverKey" label="Cover image" purpose="cover" shape="wide" defaultKey={values?.coverKey} />
+        <ImageUpload name="logoKey" label={common.logo} purpose="logo" defaultKey={values?.logoKey} />
+        <ImageUpload name="coverKey" label={common.coverImage} purpose="cover" shape="wide" defaultKey={values?.coverKey} />
       </div>
       <FormActions>
-        <SubmitButton pendingLabel="Saving…">{submitLabel}</SubmitButton>
+        <SubmitButton pendingLabel={common.saving}>{submitLabel}</SubmitButton>
       </FormActions>
     </ActionForm>
   );

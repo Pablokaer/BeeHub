@@ -10,8 +10,8 @@ import { canViewProject, getProjectPage } from "@/server/projects";
 import { listPostsFor } from "@/server/posts";
 import { listPublishIdentities, hasRank } from "@/server/authz";
 import type { Viewer } from "@/server/auth/types";
-import { memberRoleLabels, projectCategoryLabels, projectStageLabels } from "@/lib/constants";
-import { formatDate } from "@/lib/format";
+import { getI18n } from "@/server/i18n";
+import { fill } from "@/lib/i18n/text";
 import { mediaUrl } from "@/lib/media";
 import { safeUrl } from "@/lib/text";
 import { Avatar, EntityLogo } from "@/components/ui/avatar";
@@ -32,12 +32,14 @@ const loadProject = cache(getProjectPage);
 
 export async function generateMetadata({ params }: PageProps<"/p/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  const data = await loadProject(await getViewer(), decodeURIComponent(slug));
-  if (!data) return { title: "Project", robots: NOINDEX };
+  const [data, { t }] = await Promise.all([loadProject(await getViewer(), decodeURIComponent(slug)), getI18n()]);
+  const pp = t.projects.projectPage;
+  if (!data) return { title: pp.metaTitle, robots: NOINDEX };
   const p = data.project;
+  const { projectStage, projectCategory } = t.projects.labels;
   return entityMetadata({
     title: p.name,
-    description: excerpt(`${p.summary} · ${projectStageLabels[p.stage]} ${projectCategoryLabels[p.category]} project`),
+    description: excerpt(fill(pp.metaDescription, { summary: p.summary, stage: projectStage[p.stage], category: projectCategory[p.category] })),
     path: `/p/${encodeURIComponent(p.slug)}`,
     // Indexed only when an anonymous visitor could open it (private, archived and removed projects are
     // not), and like the sitemap (publicProjectWhere) only while its organization, if any, is active.
@@ -49,8 +51,11 @@ export async function generateMetadata({ params }: PageProps<"/p/[slug]">): Prom
 export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
   const { slug } = await params;
   const viewer = await getViewer();
-  const data = await loadProject(viewer, decodeURIComponent(slug));
+  const [data, { t, fmt }] = await Promise.all([loadProject(viewer, decodeURIComponent(slug)), getI18n()]);
   if (!data) notFound();
+  const pp = t.projects.projectPage;
+  const c = t.projects.common;
+  const { projectStage, projectCategory, memberRole } = t.projects.labels;
   const { project: p, viewerRole, opportunities, partners, followers, followStatus } = data;
   const canEdit = hasRank(viewerRole, "EDITOR");
   const identities = viewer ? await listPublishIdentities(viewer.id) : { orgs: [], projects: [] };
@@ -73,41 +78,41 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
             <div className="flex flex-wrap items-start gap-4">
               <EntityLogo name={p.name} imageKey={p.logoKey} kind="project" size="lg" />
               <div className="min-w-0 flex-1">
-                <p className="eyebrow">Project · {projectCategoryLabels[p.category]}</p>
+                <p className="eyebrow">{fill(pp.eyebrow, { category: projectCategory[p.category] })}</p>
                 <h1 id="project-name" className="flex items-center gap-2 text-2xl font-semibold">
                   {p.name}
-                  {p.visibility === "PRIVATE" && <Lock className="size-4 text-muted" aria-label="Private project" />}
+                  {p.visibility === "PRIVATE" && <Lock className="size-4 text-muted" aria-label={pp.privateProject} />}
                 </h1>
                 <p className="mt-1 text-[15px] text-ink-2">{p.summary}</p>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  <Badge tone="accent">{projectStageLabels[p.stage]}</Badge>
-                  {p.status === "ARCHIVED" && <Badge tone="warn">Archived</Badge>}
-                  {p.isOpenSource && <Badge>Open source</Badge>}
-                  {p.acceptsBeginners && <Badge>Beginner-friendly</Badge>}
-                  {opportunities.filter((o) => o.status === "OPEN").length > 0 && <Badge tone="signal">Looking for collaborators</Badge>}
+                  <Badge tone="accent">{projectStage[p.stage]}</Badge>
+                  {p.status === "ARCHIVED" && <Badge tone="warn">{c.archived}</Badge>}
+                  {p.isOpenSource && <Badge>{pp.openSource}</Badge>}
+                  {p.acceptsBeginners && <Badge>{pp.beginnerFriendly}</Badge>}
+                  {opportunities.filter((o) => o.status === "OPEN").length > 0 && <Badge tone="signal">{pp.lookingForCollaborators}</Badge>}
                 </div>
               </div>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {canEdit && (
                 <ButtonLink href={`/projects/${p.slug}/manage`} variant="secondary" size="sm">
-                  <Settings className="size-4" aria-hidden /> Manage
+                  <Settings className="size-4" aria-hidden /> {c.manage}
                 </ButtonLink>
               )}
               {viewer && !viewerRole && p.visibility === "PUBLIC" && <FollowButton kind="project" id={p.id} status={followStatus} name={p.name} />}
               {website && (
                 <a href={website} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-ink-2 hover:bg-sunken">
-                  <Globe className="size-4" aria-hidden /> Website
+                  <Globe className="size-4" aria-hidden /> {c.website}
                 </a>
               )}
               {repo && (
                 <a href={repo} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-ink-2 hover:bg-sunken">
-                  <Code2 className="size-4" aria-hidden /> Repository
+                  <Code2 className="size-4" aria-hidden /> {c.repository}
                 </a>
               )}
               <span className="ml-auto">{viewer && !viewerRole && <ReportButton targetType="PROJECT" targetId={p.id} />}</span>
             </div>
-            {viewer && !viewerRole && p.visibility === "PUBLIC" && <PartnershipRequest targetType="project" targetId={p.id} targetName={p.name} identities={partnerIdentities} />}
+            {viewer && !viewerRole && p.visibility === "PUBLIC" && <PartnershipRequest targetType="project" targetId={p.id} targetName={p.name} identities={partnerIdentities} t={{ ...t.projects.partners, cancel: c.cancel }} />}
           </div>
         </section>
 
@@ -117,15 +122,15 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
             action={
               canEdit && (
                 <ButtonLink href={`/opportunities/new?owner=project:${p.id}`} size="sm" variant="secondary">
-                  <Plus className="size-4" aria-hidden /> Publish opportunity
+                  <Plus className="size-4" aria-hidden /> {c.publishOpportunity}
                 </ButtonLink>
               )
             }
           >
-            Looking for
+            {c.lookingFor}
           </SectionTitle>
           {opportunities.length === 0 ? (
-            <p className="text-sm text-muted">{canEdit ? "Publish what your project needs: roles, partners, testers, mentors…" : "No open opportunities right now."}</p>
+            <p className="text-sm text-muted">{canEdit ? pp.emptyOpportunitiesManager : c.noOpenOpportunities}</p>
           ) : (
             <div className="flex flex-col gap-3">
               {opportunities.map((o) => (
@@ -139,19 +144,19 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
           <Panel>
             {p.description && (
               <>
-                <SectionTitle>About</SectionTitle>
+                <SectionTitle>{c.about}</SectionTitle>
                 <RichText text={p.description} className="text-sm leading-relaxed text-ink-2" />
               </>
             )}
             {p.goals && (
               <>
-                <h3 className="mb-1.5 mt-4 text-sm font-semibold">Goals</h3>
+                <h3 className="mb-1.5 mt-4 text-sm font-semibold">{pp.goals}</h3>
                 <RichText text={p.goals} className="text-sm leading-relaxed text-ink-2" />
               </>
             )}
             {p.needs && (
               <>
-                <h3 className="mb-1.5 mt-4 text-sm font-semibold">Current needs</h3>
+                <h3 className="mb-1.5 mt-4 text-sm font-semibold">{pp.currentNeeds}</h3>
                 <RichText text={p.needs} className="text-sm leading-relaxed text-ink-2" />
               </>
             )}
@@ -160,13 +165,13 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
 
         {p.images.length > 0 && (
           <Panel>
-            <SectionTitle>Gallery</SectionTitle>
+            <SectionTitle>{pp.gallery}</SectionTitle>
             <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {p.images.map((img) => (
                 <li key={img.id}>
                   <figure>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={mediaUrl(img.key) ?? undefined} alt={img.caption ?? `${p.name} screenshot`} loading="lazy" className="aspect-video w-full rounded-md border border-line object-cover" />
+                    <img src={mediaUrl(img.key) ?? undefined} alt={img.caption ?? fill(pp.screenshotAlt, { name: p.name })} loading="lazy" className="aspect-video w-full rounded-md border border-line object-cover" />
                     {img.caption && <figcaption className="mt-1 text-xs text-muted">{img.caption}</figcaption>}
                   </figure>
                 </li>
@@ -177,7 +182,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
 
         <section aria-labelledby="updates" className="flex flex-col gap-3">
           <h2 id="updates" className="text-[15px] font-semibold">
-            Updates
+            {c.updates}
           </h2>
           {canEdit && viewer?.emailVerified && (
             <Composer
@@ -185,7 +190,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
               viewerAvatar={viewer.avatarKey} viewerArt={viewer.avatarArt}
               identities={[{ value: `project:${p.id}`, label: p.name }, { value: "user", label: viewer.displayName }]}
               defaultActingAs={`project:${p.id}`}
-              placeholder={`Post an update as ${p.name}…`}
+              placeholder={fill(pp.composerPlaceholder, { name: p.name })}
             />
           )}
           <Suspense fallback={<ListSkeleton rows={2} />}>
@@ -194,9 +199,9 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
         </section>
       </div>
 
-      <aside aria-label="Team, partners and technologies" className="flex flex-col gap-4">
+      <aside aria-label={pp.asideLabel} className="flex flex-col gap-4">
         <Panel>
-          <SectionTitle>Team</SectionTitle>
+          <SectionTitle>{pp.team}</SectionTitle>
           <ul className="flex flex-col gap-2.5">
             {p.members.map((m) => {
               const name = personName(m.user);
@@ -207,7 +212,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
                     <PersonLink person={m.user} className="block truncate text-sm font-medium hover:underline">
                       {name}
                     </PersonLink>
-                    <p className="truncate text-xs text-muted">{m.title ? `${m.title} · ${memberRoleLabels[m.role]}` : memberRoleLabels[m.role]}</p>
+                    <p className="truncate text-xs text-muted">{m.title ? `${m.title} · ${memberRole[m.role]}` : memberRole[m.role]}</p>
                   </div>
                 </li>
               );
@@ -215,20 +220,20 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
           </ul>
         </Panel>
         <Panel>
-          <SectionTitle>Partners</SectionTitle>
+          <SectionTitle>{c.partners}</SectionTitle>
           <PartnerList partners={partners} />
         </Panel>
         {(tech.length > 0 || topics.length > 0) && (
           <Panel>
             {tech.length > 0 && (
               <>
-                <SectionTitle>Technologies</SectionTitle>
+                <SectionTitle>{c.technologies}</SectionTitle>
                 <TagList tags={tech} max={20} />
               </>
             )}
             {topics.length > 0 && (
               <>
-                <h3 className="mb-2 mt-4 text-sm font-semibold">Topics</h3>
+                <h3 className="mb-2 mt-4 text-sm font-semibold">{c.topics}</h3>
                 <TagList tags={topics} max={15} />
               </>
             )}
@@ -237,10 +242,10 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
         <Panel>
           <KeyValue
             items={[
-              { label: "Organization", value: p.organization && p.organization.status === "ACTIVE" ? <Link href={`/o/${p.organization.slug}`} className="link">{p.organization.name}</Link> : null },
-              { label: "Created by", value: p.createdBy && p.createdBy.status === "ACTIVE" ? <PersonLink person={p.createdBy} className={personHref(p.createdBy) ? "link" : undefined}>{personName(p.createdBy)}</PersonLink> : null },
-              { label: "Created", value: formatDate(p.createdAt) },
-              { label: "Followers", value: followers },
+              { label: pp.organization, value: p.organization && p.organization.status === "ACTIVE" ? <Link href={`/o/${p.organization.slug}`} className="link">{p.organization.name}</Link> : null },
+              { label: pp.createdBy, value: p.createdBy && p.createdBy.status === "ACTIVE" ? <PersonLink person={p.createdBy} className={personHref(p.createdBy) ? "link" : undefined}>{personName(p.createdBy)}</PersonLink> : null },
+              { label: pp.created, value: fmt.date(p.createdAt) },
+              { label: pp.followers, value: fmt.number(followers) },
             ]}
           />
         </Panel>
@@ -250,7 +255,7 @@ export default async function ProjectPage({ params }: PageProps<"/p/[slug]">) {
 }
 
 async function ProjectPosts({ viewer, projectId }: { viewer: Viewer | null; projectId: string }) {
-  const { items } = await listPostsFor(viewer, { projectId }, { take: 10 });
-  if (items.length === 0) return <EmptyState title="No updates yet">Project updates and announcements will show up here.</EmptyState>;
+  const [{ items }, { t }] = await Promise.all([listPostsFor(viewer, { projectId }, { take: 10 }), getI18n()]);
+  if (items.length === 0) return <EmptyState title={t.projects.common.noUpdatesYet}>{t.projects.projectPage.emptyUpdatesBody}</EmptyState>;
   return <PostList posts={items} signedIn={!!viewer} />;
 }

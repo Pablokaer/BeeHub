@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { ManageTabs } from "@/components/manage-tabs";
 import { Skeleton } from "@/components/ui/misc";
+import { getI18n } from "@/server/i18n";
 
 export default function ManageProjectLayout({ children, params }: LayoutProps<"/projects/[slug]/manage">) {
   return (
@@ -15,7 +16,8 @@ export default function ManageProjectLayout({ children, params }: LayoutProps<"/
 }
 
 async function Header({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
+  const [{ slug }, { t }] = await Promise.all([params, getI18n()]);
+  const m = t.projects.manage;
   const base = `/projects/${slug}/manage`;
   return (
     <>
@@ -24,15 +26,16 @@ async function Header({ params }: { params: Promise<{ slug: string }> }) {
           /p/{slug}
         </Link>
       </p>
-      <h1 className="mb-3 text-[22px] font-semibold">Manage project</h1>
+      <h1 className="mb-3 text-[22px] font-semibold">{m.projectTitle}</h1>
       <ManageTabs
         base={base}
+        label={m.tabsLabel}
         items={[
-          { href: "", label: "Details" },
-          { href: "/team", label: "Team" },
-          { href: "/partners", label: "Partners" },
-          { href: "/gallery", label: "Gallery" },
-          { href: "/settings", label: "Settings" },
+          { href: "", label: m.details },
+          { href: "/team", label: m.team },
+          { href: "/partners", label: m.partners },
+          { href: "/gallery", label: m.gallery },
+          { href: "/settings", label: m.settings },
         ]}
       />
     </>
