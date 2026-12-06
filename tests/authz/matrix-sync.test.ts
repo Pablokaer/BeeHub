@@ -16,8 +16,11 @@ describe("authorization matrix data", () => {
   it("has every row of §1–§19 with unique ids", () => {
     const ids = MATRIX.map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(238); // 214 at the baseline audit, + MOD-13..15 (#169), + EP-05 (#170), + EP-06..07 (#180), + EP-08 (#181), + EP-09 (#183), + MSG-09..10 (#175), + EP-10 (#173), + PRJ-32 (#51), + MOD-16..20 and EP-11 (#176), + BLK-05..06 (#217), + INV-08..09 (#219), + OPP-25 (#218), + AUTH-23 (#71)
-    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBe(1373);
+    // Floors, not exact counts: rows may be added freely (parallel PRs no longer collide on a number),
+    // and the toEqual check above already keeps this file in sync with the doc. Lower a floor only when
+    // a row is removed on purpose, in the same PR, with the reason in its description.
+    expect(ids.length).toBeGreaterThanOrEqual(238);
+    expect(MATRIX.reduce((n, r) => n + r.subjects.length, 0)).toBeGreaterThanOrEqual(1373);
   });
 
   it("links every referenced finding to a tracking issue", () => {
