@@ -2,8 +2,11 @@ import Link from "next/link";
 import { Briefcase } from "lucide-react";
 import { PixelIcon } from "./colmeia/pixel-icon";
 import type { HydratedPost, PostCore } from "@/server/posts";
-import { collaborationLabels, postTypeLabels, workModeLabels } from "@/lib/constants";
-import { timeAgo } from "@/lib/format";
+import { collaborationLabels, workModeLabels } from "@/lib/constants";
+import type { Formatter } from "@/lib/format";
+import type { Messages } from "@/lib/i18n/messages/en";
+import { fill, rich } from "@/lib/i18n/text";
+import { getI18n } from "@/server/i18n";
 import { mediaUrl } from "@/lib/media";
 import { safeUrl } from "@/lib/text";
 import { Avatar, EntityLogo } from "./ui/avatar";
@@ -16,8 +19,10 @@ import { personHref, personName } from "@/lib/people";
 
 const typeTone = (t: PostCore["type"]) => (t === "HELP_REQUEST" ? "warn" : t === "LAUNCH" || t === "ACHIEVEMENT" ? "success" : "accent");
 
+type Text = Messages["feed"];
+
 /** Author hierarchy: who, then (compact) what kind of post, when, and why it is in your feed. */
-function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | "md"; context?: string | null | undefined }) {
+function Byline({ post, t, fmt, size = "md", context }: { post: PostCore; t: Text; fmt: Formatter; size?: "sm" | "md"; context?: string | null | undefined }) {
   const authorName = personName(post.author);
   // An org or project post whose author deleted their account is shown as the entity's alone.
   const anonymous = post.author.status === "DELETED";
@@ -38,16 +43,19 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
           <MaybeLink href={href} className="truncate text-[15px] leading-6 font-bold hover:underline">
             {entity?.name ?? authorName}
           </MaybeLink>
-          {post.type !== "TEXT" && post.type !== "OPPORTUNITY" && <Badge tone={typeTone(post.type)}>{postTypeLabels[post.type]}</Badge>}
+          {post.type !== "TEXT" && post.type !== "OPPORTUNITY" && <Badge tone={typeTone(post.type)}>{t.postTypes[post.type]}</Badge>}
         </span>
         <p className="text-xs text-muted [overflow-wrap:break-word]">
           {entity ? (
             !anonymous && (
               <>
-                by{" "}
-                <PersonLink person={post.author} className="link-subtle">
-                  {authorName}
-                </PersonLink>
+                {rich(t.post.by, {
+                  name: (
+                    <PersonLink person={post.author} className="link-subtle">
+                      {authorName}
+                    </PersonLink>
+                  ),
+                })}
               </>
             )
           ) : (
@@ -55,7 +63,7 @@ function Byline({ post, size = "md", context }: { post: PostCore; size?: "sm" | 
           )}
           {!(entity && anonymous) && " · "}
           <Link href={`/posts/${post.id}`} className="link-subtle">
-            <time dateTime={post.createdAt.toISOString()}>{timeAgo(post.createdAt)}</time>
+            <time dateTime={post.createdAt.toISOString()}>{fmt.timeAgo(post.createdAt)}</time>
           </Link>
           {context && <> · {context}</>}
         </p>
@@ -78,7 +86,7 @@ function Images({ images }: { images: { key: string; alt: string | null }[] }) {
   );
 }
 
-function Content({ post }: { post: PostCore }) {
+function Content({ post, t }: { post: PostCore; t: Text }) {
   const link = safeUrl(post.linkUrl);
   return (
     <>
@@ -93,13 +101,13 @@ function Content({ post }: { post: PostCore }) {
       {post.opportunity && (
         <Link href={`/opportunities/${post.opportunity.id}`} className="cm-frame mt-3 block p-3 [--cm-panel-bg:var(--c-sunken)] hover:[--cm-panel-bg:var(--c-accent-soft)]">
           <p className="flex items-center gap-1.5 text-xs font-bold text-accent">
-            <Briefcase className="size-3.5" aria-hidden /> Looking for
+            <Briefcase className="size-3.5" aria-hidden /> {t.post.lookingFor}
           </p>
           <p className="mt-0.5 font-semibold text-ink">{post.opportunity.title}</p>
           <p className="text-xs text-muted">
             {collaborationLabels[post.opportunity.collaborationType]} · {workModeLabels[post.opportunity.workMode]}
-            {post.opportunity.isPaid ? " · Paid" : ""}
-            {post.opportunity.status !== "OPEN" ? " · No longer open" : ""}
+            {post.opportunity.isPaid ? ` · ${t.post.paid}` : ""}
+            {post.opportunity.status !== "OPEN" ? ` · ${t.post.notOpen}` : ""}
           </p>
           {post.opportunity.tags.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1">
@@ -117,15 +125,18 @@ function Content({ post }: { post: PostCore }) {
 }
 
 /** "Post by <author>", or by the organization or project alone when its author deleted their account. */
-function postLabel(post: PostCore) {
+function postLabel(post: PostCore, t: Text) {
   if (post.author.status === "DELETED") {
     const entityName = post.project?.name ?? post.organization?.name;
-    if (entityName) return `Post by ${entityName}`;
+    if (entityName) return fill(t.post.label, { name: entityName });
   }
-  return `Post by ${personName(post.author)}`;
+  return fill(t.post.label, { name: personName(post.author) });
 }
 
-export function PostCard({ post, signedIn, reason, standalone, className }: { post: HydratedPost; signedIn: boolean; reason?: string | null; standalone?: boolean; className?: string }) {
+/** Reads the request's locale, so it renders inside the page's Suspense boundary (every page using it has one). */
+export async function PostCard({ post, signedIn, reason, standalone, className }: { post: HydratedPost; signedIn: boolean; reason?: string | null; standalone?: boolean; className?: string }) {
+  const { t: messages, fmt, locale } = await getI18n();
+  const t = messages.feed;
   const isPlainShare = !!post.repostOf && !post.body && post.images.length === 0;
   const main: PostCore = isPlainShare && post.repostOf ? post.repostOf : post;
   // A share made as an org or project whose author deleted their account is credited to the entity.
@@ -136,32 +147,37 @@ export function PostCard({ post, signedIn, reason, standalone, className }: { po
   // Interactions on a plain share apply to the original post.
   const target = isPlainShare && post.repostOf ? { ...post.repostOf, liked: post.repostLiked, saved: post.repostSaved } : post;
   return (
-    <article className={cn("panel cm-post", className)} aria-label={postLabel(main)}>
+    <article className={cn("panel cm-post", className)} aria-label={postLabel(main, t)}>
       {isPlainShare && (
         <p className="mb-1.5 flex items-center gap-1.5 text-xs text-muted">
           <PixelIcon name="share" size={14} />
-          <MaybeLink href={sharerEntity?.href ?? personHref(post.author)} className="link-subtle font-semibold text-ink-2">
-            {sharer}
-          </MaybeLink>{" "}
-          shared this
+          <span>
+            {rich(t.post.sharedThis, {
+              name: (
+                <MaybeLink href={sharerEntity?.href ?? personHref(post.author)} className="link-subtle font-semibold text-ink-2">
+                  {sharer}
+                </MaybeLink>
+              ),
+            })}
+          </span>
         </p>
       )}
       <div className="flex items-start justify-between gap-2">
-        <Byline post={main} context={isPlainShare ? null : reason} />
-        <PostMenu postId={post.id} canDelete={post.canDelete} signedIn={signedIn} redirectAfterDelete={standalone} />
+        <Byline post={main} t={t} fmt={fmt} context={isPlainShare ? null : reason} />
+        <PostMenu postId={post.id} canDelete={post.canDelete} signedIn={signedIn} redirectAfterDelete={standalone} t={t.actions} />
       </div>
       {isPlainShare && post.repostUnavailable ? (
-        <p className="mt-3 border border-dashed border-line-strong p-3 text-sm text-muted">This post is no longer available.</p>
+        <p className="mt-3 border border-dashed border-line-strong p-3 text-sm text-muted">{t.post.unavailable}</p>
       ) : (
-        <Content post={main} />
+        <Content post={main} t={t} />
       )}
       {!isPlainShare && post.repostOf && (
         <div className="mt-3 border border-line-strong bg-sunken p-3">
-          <Byline post={post.repostOf} size="sm" />
-          <Content post={post.repostOf} />
+          <Byline post={post.repostOf} t={t} fmt={fmt} size="sm" />
+          <Content post={post.repostOf} t={t} />
         </div>
       )}
-      {!isPlainShare && post.repostUnavailable && <p className="mt-3 border border-dashed border-line-strong p-3 text-sm text-muted">The shared post is no longer available.</p>}
+      {!isPlainShare && post.repostUnavailable && <p className="mt-3 border border-dashed border-line-strong p-3 text-sm text-muted">{t.post.sharedUnavailable}</p>}
       <div className="mt-2 border-t border-line pt-1">
         <PostActions
           postId={target.id}
@@ -174,10 +190,12 @@ export function PostCard({ post, signedIn, reason, standalone, className }: { po
           signedIn={signedIn}
           commentsHref={`/posts/${target.id}#comments`}
           standalone={standalone}
+          t={{ actions: t.actions, comments: t.comments }}
+          locale={locale}
           quotePreview={
             <>
-              <Byline post={main} size="sm" />
-              <Content post={main} />
+              <Byline post={main} t={t} fmt={fmt} size="sm" />
+              <Content post={main} t={t} />
             </>
           }
         />

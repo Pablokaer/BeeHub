@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, startTransition, useActionState, useCallback, useContext, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
+import { createContext, startTransition, Suspense, useActionState, useCallback, useContext, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import type { ActionState } from "@/lib/action-state";
@@ -8,6 +8,7 @@ import { buttonClass, type ButtonSize, type ButtonVariant } from "./button";
 import { cn } from "./cn";
 import { clearSwapFocus, markSwapFocus, releaseSwapFocus } from "./swap-focus";
 import { useToast } from "./toast";
+import { useUiMessages } from "@/components/i18n/use-ui";
 
 type Action = (prev: ActionState, formData: FormData) => Promise<ActionState>;
 
@@ -131,6 +132,12 @@ export function FormAlert({ kind, children, focusable }: { kind: "error" | "succ
   );
 }
 
+/** "(optional)" in the request's language; it reads the locale, so Field wraps it in its own boundary. */
+function OptionalMark() {
+  const ui = useUiMessages();
+  return <span className="ml-1 font-normal text-muted">{ui.optional}</span>;
+}
+
 const FieldIdContext = createContext<{ id: string; name?: string | undefined; describedBy?: string | undefined } | null>(null);
 
 export function Field({
@@ -157,7 +164,11 @@ export function Field({
       <div className={cn("flex flex-col gap-1.5", className)}>
         <label htmlFor={id} className="text-[13px] font-medium text-ink-2">
           {label}
-          {optional && <span className="ml-1 font-normal text-muted">(optional)</span>}
+          {optional && (
+            <Suspense fallback={null}>
+              <OptionalMark />
+            </Suspense>
+          )}
         </label>
         {children}
         {hint && !error && (
