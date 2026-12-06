@@ -237,6 +237,9 @@ export async function suggestPeople(userId: string, take = 6) {
     .slice(0, take)
     .map(({ user, s }) => ({
       user,
+      /** Counts behind `reason`, for pages that word it in the viewer's language. */
+      mutual: s.mutual,
+      shared: s.shared,
       reason: s.mutual > 0 ? `${s.mutual} mutual connection${s.mutual === 1 ? "" : "s"}` : `${s.shared} shared skill${s.shared === 1 ? "" : "s"} or interest${s.shared === 1 ? "" : "s"}`,
     }));
 }

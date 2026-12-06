@@ -8,20 +8,18 @@ import { UPLOAD_ACCEPT, useImageUpload } from "@/components/ui/image-upload";
 import { isPixelPortraitKey } from "@/lib/media";
 import { cn } from "@/components/ui/cn";
 import { at } from "@/lib/invariant";
+import { rich } from "@/lib/i18n/text";
+import type { Messages } from "@/lib/i18n/messages/en";
 
 type Choice = { key: string | null; art: string | null };
-
-const COPY: Record<ArtKind, { label: string; noun: string; empty: string }> = {
-  avatar: { label: "Profile picture", noun: "portrait", empty: "No picture: a Colmeia portrait is shown." },
-  cover: { label: "Cover", noun: "cover", empty: "No cover: the honeycomb pattern is shown." },
-};
+type T = Messages["profiles"]["edit"]["image"];
 
 /**
  * Profile picture or cover: pick a Colmeia illustration, upload your own image, or remove it.
  * The choice lives in hidden inputs and is saved only with the profile form. The picker dialog
  * keeps the previous selection when cancelled, and focus returns to the button that opened it.
  */
-export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed: string; initial: Choice }) {
+export function ProfileImageField({ kind, seed, initial, t }: { kind: ArtKind; seed: string; initial: Choice; t: T }) {
   const [choice, setChoice] = useState<Choice>(initial);
   const [pending, setPending] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -31,7 +29,7 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
   const { upload, busy } = useImageUpload(kind, (key) => setChoice({ key, art: null }));
   const id = useId();
   const catalog = kind === "avatar" ? SELECTABLE_AVATAR_ART : SELECTABLE_COVER_ART;
-  const copy = COPY[kind];
+  const copy = t[kind];
   const art = findArt(kind, choice.art);
 
   const openPicker = () => {
@@ -46,13 +44,11 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
   };
 
   const summary = art && isCustomArt(art.id) ? (
-    "Your custom avatar."
+    t.customAvatar
   ) : art ? (
-    <>
-      Illustration: <span lang={ART_LANG}>{art.label}</span>
-    </>
+    <>{rich(t.illustration, { name: <span lang={ART_LANG}>{art.label}</span> })}</>
   ) : choice.key ? (
-    kind === "avatar" && isPixelPortraitKey(choice.key) ? "Your photo, as a pixel portrait." : "Your uploaded photo."
+    kind === "avatar" && isPixelPortraitKey(choice.key) ? t.pixelPhoto : t.uploadedPhoto
   ) : (
     copy.empty
   );
@@ -76,26 +72,26 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
         <div className="flex flex-col gap-2" aria-hidden>
           <div>
             <ProfileCover imageKey={choice.key} art={choice.art} seed={seed} className="aspect-[15/4] w-full" />
-            <p className="mt-1 text-[11px] text-muted">Profile page</p>
+            <p className="mt-1 text-[11px] text-muted">{t.profilePage}</p>
           </div>
           <div className="w-[min(100%,260px)]">
             <ProfileCover imageKey={choice.key} art={choice.art} seed={seed} className="aspect-[16/5] w-full" />
-            <p className="mt-1 text-[11px] text-muted">Profile card</p>
+            <p className="mt-1 text-[11px] text-muted">{t.profileCard}</p>
           </div>
         </div>
       )}
 
       <p id={`${id}-status`} ref={status} className="text-[13px] text-ink-2" aria-live="polite">
-        {busy ? "Uploading…" : summary}
+        {busy ? t.uploading : summary}
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
         <button ref={trigger} type="button" className="cm-wax inline-flex h-10 items-center gap-1.5 px-3 text-[13px] font-semibold" aria-haspopup="dialog" onClick={openPicker}>
-          <Palette className="size-4" aria-hidden /> Choose illustration
+          <Palette className="size-4" aria-hidden /> {t.chooseIllustration}
         </button>
         <label className="cm-wax inline-flex h-10 cursor-pointer items-center gap-1.5 px-3 text-[13px] font-semibold focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus">
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ImagePlus className="size-4" aria-hidden />}
-          {kind === "avatar" ? (choice.key ? "Replace photo" : "Upload photo") : choice.key ? "Replace upload" : "Upload image"}
+          {kind === "avatar" ? (choice.key ? t.replacePhoto : t.uploadPhoto) : choice.key ? t.replaceUpload : t.uploadImage}
           <input
             ref={fileInput}
             type="file"
@@ -111,12 +107,12 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
         </label>
         {(choice.key || choice.art) && (
           <button type="button" onClick={() => setChoice({ key: null, art: null })} className="inline-flex h-10 items-center gap-1 px-2 text-[13px] font-semibold text-muted hover:bg-sunken hover:text-danger">
-            <Trash2 className="size-3.5" aria-hidden /> Remove
+            <Trash2 className="size-3.5" aria-hidden /> {t.remove}
           </button>
         )}
       </div>
       <p className="text-xs text-muted">
-        Uploads: JPEG, PNG, WebP or GIF, up to 5 MB. Metadata is removed. Changes apply when you save the profile.
+        {t.uploadsHint}
       </p>
 
       <input type="hidden" name={`${kind}Key`} value={choice.key ?? ""} />
@@ -136,8 +132,8 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
         }}
       >
         <div className="cm-dialog-head">
-          <h2 id={`${id}-title`}>Choose a {copy.noun}</h2>
-          <button type="button" onClick={closePicker} aria-label="Cancel and close" className="grid size-11 place-items-center hover:bg-sunken">
+          <h2 id={`${id}-title`}>{copy.choose}</h2>
+          <button type="button" onClick={closePicker} aria-label={t.cancelClose} className="grid size-11 place-items-center hover:bg-sunken">
             <X className="size-5" aria-hidden />
           </button>
         </div>
@@ -149,7 +145,7 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
               <ProfileCover art={pending} seed={seed} className="aspect-[15/4] w-full" />
             )}
           </div>
-          <div role="radiogroup" aria-label={`${copy.noun.charAt(0).toUpperCase()}${copy.noun.slice(1)} illustrations`} className={cn("grid gap-2", kind === "avatar" ? "grid-cols-[repeat(auto-fill,minmax(110px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(180px,1fr))]")}>
+          <div role="radiogroup" aria-label={copy.illustrations} className={cn("grid gap-2", kind === "avatar" ? "grid-cols-[repeat(auto-fill,minmax(110px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(180px,1fr))]")}>
             {catalog.map((a) => {
               const checked = pending === a.id;
               return (
@@ -172,10 +168,10 @@ export function ProfileImageField({ kind, seed, initial }: { kind: ArtKind; seed
           )}
           <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
             <button type="button" onClick={closePicker} className="cm-wax inline-flex h-11 items-center px-4 text-sm font-semibold">
-              Cancel
+              {t.cancel}
             </button>
             <button type="button" onClick={applyPicker} disabled={!pending} className="cm-gold inline-flex h-11 items-center px-5 text-sm">
-              Use this {copy.noun}
+              {copy.use}
             </button>
           </div>
         </div>

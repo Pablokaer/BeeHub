@@ -11,6 +11,10 @@ import { publishNewMessage } from "./realtime/message-hub";
 import type { MessageCursor } from "@/lib/message-cursor";
 import type { Actor } from "./auth/types";
 import type { UserStatus } from "@/generated/prisma/enums";
+import { profilesEn } from "@/lib/i18n/messages/profiles";
+
+/** English; the actions translate it (src/server/profiles-i18n.ts). */
+const E = profilesEn.server.errors;
 
 /** The NEW_MESSAGE notification text: who wrote, never what (see sendMessage). */
 export const messageNotificationText = (senderName: string | null | undefined) => `${senderName ?? "Someone"} sent you a message`;
@@ -63,17 +67,17 @@ export type MessagePermissionResult = { allowed: true } | { allowed: false; reas
  * Existing conversations stay open unless someone blocks.
  */
 export async function canMessage(senderId: string, recipientId: string): Promise<MessagePermissionResult> {
-  if (senderId === recipientId) return { allowed: false, reason: "You can't message yourself." };
+  if (senderId === recipientId) return { allowed: false, reason: E.messageSelf };
   const recipient = await db.user.findUnique({ where: { id: recipientId }, select: { status: true, profile: { select: { messagePermission: true } } } });
-  if (!recipient || recipient.status !== "ACTIVE") return { allowed: false, reason: "This member is not available." };
-  if (await isBlockedEitherWay(senderId, recipientId)) return { allowed: false, reason: "You can't message this member." };
+  if (!recipient || recipient.status !== "ACTIVE") return { allowed: false, reason: E.memberUnavailable };
+  if (await isBlockedEitherWay(senderId, recipientId)) return { allowed: false, reason: E.cantMessage };
   const existing = await db.conversation.findUnique({ where: { pairKey: conversationKey(senderId, recipientId) }, select: { id: true } });
   if (existing) return { allowed: true };
   if (recipient.profile?.messagePermission !== "CONNECTIONS") return { allowed: true };
   if (await areConnected(senderId, recipientId)) return { allowed: true };
   if (await haveApplicationRelation(senderId, recipientId)) return { allowed: true };
   if (await shareTeam(senderId, recipientId)) return { allowed: true };
-  return { allowed: false, reason: "This member only accepts messages from their connections." };
+  return { allowed: false, reason: E.connectionsOnly };
 }
 
 export async function startConversation(actor: Actor, recipientId: string) {
@@ -107,7 +111,7 @@ async function participantOrThrow(actor: Actor, conversationId: string) {
       },
     },
   });
-  if (!conv || !conv.participants.some((p) => p.userId === actor.id)) throw new NotFoundError("Conversation not found.");
+  if (!conv || !conv.participants.some((p) => p.userId === actor.id)) throw new NotFoundError(E.conversationNotFound);
   // Missing when the other member deleted their account.
   const other = conv.participants.find((p) => p.userId !== actor.id) ?? null;
   return { conv, other };
@@ -115,9 +119,9 @@ async function participantOrThrow(actor: Actor, conversationId: string) {
 
 export async function sendMessage(actor: Actor, conversationId: string, body: string) {
   const { other } = await participantOrThrow(actor, conversationId);
-  if (!other || other.user.status === "DELETED") throw new ValidationError("This account has been deleted.");
-  if (other.user.status !== "ACTIVE") throw new ValidationError("This member is no longer available.");
-  if (await isBlockedEitherWay(actor.id, other.userId)) throw new ForbiddenError("You can't message this member.");
+  if (!other || other.user.status === "DELETED") throw new ValidationError(E.accountDeleted);
+  if (other.user.status !== "ACTIVE") throw new ValidationError(E.memberGone);
+  if (await isBlockedEitherWay(actor.id, other.userId)) throw new ForbiddenError(E.cantMessage);
   await rateLimit("message", actor.id);
   const trust = await accountTrust(actor);
   const signals = contentSignals(body);
@@ -215,7 +219,7 @@ export async function getConversation(actor: Actor, conversationId: string, opts
  */
 export async function blockConversationMember(actor: Actor, conversationId: string) {
   const { other } = await participantOrThrow(actor, conversationId);
-  if (!other || other.user.status === "DELETED") throw new ValidationError("This account has been deleted.");
+  if (!other || other.user.status === "DELETED") throw new ValidationError(E.accountDeleted);
   await blockUser(actor, other.userId);
 }
 

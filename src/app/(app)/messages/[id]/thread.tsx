@@ -8,10 +8,13 @@ import { ReportButton } from "@/components/report-dialog";
 import { cn } from "@/components/ui/cn";
 import { backoffDelay } from "@/lib/backoff";
 import { compareMessages, encodeMessageCursor } from "@/lib/message-cursor";
+import { fill } from "@/lib/i18n/text";
+import type { Locale } from "@/lib/i18n/locales";
+import type { Messages } from "@/lib/i18n/messages/en";
 
 type Msg = { id: string; body: string; senderId: string; createdAt: string };
 
-const formatTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const formatTime = (iso: string, locale: Locale) => new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 
 /**
  * Conversation view: renders server messages and receives new ones over server-sent events
@@ -19,7 +22,7 @@ const formatTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour:
  * exponential backoff and jitter (4 s up to 60 s), then tries the stream again. Hidden tabs
  * hold no connection; the server marks the conversation read once per delivered batch.
  */
-export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt, closedNotice }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null; closedNotice?: string | undefined }) {
+export function Thread({ conversationId, viewerId, initial, canSend, otherName, otherLastReadAt, closedNotice, t, locale }: { conversationId: string; viewerId: string; initial: Msg[]; canSend: boolean; otherName: string; otherLastReadAt: string | null; closedNotice?: string | undefined; t: Messages["profiles"]["messages"]; locale: Locale }) {
   const [received, setReceived] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -120,9 +123,9 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-1 flex-col overflow-y-auto p-4">
-        {messages.length === 0 && <p className="m-auto text-sm text-muted">Introduce yourself and why you&apos;re reaching out.</p>}
+        {messages.length === 0 && <p className="m-auto text-sm text-muted">{t.intro}</p>}
         {/* A polite log: screen readers announce new messages only, not the whole thread or the "Seen" receipt. */}
-        <div role="log" aria-relevant="additions" aria-label={`Messages with ${otherName}`}>
+        <div role="log" aria-relevant="additions" aria-label={fill(t.log, { name: otherName })}>
           <ol className="flex flex-col gap-2">
             {messages.map((m) => {
               const mine = m.senderId === viewerId;
@@ -131,7 +134,7 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
                   <div className={cn("max-w-[80%] rounded-2xl px-3.5 py-2 text-sm", mine ? "rounded-br-sm bg-accent text-accent-ink [&_a]:text-accent-ink [&_a]:underline" : "rounded-bl-sm bg-sunken text-ink")}>
                     <RichText text={m.body} />
                     <time dateTime={m.createdAt} className={cn("mt-0.5 block text-right text-[10.5px]", mine ? "text-accent-ink" : "text-muted")}>
-                      {formatTime(m.createdAt)}
+                      {formatTime(m.createdAt, locale)}
                     </time>
                   </div>
                   {/* Received messages only: the sender can't report their own. Stays available after a block. */}
@@ -140,7 +143,7 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
                       targetType="MESSAGE"
                       targetId={m.id}
                       label=""
-                      ariaLabel={`Report message from ${otherName} sent at ${formatTime(m.createdAt)}`}
+                      ariaLabel={fill(t.reportMessage, { name: otherName, time: formatTime(m.createdAt, locale) })}
                       className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-danger"
                     />
                   )}
@@ -149,14 +152,14 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
             })}
           </ol>
         </div>
-        {seen && <p className="mt-2 text-right text-[11px] text-muted">Seen</p>}
+        {seen && <p className="mt-2 text-right text-[11px] text-muted">{t.seen}</p>}
         <div ref={bottom} />
       </div>
       {canSend ? (
         <ActionForm action={sendMessageAction} resetOnSuccess successToast={false} onSuccess={onSent} className="flex items-end gap-2 border-t border-line p-3">
           <input type="hidden" name="conversationId" value={conversationId} />
           <label htmlFor="msg-body" className="sr-only">
-            Message
+            {t.messageLabel}
           </label>
           <textarea
             id="msg-body"
@@ -171,13 +174,13 @@ export function Thread({ conversationId, viewerId, initial, canSend, otherName, 
               }
             }}
             maxLength={4000}
-            placeholder="Write a message… (Enter to send, Shift+Enter for a new line)"
+            placeholder={t.placeholder}
             className="max-h-40 min-h-9 flex-1 resize-y rounded-md border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent"
           />
-          <SubmitButton disabled={!draft.trim()}>Send</SubmitButton>
+          <SubmitButton disabled={!draft.trim()}>{t.send}</SubmitButton>
         </ActionForm>
       ) : (
-        <p className="border-t border-line p-3 text-center text-[13px] text-muted">{closedNotice ?? "You can't reply to this conversation."}</p>
+        <p className="border-t border-line p-3 text-center text-[13px] text-muted">{closedNotice ?? t.cantReply}</p>
       )}
     </div>
   );

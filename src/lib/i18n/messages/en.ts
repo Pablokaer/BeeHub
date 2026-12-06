@@ -1,6 +1,7 @@
 import type { NotificationType } from "@/generated/prisma/enums";
 import type { PluralForms } from "@/lib/format";
 import { errorMessages } from "./errors";
+import { profilesEn } from "./profiles";
 
 /** Plural forms of a phrase (see formatterFor().count in src/lib/format.ts). */
 export const forms = (f: PluralForms): PluralForms => f;
@@ -382,6 +383,7 @@ export const en = {
       delete: "Delete my account",
     },
   },
+  profiles: profilesEn,
 };
 
 export type Messages = typeof en;

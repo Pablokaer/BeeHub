@@ -1,5 +1,6 @@
 import { forms, type Messages } from "./en";
 import { errorMessages } from "./errors";
+import { profilesPtBR } from "./profiles";
 
 /** Brazilian Portuguese catalog. Same keys as en.ts (the `Messages` type enforces it). */
 export const ptBR: Messages = {
@@ -367,4 +368,5 @@ export const ptBR: Messages = {
       delete: "Excluir minha conta",
     },
   },
+  profiles: profilesPtBR,
 };
