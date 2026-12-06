@@ -1,3 +1,5 @@
+import type { NotificationText } from "../notification-text";
+
 /**
  * Payload of every background job type. Adding a job type means adding its payload here and its
  * handler in ./registry.ts (the registry's type makes the second step mandatory).
@@ -19,7 +21,8 @@ export type JobPayloads = {
     actorId: string;
     targets: { kind: "user" | "org" | "project"; id: string }[];
     href: string;
-    text: string;
+    /** Rendered in each recipient's language; a plain string comes from a job queued before I18N-02. */
+    text: string | NotificationText;
   };
   /** OPPORTUNITY_MATCH notifications for the best-matching members of a newly published opportunity. */
   "notify-matching-members": { opportunityId: string; actorId: string };

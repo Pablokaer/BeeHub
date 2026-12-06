@@ -1,6 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { fill } from "@/lib/i18n/text";
+import { uiMessages } from "@/lib/i18n/messages/ui";
+import { getLocale } from "@/server/i18n";
 import { cn } from "./cn";
 
 export function Badge({ children, tone = "neutral", className }: { children: ReactNode; tone?: "neutral" | "accent" | "signal" | "success" | "danger" | "warn"; className?: string }) {
@@ -125,10 +128,12 @@ const pagerLink = "inline-flex h-8 items-center gap-1 rounded-md border border-l
  * "Next" link carries the opaque cursor and "First page" drops it; the browser's back button
  * returns to earlier pages. Page-number listings (no `nextCursor`) keep Previous/Next with `page`.
  * There is no page count: `hasMore` says whether a next page exists. Plain links, so paging
- * works without JavaScript.
+ * works without JavaScript. Reads the request's locale for its labels (callers render it inside a
+ * `<Suspense>` boundary, as every listing page does).
  */
-export function Pagination({ page, hasMore, nextCursor, baseHref, params }: { page: number; hasMore: boolean; nextCursor?: string | null | undefined; baseHref: string; params: Record<string, string | string[] | undefined> }) {
+export async function Pagination({ page, hasMore, nextCursor, baseHref, params }: { page: number; hasMore: boolean; nextCursor?: string | null | undefined; baseHref: string; params: Record<string, string | string[] | undefined> }) {
   if (page <= 1 && !hasMore) return null;
+  const t = uiMessages[await getLocale()].pagination;
   const keyset = nextCursor !== undefined;
   const href = (set: { page?: number; cursor?: string }) => {
     const sp = new URLSearchParams();
@@ -143,26 +148,26 @@ export function Pagination({ page, hasMore, nextCursor, baseHref, params }: { pa
   };
   const nextHref = keyset ? (nextCursor ? href({ cursor: nextCursor }) : null) : hasMore ? href({ page: page + 1 }) : null;
   return (
-    <nav aria-label="Pagination" className="mt-6 flex items-center justify-between gap-2 text-sm">
+    <nav aria-label={t.label} className="mt-6 flex items-center justify-between gap-2 text-sm">
       {page > 1 ? (
         keyset ? (
           <Link href={href({})} className={pagerLink} rel="first">
-            <ChevronLeft className="size-4" aria-hidden /> First page
+            <ChevronLeft className="size-4" aria-hidden /> {t.first}
           </Link>
         ) : (
           <Link href={href({ page: page - 1 })} className={pagerLink} rel="prev">
-            <ChevronLeft className="size-4" aria-hidden /> Previous
+            <ChevronLeft className="size-4" aria-hidden /> {t.previous}
           </Link>
         )
       ) : (
         <span />
       )}
       <span className="font-mono text-xs text-muted" aria-current="page">
-        Page {page}
+        {fill(t.page, { page })}
       </span>
       {nextHref ? (
         <Link href={nextHref} className={pagerLink} rel="next">
-          Next <ChevronRight className="size-4" aria-hidden />
+          {t.next} <ChevronRight className="size-4" aria-hidden />
         </Link>
       ) : (
         <span />

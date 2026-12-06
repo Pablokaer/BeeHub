@@ -3,6 +3,7 @@
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import { CheckCircle2, Info, TriangleAlert, X } from "lucide-react";
+import { useUiMessages } from "@/components/i18n/use-ui";
 import { cn } from "./cn";
 
 type ToastKind = "success" | "error" | "info";
@@ -54,9 +55,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           >
             {t.kind === "error" ? <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> : t.kind === "info" ? <Info className="mt-0.5 size-4 shrink-0" aria-hidden /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />}
             <span className="flex-1">{t.message}</span>
-            <button type="button" aria-label="Dismiss" className="opacity-70 hover:opacity-100" onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}>
-              <X className="size-4" />
-            </button>
+            <Suspense fallback={null}>
+              <DismissButton onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))} />
+            </Suspense>
           </div>
         ))}
       </div>
@@ -72,4 +73,14 @@ function FlashReader({ push }: { push: (message: string, kind?: ToastKind) => vo
     if (f) push(f.message, f.kind);
   }, [pathname, push]);
   return null;
+}
+
+/** Reads the locale (which can suspend), so it stays out of the provider that wraps every page. */
+function DismissButton({ onClick }: { onClick: () => void }) {
+  const ui = useUiMessages();
+  return (
+    <button type="button" aria-label={ui.dismiss} className="opacity-70 hover:opacity-100" onClick={onClick}>
+      <X className="size-4" />
+    </button>
+  );
 }

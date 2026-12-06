@@ -175,7 +175,7 @@ export async function notifyMatchingMembers(opportunityId: string, actorId: stri
       type: "OPPORTUNITY_MATCH",
       actorId,
       href,
-      text: `New opportunity that fits your skills: ${opp.title}${owner ? ` (${owner})` : ""}.`,
+      text: owner ? { key: "opportunityMatchOwner", values: { title: opp.title, owner } } : { key: "opportunityMatch", values: { title: opp.title } },
     });
     sent++;
   }

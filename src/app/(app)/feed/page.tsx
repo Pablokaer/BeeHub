@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Newspaper } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
-import { getFeed, type FeedMode } from "@/server/feed";
+import { feedReasonText, getFeed, type FeedMode } from "@/server/feed";
+import { getI18n } from "@/server/i18n";
+import { fill } from "@/lib/i18n/text";
 import { listPublishIdentities } from "@/server/authz";
 import { Comb, StreamTitle } from "@/components/colmeia/blocks";
 import { GrowingProjects, SponsoredProjects } from "@/components/project-highlights";
@@ -12,14 +14,18 @@ import { PeopleYouMayKnow, ProfileSummary, RecommendedOpportunities, TrendingTag
 import { EmptyState, ListSkeleton, Skeleton, Tabs } from "@/components/ui/misc";
 import { ButtonLink } from "@/components/ui/button";
 
-export const metadata: Metadata = { title: "Home" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.feed.page.title };
+}
 
 export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   const sp = await searchParams;
   const viewer = await requireViewerPage("/feed");
   const mode: FeedMode = sp.mode === "latest" ? "latest" : "for-you";
   const cursor = typeof sp.cursor === "string" ? sp.cursor : undefined;
-  const identities = await listPublishIdentities(viewer.id);
+  const [identities, { t: messages }] = await Promise.all([listPublishIdentities(viewer.id), getI18n()]);
+  const t = messages.feed.page;
   const options = [
     { value: "user", label: viewer.displayName },
     ...identities.projects.map((p) => ({ value: `project:${p.id}`, label: p.name })),
@@ -29,30 +35,30 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   return (
     <div className="cm-columns">
       <div className="flex min-w-0 flex-col gap-2.5">
-        <StreamTitle title="Hive feed" />
+        <StreamTitle title={t.heading} />
         {viewer.emailVerified ? (
           <Composer
             viewerUsername={viewer.username}
             viewerAvatar={viewer.avatarKey}
             viewerArt={viewer.avatarArt}
             identities={options}
-            placeholder={`What are you building, ${viewer.displayName.split(" ")[0]}?`}
+            placeholder={fill(t.composerPlaceholder, { name: viewer.displayName.split(" ")[0] ?? "" })}
           />
         ) : (
-          <div className="panel p-4 text-sm text-muted">Confirm your email to start posting. Check the banner above.</div>
+          <div className="panel p-4 text-sm text-muted">{t.confirmEmail}</div>
         )}
         <Tabs
-          label="Feed mode"
+          label={t.modeLabel}
           items={[
-            { href: "/feed", label: "For you", active: mode === "for-you" },
-            { href: "/feed?mode=latest", label: "Latest from your network", active: mode === "latest" },
+            { href: "/feed", label: t.forYou, active: mode === "for-you" },
+            { href: "/feed?mode=latest", label: t.latest, active: mode === "latest" },
           ]}
         />
         <Suspense key={`${mode}-${cursor ?? ""}`} fallback={<ListSkeleton rows={3} />}>
           <FeedItems viewer={viewer} mode={mode} cursor={cursor} />
         </Suspense>
       </div>
-      <aside aria-label="Your profile, opportunities and people" className="cm-aside">
+      <aside aria-label={t.asideLabel} className="cm-aside">
         <Suspense fallback={<Skeleton className="h-72 w-full" />}>
           <ProfileSummary viewer={viewer} />
         </Suspense>
@@ -78,24 +84,25 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
 }
 
 async function FeedItems({ viewer, mode, cursor }: { viewer: Awaited<ReturnType<typeof requireViewerPage>>; mode: FeedMode; cursor?: string | undefined }) {
-  const feed = await getFeed(viewer, { mode, cursor });
+  const [feed, { t: messages }] = await Promise.all([getFeed(viewer, { mode, cursor }), getI18n()]);
+  const t = messages.feed.page;
   if (feed.items.length === 0) {
     return (
       <EmptyState
         icon={<Newspaper />}
-        title={mode === "latest" ? "Nothing from your network yet" : "Your feed is quiet"}
+        title={mode === "latest" ? t.emptyLatest : t.emptyForYou}
         action={
           <div className="flex gap-2">
             <ButtonLink href="/discover?type=people" variant="secondary" size="sm">
-              Find people
+              {t.findPeople}
             </ButtonLink>
             <ButtonLink href="/discover?type=projects" size="sm">
-              Follow projects
+              {t.followProjects}
             </ButtonLink>
           </div>
         }
       >
-        Connect with people and follow projects and organizations to see their updates here.
+        {t.emptyBody}
       </EmptyState>
     );
   }
@@ -105,19 +112,19 @@ async function FeedItems({ viewer, mode, cursor }: { viewer: Awaited<ReturnType<
   return (
     <div className="flex flex-col gap-2.5">
       {feed.items.map(({ post, reason }) => (
-        <PostCard key={post.id} post={post} signedIn reason={reason} />
+        <PostCard key={post.id} post={post} signedIn reason={feedReasonText(reason, messages.feed)} />
       ))}
-      <nav aria-label="Feed pages" className="flex justify-between gap-2">
+      <nav aria-label={t.pagesLabel} className="flex justify-between gap-2">
         {cursor ? (
           <ButtonLink href={first} variant="secondary" size="sm">
-            First page
+            {t.firstPage}
           </ButtonLink>
         ) : (
           <span />
         )}
         {next && (
           <ButtonLink href={next} variant="secondary" size="sm" rel="next">
-            {mode === "latest" ? "Older" : "More"} <span aria-hidden="true">→</span>
+            {mode === "latest" ? t.older : t.more} <span aria-hidden="true">→</span>
           </ButtonLink>
         )}
       </nav>

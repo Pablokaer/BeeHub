@@ -15,20 +15,24 @@ import { MatchBadge } from "./match";
 import { ownerOf } from "./opportunity-card";
 import { Metrics, Module } from "./colmeia/blocks";
 import { GlyphBadge } from "./colmeia/pixel-icon";
+import { fill, rich } from "@/lib/i18n/text";
+import { getI18n } from "@/server/i18n";
+
+const railText = async () => (await getI18n()).t.feed.rail;
 
 /**
  * The signed-in member's own card: panoramic cover, honeycomb portrait over it, identity,
  * network counts that open the real lists, and the way into their profile.
  */
 export async function ProfileSummary({ viewer }: { viewer: Viewer }) {
-  const card = await getOwnProfileCard(viewer);
+  const [card, t] = await Promise.all([getOwnProfileCard(viewer), railText()]);
   const base = `/u/${card.username}`;
   return (
     <section className="panel cm-mini" aria-labelledby="own-profile-name">
       <div className="relative">
         <ProfileCover imageKey={card.coverKey} art={card.coverArt} seed={card.username} className="cm-mini-cover" />
         {/* Secondary access: editing stays one tap away without taking height from the card. */}
-        <Link href="/profile/edit" className="cm-cover-edit" aria-label="Edit profile" title="Edit profile">
+        <Link href="/profile/edit" className="cm-cover-edit" aria-label={t.editProfile} title={t.editProfile}>
           <Pencil className="size-4" aria-hidden />
         </Link>
       </div>
@@ -43,13 +47,13 @@ export async function ProfileSummary({ viewer }: { viewer: Viewer }) {
         {card.headline && <p className="mb-1 mt-1.5 text-[13px] leading-snug [overflow-wrap:break-word]">{card.headline}</p>}
         <Metrics
           items={[
-            { label: "Connections", value: card.connections, href: `${base}/connections` },
-            { label: "Followers", value: card.followers, href: `${base}/connections?tab=followers` },
-            { label: "Following", value: card.following, href: `${base}/connections?tab=following` },
+            { label: t.connections, value: card.connections, href: `${base}/connections` },
+            { label: t.followers, value: card.followers, href: `${base}/connections?tab=followers` },
+            { label: t.following, value: card.following, href: `${base}/connections?tab=following` },
           ]}
         />
         <ButtonLink href={base} className="mb-1 w-full">
-          View profile <span aria-hidden="true">▸</span>
+          {t.viewProfile} <span aria-hidden="true">▸</span>
         </ButtonLink>
       </div>
     </section>
@@ -57,16 +61,18 @@ export async function ProfileSummary({ viewer }: { viewer: Viewer }) {
 }
 
 export async function RecommendedOpportunities({ viewer }: { viewer: Viewer }) {
-  const recs = await recommendOpportunities(viewer.id, 4);
+  const [recs, t] = await Promise.all([recommendOpportunities(viewer.id, 4), railText()]);
   return (
-    <Module id="rail-opportunities" title="Opportunities" icon="briefcase" more={{ href: "/opportunities?sort=match", label: "See all" }}>
+    <Module id="rail-opportunities" title={t.opportunities} icon="briefcase" more={{ href: "/opportunities?sort=match", label: t.seeAll }}>
       {recs.length === 0 ? (
         <p className="cm-row text-[13px] text-muted">
-          Add skills and availability to{" "}
-          <Link href="/profile/edit" className="link">
-            your profile
-          </Link>{" "}
-          to get matched with opportunities.
+          {rich(t.matchPrompt, {
+            profile: (
+              <Link href="/profile/edit" className="link">
+                {t.yourProfile}
+              </Link>
+            ),
+          })}
         </p>
       ) : (
         <ul>
@@ -89,10 +95,10 @@ export async function RecommendedOpportunities({ viewer }: { viewer: Viewer }) {
 }
 
 export async function PeopleYouMayKnow({ viewer }: { viewer: Viewer }) {
-  const people = await suggestPeople(viewer.id, 4);
+  const [people, t] = await Promise.all([suggestPeople(viewer.id, 4), railText()]);
   if (people.length === 0) return null;
   return (
-    <Module id="rail-people" title="People to meet" icon="users" more={{ href: "/network", label: "My network" }}>
+    <Module id="rail-people" title={t.peopleToMeet} icon="users" more={{ href: "/network", label: t.myNetwork }}>
       <ul>
         {people.map(({ user, reason }) => {
           const name = user.profile?.displayName ?? user.username;
@@ -107,8 +113,8 @@ export async function PeopleYouMayKnow({ viewer }: { viewer: Viewer }) {
                 </span>
               </Link>
               {viewer.emailVerified && (
-                <ActionButton action={connectAction} fields={{ userId: user.id }} size="sm" ariaLabel={`Connect with ${name}`}>
-                  Connect
+                <ActionButton action={connectAction} fields={{ userId: user.id }} size="sm" ariaLabel={fill(t.connectWith, { name })}>
+                  {t.connect}
                 </ActionButton>
               )}
             </li>
@@ -121,10 +127,10 @@ export async function PeopleYouMayKnow({ viewer }: { viewer: Viewer }) {
 
 export async function TrendingTags() {
   await connection();
-  const tags = await popularTags(14);
+  const [tags, t] = await Promise.all([popularTags(14), railText()]);
   if (tags.length === 0) return null;
   return (
-    <Module id="rail-tags" title="Popular tags" icon="jar">
+    <Module id="rail-tags" title={t.popularTags} icon="jar">
       <div className="flex flex-wrap gap-1.5 py-2">
         {tags.map((t) => (
           <TagChip key={t.slug} slug={t.slug} name={t.name} />
@@ -136,11 +142,11 @@ export async function TrendingTags() {
 
 /** A peek at the member's saved posts (visible only to them). */
 export async function SavedPreview({ viewer }: { viewer: Viewer }) {
-  const saved = await listSavedPosts(viewer, { take: 3 });
+  const [saved, t] = await Promise.all([listSavedPosts(viewer, { take: 3 }), railText()]);
   return (
-    <Module id="rail-saved" title="Your saved items" icon="bookmark" more={{ href: "/saved", label: "See saved" }}>
+    <Module id="rail-saved" title={t.savedItems} icon="bookmark" more={{ href: "/saved", label: t.seeSaved }}>
       {saved.length === 0 ? (
-        <p className="cm-row text-[13px] text-muted">When you save a post, it appears here.</p>
+        <p className="cm-row text-[13px] text-muted">{t.savedEmpty}</p>
       ) : (
         <ul>
           {saved.map((p) => {
@@ -149,7 +155,7 @@ export async function SavedPreview({ viewer }: { viewer: Viewer }) {
               <li key={p.id} className="cm-row">
                 <Link href={`/posts/${p.id}`} className="block min-h-11 hover:[&_strong]:underline">
                   <strong className="block text-sm">{name}</strong>
-                  <span className="line-clamp-2 block text-xs text-muted">{p.body || "Shared post"}</span>
+                  <span className="line-clamp-2 block text-xs text-muted">{p.body || t.sharedPost}</span>
                 </Link>
               </li>
             );

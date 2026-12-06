@@ -5,6 +5,8 @@ import { db } from "./db";
 import { blockedUserIds } from "./authz";
 import { hydratePosts, postSelect, visiblePostWhere, type PostRow } from "./posts";
 import type { Viewer } from "./auth/types";
+import type { FeedMessages } from "@/lib/i18n/messages/feed";
+import { fill } from "@/lib/i18n/text";
 
 type ProfileTagSource = keyof typeof FEED_CONFIG.profileMatch.source;
 
@@ -26,15 +28,24 @@ export type FeedContext = {
 type CandidateRow = Prisma.PostGetPayload<{ select: typeof candidateSelect }>;
 export type Candidate = CandidateRow;
 
-export interface FeedRanker {
-  score(post: Candidate, ctx: FeedContext): { score: number; reason: string | null };
+/**
+ * Why a post is in "For you", as data: the page words it in the reader's language with `feedReasonText`
+ * (I18N-02). A profile match names its strongest kind of match and up to two matched tags.
+ */
+export type FeedReason =
+  | { kind: "network" | "followedPerson" | "teamProject" | "teamOrg" | "followedProject" | "followedOrg" }
+  | { kind: ProfileTagSource; tags: string[] };
+
+/** "From your network", "Matches your skills: React, Python", in the catalog's language. */
+export function feedReasonText(reason: FeedReason | null | undefined, t: FeedMessages): string | null {
+  if (!reason) return null;
+  if ("tags" in reason) return fill(t.reasons[reason.kind], { tags: reason.tags.join(", ") });
+  return t.reasons[reason.kind];
 }
 
-const MATCH_REASON: Record<ProfileTagSource, string> = {
-  skill: "Matches your skills",
-  interest: "Related to your interests",
-  project: "Related to your projects",
-};
+export interface FeedRanker {
+  score(post: Candidate, ctx: FeedContext): { score: number; reason: FeedReason | null };
+}
 /** Strongest first. */
 const SOURCE_RANK: ProfileTagSource[] = ["skill", "interest", "project"];
 
@@ -42,7 +53,7 @@ const SOURCE_RANK: ProfileTagSource[] = ["skill", "interest", "project"];
  * How well a post matches the viewer's profile tags: a capped score, and a reason naming the
  * best kind of match and up to two matched tags ("Matches your skills: React, Python").
  */
-function profileMatch(p: Candidate, ctx: FeedContext): { score: number; reason: string | null; openOpportunity: boolean } {
+function profileMatch(p: Candidate, ctx: FeedContext): { score: number; reason: FeedReason | null; openOpportunity: boolean } {
   const cfg = FEED_CONFIG.profileMatch;
   const matched = new Map<string, { name: string; source: ProfileTagSource; value: number }>();
   const add = (tagId: string, name: string, points: number) => {
@@ -66,7 +77,7 @@ function profileMatch(p: Candidate, ctx: FeedContext): { score: number; reason: 
     .sort((a, b) => b.value - a.value)
     .slice(0, 2)
     .map((m) => m.name);
-  return { score, reason: `${MATCH_REASON[best]}: ${names.join(", ")}`, openOpportunity };
+  return { score, reason: { kind: best, tags: names }, openOpportunity };
 }
 
 /** Deterministic, explainable ranking (see src/config/feed.ts). */
@@ -75,8 +86,8 @@ export class RuleBasedRanker implements FeedRanker {
     const w = FEED_CONFIG.weights;
     // Social signal: the strongest reason this author's post concerns you.
     let social = 0;
-    let socialReason: string | null = null;
-    const bump = (value: number, why: string | null) => {
+    let socialReason: FeedReason | null = null;
+    const bump = (value: number, why: FeedReason | null) => {
       if (value > social) {
         social = value;
         socialReason = why;
@@ -84,15 +95,15 @@ export class RuleBasedRanker implements FeedRanker {
     };
     const own = p.authorId === ctx.viewerId;
     if (own) bump(w.ownPost, null);
-    if (ctx.connections.has(p.authorId) && !p.projectId && !p.organizationId) bump(w.connection, "From your network");
-    if (ctx.followedUsers.has(p.authorId) && !p.projectId && !p.organizationId) bump(w.followedPerson, "From someone you follow");
-    if (p.projectId && ctx.teamProjects.has(p.projectId)) bump(w.teamEntity, "From your project");
-    if (p.organizationId && ctx.teamOrgs.has(p.organizationId)) bump(w.teamEntity, "From your organization");
-    if (p.projectId && ctx.followedProjects.has(p.projectId)) bump(w.followedEntity, "A project you follow");
-    if (p.organizationId && ctx.followedOrgs.has(p.organizationId)) bump(w.followedEntity, "An organization you follow");
+    if (ctx.connections.has(p.authorId) && !p.projectId && !p.organizationId) bump(w.connection, { kind: "network" });
+    if (ctx.followedUsers.has(p.authorId) && !p.projectId && !p.organizationId) bump(w.followedPerson, { kind: "followedPerson" });
+    if (p.projectId && ctx.teamProjects.has(p.projectId)) bump(w.teamEntity, { kind: "teamProject" });
+    if (p.organizationId && ctx.teamOrgs.has(p.organizationId)) bump(w.teamEntity, { kind: "teamOrg" });
+    if (p.projectId && ctx.followedProjects.has(p.projectId)) bump(w.followedEntity, { kind: "followedProject" });
+    if (p.organizationId && ctx.followedOrgs.has(p.organizationId)) bump(w.followedEntity, { kind: "followedOrg" });
 
     // Profile match adds on top. Your own posts always match your own profile, so they get none.
-    const match = own ? { score: 0, reason: null, openOpportunity: false } : profileMatch(p, ctx);
+    const match: ReturnType<typeof profileMatch> = own ? { score: 0, reason: null, openOpportunity: false } : profileMatch(p, ctx);
     const relevance = social + match.score || w.discovery;
     const reason = match.reason && match.score >= social ? match.reason : socialReason;
 
@@ -286,7 +297,7 @@ function decodeCursor(raw: string | undefined, now: Date): ForYouCursor | null {
   }
 }
 
-type Scored = { row: CandidateRow; score: number; reason: string | null };
+type Scored = { row: CandidateRow; score: number; reason: FeedReason | null };
 
 /** Highest score first, then newest, then id: a total order, so a cursor names one position. */
 function byRank(a: { score: number; createdAt: number; id: string }, b: { score: number; createdAt: number; id: string }) {
@@ -408,7 +419,7 @@ async function getLatestFeed(viewer: Viewer, rawCursor: string | undefined) {
   const last = ordered.at(-1);
   const hasMore = ids.length > size;
   return {
-    items: items.map((p) => ({ post: p, reason: null as string | null })),
+    items: items.map((p) => ({ post: p, reason: null as FeedReason | null })),
     hasMore,
     nextCursor: hasMore && last ? encodeLatestCursor(last) : null,
     mode: "latest" as FeedMode,

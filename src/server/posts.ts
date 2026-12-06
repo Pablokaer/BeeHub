@@ -23,6 +23,11 @@ import { personSelect } from "./selects";
 import { hasStaffAccess, type Actor, type Viewer } from "./auth/types";
 import { assertNotDeletedUnderLock } from "./auth/erasure";
 import { at } from "@/lib/invariant";
+import { feedEn } from "@/lib/i18n/messages/feed";
+import type { NotificationText } from "./notification-text";
+
+/** Messages the post actions translate (src/lib/i18n/messages/feed.ts `server`). */
+const say = feedEn.server;
 
 /** Followers notified per background job; the job enqueues the next page until all are reached. */
 export const FOLLOWER_FANOUT_PAGE_SIZE = 500;
@@ -179,7 +184,7 @@ async function storeMentions(tx: Tx, container: { postId: string } | { commentId
 }
 
 /** Queues the MENTION notifications for resolved targets, in the transaction that stored the mentions. */
-async function enqueueMentions(tx: Tx, source: JobPayloads["notify-mentions"]["source"], actor: Actor, targets: HandleTarget[], href: string, text: string) {
+async function enqueueMentions(tx: Tx, source: JobPayloads["notify-mentions"]["source"], actor: Actor, targets: HandleTarget[], href: string, text: NotificationText) {
   if (targets.length === 0) return;
   await enqueue("notify-mentions", { source, actorId: actor.id, targets: targets.map((t) => ({ kind: t.kind, id: t.id })), href, text }, { tx });
 }
@@ -224,19 +229,19 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
   let repostOf: { id: string; authorId: string } | null = null;
   if (input.repostOfId) {
     const original = await db.post.findFirst({ where: { id: input.repostOfId, ...visiblePostWhere() }, select: { id: true, authorId: true, repostOfId: true } });
-    if (!original) throw new NotFoundError("That post is no longer available.");
-    if (await isBlockedEitherWay(actor.id, original.authorId)) throw new NotFoundError("That post is no longer available.");
+    if (!original) throw new NotFoundError(say.postUnavailable);
+    if (await isBlockedEitherWay(actor.id, original.authorId)) throw new NotFoundError(say.postUnavailable);
     // Sharing a share shares the original, which must pass the same visibility and block checks.
     repostOf = original.repostOfId
       ? await db.post.findFirst({ where: { id: original.repostOfId, ...visiblePostWhere() }, select: { id: true, authorId: true } })
       : original;
-    if (!repostOf || (await isBlockedEitherWay(actor.id, repostOf.authorId))) throw new NotFoundError("That post is no longer available.");
+    if (!repostOf || (await isBlockedEitherWay(actor.id, repostOf.authorId))) throw new NotFoundError(say.postUnavailable);
   }
   if (input.opportunityId) await assertAttachableOpportunity(actor, acting, input.opportunityId);
   const privateProject = acting.kind === "project" && (await db.project.findUnique({ where: { id: acting.projectId }, select: { visibility: true } }))?.visibility === "PRIVATE";
 
   const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
-  const name = me?.displayName ?? "Someone";
+  const name = me?.displayName ?? null;
   const tagUsage = new TagUsageChanges();
   let post;
   try {
@@ -261,7 +266,9 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
       const targets = await storeMentions(tx, { postId: p.id }, extractMentions(input.body));
       // Outbox: the notification jobs commit (or roll back) with the post.
       // A PRIVATE project's posts are hidden from outsiders, so their text stays out of notifications and followers aren't pinged.
-      const mentionText = privateProject ? `${name} mentioned you in a post.` : `${name} mentioned you: “${truncate(input.body, 80)}”`;
+      const mentionText: NotificationText = privateProject
+        ? { key: "mentionPrivatePost", values: { name } }
+        : { key: "mentionPost", values: { name, excerpt: truncate(input.body, 80) } };
       await enqueueMentions(tx, { postId: p.id }, actor, targets, `/posts/${p.id}`, mentionText);
       if (acting.kind !== "user" && !privateProject) {
         const entity = acting.kind === "org" ? { kind: "org" as const, organizationId: acting.organizationId } : { kind: "project" as const, projectId: acting.projectId };
@@ -270,7 +277,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
       return p;
     });
   } catch (e) {
-    if (isUniqueViolation(e)) throw new ConflictError("You've already shared this post.");
+    if (isUniqueViolation(e)) throw new ConflictError(say.alreadyShared);
     throw e;
   }
   // After the commit: the post transaction never locks the (possibly popular) tag rows.
@@ -278,7 +285,7 @@ export async function createPost(actor: Actor, input: z.infer<typeof postSchema>
 
   await flagIfSpam({ type: "POST", id: post.id }, actor.id, { ...signals, duplicates, trust });
   if (repostOf && repostOf.authorId !== actor.id) {
-    await notify({ userId: repostOf.authorId, type: "POST_SHARE", actorId: actor.id, href: `/posts/${post.id}`, text: `${name} shared your post.` });
+    await notify({ userId: repostOf.authorId, type: "POST_SHARE", actorId: actor.id, href: `/posts/${post.id}`, text: { key: "share", values: { name } } });
   }
   await flushInlineJobs();
   return post;
@@ -297,7 +304,7 @@ async function assertAttachableOpportunity(actor: Actor, acting: ActingAs, oppor
       : acting.kind === "project"
         ? o.projectId === acting.projectId
         : await canManageOpportunity(actor, o));
-  if (!ok) throw new ValidationError("That opportunity is not open.");
+  if (!ok) throw new ValidationError(say.opportunityNotOpen);
 }
 
 /**
@@ -329,7 +336,7 @@ export async function deliverEntityFollowerNotifications(payload: JobPayloads["n
   const ids = page.map((f) => f.followerId);
   const done = await alreadyNotified("ENTITY_UPDATE", href, ids);
   await notifyBulk(
-    { type: "ENTITY_UPDATE", actorId, href, text: `${owner?.name ?? "A page you follow"} posted an update.` },
+    { type: "ENTITY_UPDATE", actorId, href, text: { key: "entityUpdate", values: { page: owner?.name } } },
     ids.filter((id) => !done.has(id)),
   );
 }
@@ -343,7 +350,7 @@ async function canModeratePost(actor: Actor, p: { authorId: string; projectId: s
 
 export async function deletePost(actor: Actor, postId: string) {
   const p = await db.post.findUnique({ where: { id: postId }, select: { id: true, authorId: true, projectId: true, organizationId: true, status: true, repostOfId: true } });
-  if (!p || p.status !== "PUBLISHED") throw new NotFoundError("Post not found.");
+  if (!p || p.status !== "PUBLISHED") throw new NotFoundError(say.postNotFound);
   if (!(await canModeratePost(actor, p))) throw new ForbiddenError();
   await db.$transaction(async (tx) => {
     await tx.post.update({ where: { id: p.id }, data: { status: "DELETED" } });
@@ -389,8 +396,8 @@ export async function listComments(viewer: Viewer | null, postId: string) {
 
 export async function toggleLike(actor: Actor, postId: string) {
   const post = await db.post.findFirst({ where: { id: postId, ...visiblePostWhere() }, select: { id: true, authorId: true } });
-  if (!post) throw new NotFoundError("Post not found.");
-  if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError("Post not found.");
+  if (!post) throw new NotFoundError(say.postNotFound);
+  if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError(say.postNotFound);
   await rateLimit("like", actor.id);
   const existing = await db.reaction.findUnique({ where: { postId_userId: { postId, userId: actor.id } } });
   if (existing) {
@@ -415,7 +422,7 @@ export async function toggleLike(actor: Actor, postId: string) {
     const recent = await db.notification.count({ where: { userId: post.authorId, actorId: actor.id, type: "POST_LIKE", href: `/posts/${postId}` } });
     if (recent === 0) {
       const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
-      await notify({ userId: post.authorId, type: "POST_LIKE", actorId: actor.id, href: `/posts/${postId}`, text: `${me?.displayName ?? "Someone"} liked your post.` });
+      await notify({ userId: post.authorId, type: "POST_LIKE", actorId: actor.id, href: `/posts/${postId}`, text: { key: "like", values: { name: me?.displayName } } });
     }
   }
   return { liked: true };
@@ -425,24 +432,24 @@ export async function addComment(actor: Actor, input: { postId: string; parentId
   await rateLimit("comment", actor.id);
   assertContentCaps(await accountTrust(actor), contentSignals(input.body), "comment");
   const post = await db.post.findFirst({ where: { id: input.postId, ...visiblePostWhere() }, select: { id: true, authorId: true } });
-  if (!post) throw new NotFoundError("Post not found.");
-  if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError("Post not found.");
+  if (!post) throw new NotFoundError(say.postNotFound);
+  if (await isBlockedEitherWay(actor.id, post.authorId)) throw new NotFoundError(say.postNotFound);
   let parent: { id: string; authorId: string; parentId: string | null; parent: { authorId: string } | null } | null = null;
   if (input.parentId) {
     parent = await db.comment.findFirst({
       where: { id: input.parentId, postId: post.id, status: "PUBLISHED" },
       select: { id: true, authorId: true, parentId: true, parent: { select: { authorId: true } } },
     });
-    if (!parent) throw new NotFoundError("That comment is no longer available.");
+    if (!parent) throw new NotFoundError(say.commentUnavailable);
     // No replying into a thread started or answered by someone blocked either way (replies attach to the top-level comment).
     if (await isBlockedWithAny(actor.id, [parent.authorId, ...(parent.parent ? [parent.parent.authorId] : [])])) {
-      throw new NotFoundError("That comment is no longer available.");
+      throw new NotFoundError(say.commentUnavailable);
     }
   }
   // One level of threading: replies to replies attach to the top-level comment.
   const parentId = parent ? parent.parentId ?? parent.id : null;
   const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
-  const name = me?.displayName ?? "Someone";
+  const name = me?.displayName ?? null;
   // Notify the comment being answered and the author who started the thread.
   const threadStarter = parent?.parent?.authorId ?? null;
   // Members who get a comment or reply notification below are not notified of a mention as well.
@@ -452,18 +459,18 @@ export async function addComment(actor: Actor, input: { postId: string; parentId
     await tx.post.update({ where: { id: post.id }, data: { commentCount: { increment: 1 } } });
     const targets = await storeMentions(tx, { commentId: c.id }, extractMentions(input.body));
     const mentioned = targets.filter((t) => !(t.kind === "user" && commentNotified.has(t.id)));
-    await enqueueMentions(tx, { commentId: c.id }, actor, mentioned, `/posts/${post.id}#c-${c.id}`, `${name} mentioned you in a comment.`);
+    await enqueueMentions(tx, { commentId: c.id }, actor, mentioned, `/posts/${post.id}#c-${c.id}`, { key: "mentionComment", values: { name } });
     return c;
   });
   const href = `/posts/${post.id}#c-${comment.id}`;
   const notified = new Set<string>([actor.id]);
   if (!notified.has(post.authorId)) {
-    await notify({ userId: post.authorId, type: "POST_COMMENT", actorId: actor.id, href, text: `${name} commented: “${truncate(input.body, 80)}”` });
+    await notify({ userId: post.authorId, type: "POST_COMMENT", actorId: actor.id, href, text: { key: "comment", values: { name, excerpt: truncate(input.body, 80) } } });
     notified.add(post.authorId);
   }
   for (const userId of [parent?.authorId, threadStarter]) {
     if (!userId || notified.has(userId)) continue;
-    await notify({ userId, type: "COMMENT_REPLY", actorId: actor.id, href, text: `${name} replied: “${truncate(input.body, 80)}”` });
+    await notify({ userId, type: "COMMENT_REPLY", actorId: actor.id, href, text: { key: "reply", values: { name, excerpt: truncate(input.body, 80) } } });
     notified.add(userId);
   }
   await flushInlineJobs();
@@ -472,7 +479,7 @@ export async function addComment(actor: Actor, input: { postId: string; parentId
 
 export async function deleteComment(actor: Actor, commentId: string) {
   const c = await db.comment.findUnique({ where: { id: commentId }, include: { post: { select: { authorId: true, projectId: true, organizationId: true } } } });
-  if (!c || c.status !== "PUBLISHED") throw new NotFoundError("Comment not found.");
+  if (!c || c.status !== "PUBLISHED") throw new NotFoundError(say.commentNotFound);
   const allowed = c.authorId === actor.id || (await canModeratePost(actor, c.post));
   if (!allowed) throw new ForbiddenError();
   const replyCount = await db.comment.count({ where: { parentId: c.id, status: "PUBLISHED" } });
@@ -489,7 +496,7 @@ export async function toggleSave(actor: Actor, postId: string) {
     return { saved: false };
   }
   const post = await db.post.findFirst({ where: { id: postId, ...visiblePostWhere() }, select: { id: true } });
-  if (!post) throw new NotFoundError("Post not found.");
+  if (!post) throw new NotFoundError(say.postNotFound);
   await db.savedPost.upsert({ where: { userId_postId: { userId: actor.id, postId } }, create: { userId: actor.id, postId }, update: {} });
   return { saved: true };
 }

@@ -1,23 +1,26 @@
 import type { ReactNode } from "react";
 import { ResponsiveFilters } from "./responsive-filters";
 import { SlidersHorizontal } from "lucide-react";
+import { getI18n } from "@/server/i18n";
 
 /** GET-form filter panel: works without JavaScript, collapses on small screens. */
-export function FilterPanel({ action, children, hidden = {} }: { action: string; children: ReactNode; hidden?: Record<string, string | undefined> }) {
+export async function FilterPanel({ action, children, hidden = {} }: { action: string; children: ReactNode; hidden?: Record<string, string | undefined> }) {
+  const { t } = await getI18n();
+  const f = t.feed.filters;
   return (
     <ResponsiveFilters>
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-4 text-sm font-semibold">
-        <SlidersHorizontal className="size-4" aria-hidden /> Filters
+        <SlidersHorizontal className="size-4" aria-hidden /> {f.title}
       </summary>
       <form action={action} className="flex flex-col gap-4 border-t border-line px-4 pb-4 pt-3">
         {Object.entries(hidden).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null))}
         {children}
         <div className="flex gap-2">
           <button type="submit" className="cm-gold h-11 flex-1 px-3 text-[13px]">
-            Apply filters
+            {f.apply}
           </button>
           <a href={action + (hidden.type ? `?type=${hidden.type}` : "")} className="inline-flex h-10 items-center rounded-lg px-2.5 text-[13px] text-muted hover:bg-sunken hover:text-ink">
-            Reset
+            {f.reset}
           </a>
         </div>
       </form>
