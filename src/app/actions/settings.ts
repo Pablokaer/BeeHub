@@ -11,50 +11,55 @@ import { endSession, getRequestContext, getSessionId, requireViewer, startSessio
 import { deleteEducation, deleteExperience, updatePrivacy, updateProfile, upsertEducation, upsertExperience } from "@/server/profiles";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { unblockUser } from "@/server/social/graph";
+import { localizedAction } from "@/server/profiles-i18n";
+import { profilesEn } from "@/lib/i18n/messages/profiles";
+
+/** Toasts of the profile actions, in English; localizedAction translates them. */
+const T = profilesEn.server.toasts;
 
 export async function updateProfileAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     const input = parseForm(profileSchema, formData, ["skills", "interests", "availability", "preferredWorkModes", "preferredCollabs", "languages"]);
     await updateProfile(viewer, input);
     refresh();
-    return { ok: true, message: "Profile saved." };
+    return { ok: true, message: T.profileSaved };
   });
 }
 
 export async function saveExperienceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await upsertExperience(viewer, parseForm(experienceSchema, formData));
     refresh();
-    return { ok: true, message: "Experience saved." };
+    return { ok: true, message: T.experienceSaved };
   });
 }
 
 export async function deleteExperienceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await deleteExperience(viewer, String(formData.get("id")));
     refresh();
-    return { ok: true, message: "Experience removed." };
+    return { ok: true, message: T.experienceRemoved };
   });
 }
 
 export async function saveEducationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await upsertEducation(viewer, parseForm(educationSchema, formData));
     refresh();
-    return { ok: true, message: "Education saved." };
+    return { ok: true, message: T.educationSaved };
   });
 }
 
 export async function deleteEducationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  return localizedAction(async () => {
     const viewer = await requireViewer();
     await deleteEducation(viewer, String(formData.get("id")));
     refresh();
-    return { ok: true, message: "Education removed." };
+    return { ok: true, message: T.educationRemoved };
   });
 }
 

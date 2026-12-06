@@ -4,6 +4,7 @@ import { errorMessages } from "./errors";
 import { noticesEn } from "./notices";
 import { projectsEn } from "./projects";
 import { feedEn } from "./feed";
+import { profilesEn } from "./profiles";
 
 /** Plural forms of a phrase (see formatterFor().count in src/lib/format.ts). */
 export const forms = (f: PluralForms): PluralForms => f;
@@ -388,6 +389,7 @@ export const en = {
       delete: "Delete my account",
     },
   },
+  profiles: profilesEn,
 };
 
 export type Messages = typeof en;

@@ -11,40 +11,47 @@ import { ActionButton } from "@/components/ui/action-button";
 import { EmptyState, PageHeader, Panel, SectionTitle } from "@/components/ui/misc";
 import { ButtonLink } from "@/components/ui/button";
 import { NetworkTabs } from "./tabs";
+import { getI18n } from "@/server/i18n";
+import { fill, rich } from "@/lib/i18n/text";
 
-export const metadata: Metadata = { title: "My network" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.profiles.network.title };
+}
 
 export default async function NetworkPage({ searchParams }: PageProps<"/network">) {
   const [viewer, sp] = await Promise.all([requireViewerPage("/network"), searchParams]);
   const after = typeof sp.after === "string" ? sp.after : undefined;
-  const [page, total, suggestions, requests, followRequests, invitations] = await Promise.all([
+  const [page, total, suggestions, requests, followRequests, invitations, { t: messages, fmt }] = await Promise.all([
     listConnections(viewer, viewer.id, { after, take: 100 }),
     connectionCount(viewer.id),
     suggestPeople(viewer.id, 8),
     listConnectionRequests(viewer),
     listFollowRequests(viewer),
     listMyInvitations(viewer),
+    getI18n(),
   ]);
+  const t = messages.profiles.network;
   // The owner can always see their own network, so the page is never null here.
   const connections = page ?? { items: [], nextCursor: null };
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="My network" description="People you're connected with and people you might want to meet." />
+      <PageHeader title={t.title} description={t.description} />
       <NetworkTabs active="connections" counts={{ requests: requests.incoming.length + followRequests.length, invitations: invitations.length }} />
       {suggestions.length > 0 && (
         <Panel className="mb-4">
-          <SectionTitle>People you may know</SectionTitle>
+          <SectionTitle>{t.suggestions}</SectionTitle>
           <div className="grid gap-x-6 sm:grid-cols-2">
-            {suggestions.map(({ user, reason }) => (
+            {suggestions.map(({ user, mutual, shared }) => (
               <PersonCard
                 key={user.id}
                 user={user}
                 compact
-                note={reason}
+                note={mutual > 0 ? fmt.count(mutual, t.reasonMutual) : fmt.count(shared, t.reasonShared)}
                 actions={
                   viewer.emailVerified && (
                     <ActionButton action={connectAction} fields={{ userId: user.id }}>
-                      Connect
+                      {t.connect}
                     </ActionButton>
                   )
                 }
@@ -55,11 +62,11 @@ export default async function NetworkPage({ searchParams }: PageProps<"/network"
       )}
       <section aria-labelledby="conn-title">
         <h2 id="conn-title" className="mb-2.5 text-[15px] font-semibold">
-          Connections ({total})
+          {fill(t.connectionsCount, { count: fmt.number(total) })}
         </h2>
         {connections.items.length === 0 ? (
-          <EmptyState icon={<Users />} title="No connections yet" action={<ButtonLink href="/discover?type=people" size="sm">Find people</ButtonLink>}>
-            Connect with collaborators, classmates and people whose work you admire. Connections are mutual and need acceptance.
+          <EmptyState icon={<Users />} title={t.emptyTitle} action={<ButtonLink href="/discover?type=people" size="sm">{t.findPeople}</ButtonLink>}>
+            {t.emptyBody}
           </EmptyState>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -70,10 +77,10 @@ export default async function NetworkPage({ searchParams }: PageProps<"/network"
                 actions={
                   <>
                     <ActionButton action={startConversationAction} fields={{ userId: u.id }}>
-                      Message
+                      {t.message}
                     </ActionButton>
-                    <ActionButton action={removeConnectionAction} fields={{ userId: u.id }} variant="ghost" confirm="Remove?">
-                      Remove
+                    <ActionButton action={removeConnectionAction} fields={{ userId: u.id }} variant="ghost" confirm={t.removeConfirm}>
+                      {t.remove}
                     </ActionButton>
                   </>
                 }
@@ -84,13 +91,19 @@ export default async function NetworkPage({ searchParams }: PageProps<"/network"
         {connections.nextCursor && (
           <p className="mt-4 text-center">
             <Link href={`/network?after=${encodeURIComponent(connections.nextCursor)}`} className="link text-sm">
-              Show more connections
+              {t.showMore}
             </Link>
           </p>
         )}
       </section>
       <p className="mt-6 text-[13px] text-muted">
-        Looking for who you follow? See <Link href={`/u/${viewer.username}/connections?tab=following`} className="link">your profile network</Link>.
+        {rich(t.followingHint, {
+          link: (
+            <Link href={`/u/${viewer.username}/connections?tab=following`} className="link">
+              {t.followingLink}
+            </Link>
+          ),
+        })}
       </p>
     </div>
   );

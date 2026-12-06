@@ -1,5 +1,8 @@
 export type ProfileLink = { label: string; url: string };
 
+/** The label the links editor saves for a personal website; profiles show it translated. */
+export const WEBSITE_LABEL = "Personal website";
+
 /** Normalize handles and scheme-less addresses without allowing active URL schemes. */
 export function normalizeProfileLink(link: ProfileLink): ProfileLink {
   const label = link.label.trim();

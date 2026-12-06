@@ -3,6 +3,7 @@ import { noticesPtBR } from "./notices";
 import { errorMessages } from "./errors";
 import { projectsPtBR } from "./projects";
 import { feedPtBR } from "./feed";
+import { profilesPtBR } from "./profiles";
 
 /** Brazilian Portuguese catalog. Same keys as en.ts (the `Messages` type enforces it). */
 export const ptBR: Messages = {
@@ -373,4 +374,5 @@ export const ptBR: Messages = {
       delete: "Excluir minha conta",
     },
   },
+  profiles: profilesPtBR,
 };

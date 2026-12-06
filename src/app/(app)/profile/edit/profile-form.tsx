@@ -1,7 +1,8 @@
 "use client";
 
 import type { Profile } from "@/generated/prisma/client";
-import { availabilityLabels, collaborationLabels, enumKeys, experienceLabels, workModeLabels } from "@/lib/constants";
+import { enumKeys } from "@/lib/constants";
+import type { Messages } from "@/lib/i18n/messages/en";
 import { updateProfileAction } from "@/app/actions/settings";
 import { ActionForm, ChoiceChips, Field, FormActions, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
 import { TagInput } from "@/components/ui/tag-input";
@@ -10,6 +11,7 @@ import { ProfileImageField } from "./profile-image-field";
 import { ProfileLinksEditor } from "@/components/profile-links-editor";
 
 type Data = { profile: Profile; links: { label: string; url: string }[]; skills: string[]; interests: string[] };
+type ProfileMessages = Messages["profiles"];
 
 function Section({ id, title, description, children }: { id?: string; title: string; description?: string; children: React.ReactNode }) {
   return (
@@ -23,58 +25,59 @@ function Section({ id, title, description, children }: { id?: string; title: str
   );
 }
 
-export function ProfileForm({ data, username }: { data: Data; username: string }) {
+export function ProfileForm({ data, username, t: edit, labels }: { data: Data; username: string; t: ProfileMessages["edit"]; labels: ProfileMessages["labels"] }) {
   const p = data.profile;
+  const t = edit.form;
   return (
     <ActionForm action={updateProfileAction} className="panel p-5 sm:p-6">
-      <Section title="Basics">
-        <ProfileImageField kind="avatar" seed={username} initial={{ key: p.avatarKey, art: p.avatarArt }} />
-        <ProfileImageField kind="cover" seed={username} initial={{ key: p.coverKey, art: p.coverArt }} />
-        <Field label="Name" name="displayName">
+      <Section title={t.basics}>
+        <ProfileImageField kind="avatar" seed={username} initial={{ key: p.avatarKey, art: p.avatarArt }} t={edit.image} />
+        <ProfileImageField kind="cover" seed={username} initial={{ key: p.coverKey, art: p.coverArt }} t={edit.image} />
+        <Field label={t.name} name="displayName">
           <Input name="displayName" defaultValue={p.displayName} required maxLength={80} />
         </Field>
-        <Field label="Headline" name="headline" optional hint="e.g. Frontend developer · CS student at Porto · Building tools for NGOs">
+        <Field label={t.headline} name="headline" optional hint={t.headlineHint}>
           <Input name="headline" defaultValue={p.headline ?? ""} maxLength={120} />
         </Field>
-        <Field label="Location" name="location" optional hint="City or region. You can hide it in privacy settings.">
+        <Field label={t.location} name="location" optional hint={t.locationHint}>
           <Input name="location" defaultValue={p.location ?? ""} maxLength={80} />
         </Field>
-        <Field label="About" name="bio" optional>
+        <Field label={t.about} name="bio" optional>
           <Textarea name="bio" defaultValue={p.bio ?? ""} rows={5} maxLength={2000} />
         </Field>
       </Section>
 
-      <Section id="skills" title="Skills & interests" description="Used by search, filters and matching. Pick from suggestions when possible.">
-        <TagInput name="skills" label="Skills" defaultValue={data.skills} max={30} presets={SKILL_PRESETS} hint="Click suggestions to add them, or type your own and press Enter." />
-        <TagInput name="interests" label="Interests" defaultValue={data.interests} max={20} presets={INTEREST_PRESETS} hint="Topics you want to work on. Click suggestions or type your own." />
-        <TagInput name="languages" label="Languages" defaultValue={p.languages} max={10} suggest={false} presets={LANGUAGE_PRESETS} placeholder="e.g. English" />
+      <Section id="skills" title={t.skillsSection} description={t.skillsDescription}>
+        <TagInput name="skills" label={t.skills} defaultValue={data.skills} max={30} presets={SKILL_PRESETS} hint={t.skillsHint} />
+        <TagInput name="interests" label={t.interests} defaultValue={data.interests} max={20} presets={INTEREST_PRESETS} hint={t.interestsHint} />
+        <TagInput name="languages" label={t.languages} defaultValue={p.languages} max={10} suggest={false} presets={LANGUAGE_PRESETS} placeholder={t.languagesPlaceholder} />
       </Section>
 
-      <Section id="availability" title="Availability" description="Select everything that applies. “Not available” hides you from recommendations.">
-        <ChoiceChips name="availability" legend="I'm currently…" options={enumKeys(availabilityLabels).map((v) => ({ value: v, label: availabilityLabels[v] }))} defaultValue={p.availability} />
+      <Section id="availability" title={t.availability} description={t.availabilityDescription}>
+        <ChoiceChips name="availability" legend={t.availabilityLegend} options={enumKeys(labels.availability).map((v) => ({ value: v, label: labels.availability[v] }))} defaultValue={p.availability} />
       </Section>
 
-      <Section title="Work preferences">
-        <Field label="Experience level" name="experienceLevel" optional>
+      <Section title={t.workPreferences}>
+        <Field label={t.experienceLevel} name="experienceLevel" optional>
           <Select name="experienceLevel" defaultValue={p.experienceLevel ?? ""}>
-            <option value="">Prefer not to say</option>
-            {enumKeys(experienceLabels).map((v) => (
+            <option value="">{t.preferNotToSay}</option>
+            {enumKeys(labels.experience).map((v) => (
               <option key={v} value={v}>
-                {experienceLabels[v]}
+                {labels.experience[v]}
               </option>
             ))}
           </Select>
         </Field>
-        <ChoiceChips name="preferredWorkModes" legend="Work mode" options={enumKeys(workModeLabels).map((v) => ({ value: v, label: workModeLabels[v] }))} defaultValue={p.preferredWorkModes} />
-        <ChoiceChips name="preferredCollabs" legend="Types of collaboration I'm interested in" options={enumKeys(collaborationLabels).map((v) => ({ value: v, label: collaborationLabels[v] }))} defaultValue={p.preferredCollabs} />
+        <ChoiceChips name="preferredWorkModes" legend={t.workMode} options={enumKeys(labels.workMode).map((v) => ({ value: v, label: labels.workMode[v] }))} defaultValue={p.preferredWorkModes} />
+        <ChoiceChips name="preferredCollabs" legend={t.collaborations} options={enumKeys(labels.collaboration).map((v) => ({ value: v, label: labels.collaboration[v] }))} defaultValue={p.preferredCollabs} />
       </Section>
 
-      <Section id="links" title="Links" description="LinkedIn, GitHub, your website and other profiles.">
-        <ProfileLinksEditor initialLinks={data.links} />
+      <Section id="links" title={t.links} description={t.linksDescription}>
+        <ProfileLinksEditor initialLinks={data.links} t={edit.links} />
       </Section>
 
       <FormActions className="border-0 pt-6">
-        <SubmitButton pendingLabel="Saving…">Save profile</SubmitButton>
+        <SubmitButton pendingLabel={t.saving}>{t.save}</SubmitButton>
       </FormActions>
     </ActionForm>
   );

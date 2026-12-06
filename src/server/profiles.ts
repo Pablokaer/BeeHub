@@ -13,6 +13,10 @@ import { assertOwnedMedia } from "./uploads";
 import { connectionCount, followerCount, followingCount, mutualConnections, relationship } from "./social/graph";
 import type { Actor, Viewer } from "./auth/types";
 import { rateLimit } from "./security/rate-limit";
+import { profilesEn } from "@/lib/i18n/messages/profiles";
+
+/** English; the actions translate it (src/server/profiles-i18n.ts). */
+const E = profilesEn.server.errors;
 
 export type ProfileLink = { label: string; url: string };
 
@@ -167,8 +171,8 @@ export async function getProfileForEdit(actor: Actor) {
 /** Re-checks catalog choices in the service, so callers that skip the form schema get the same rules. */
 function assertProfileArt(input: Pick<z.infer<typeof profileSchema>, "avatarKey" | "avatarArt" | "coverKey" | "coverArt">) {
   const errors: Record<string, string> = {};
-  if (input.avatarArt && !isArtId("avatar", input.avatarArt)) errors.avatarArt = "Choose an avatar from the illustration catalog";
-  if (input.coverArt && !isArtId("cover", input.coverArt)) errors.coverArt = "Choose a cover from the illustration catalog";
+  if (input.avatarArt && !isArtId("avatar", input.avatarArt)) errors.avatarArt = E.artAvatar;
+  if (input.coverArt && !isArtId("cover", input.coverArt)) errors.coverArt = E.artCover;
   if (input.avatarKey && input.avatarArt) errors.avatarArt = ART_CONFLICT_MESSAGE;
   if (input.coverKey && input.coverArt) errors.coverArt = ART_CONFLICT_MESSAGE;
   if (Object.keys(errors).length > 0) throw new ValidationError(Object.values(errors)[0], errors);
@@ -233,7 +237,7 @@ export async function upsertExperience(actor: Actor, input: z.infer<typeof exper
     if (res.count === 0) throw new NotFoundError();
   } else {
     const count = await db.experience.count({ where: { userId: actor.id } });
-    if (count >= 30) throw new NotFoundError("You can add up to 30 experiences.");
+    if (count >= 30) throw new NotFoundError(E.maxExperiences);
     await db.experience.create({ data: { ...data, userId: actor.id } });
   }
 }
@@ -256,7 +260,7 @@ export async function upsertEducation(actor: Actor, input: z.infer<typeof educat
     if (res.count === 0) throw new NotFoundError();
   } else {
     const count = await db.education.count({ where: { userId: actor.id } });
-    if (count >= 20) throw new NotFoundError("You can add up to 20 entries.");
+    if (count >= 20) throw new NotFoundError(E.maxEducation);
     await db.education.create({ data: { ...data, userId: actor.id } });
   }
 }

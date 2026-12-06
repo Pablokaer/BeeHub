@@ -7,6 +7,7 @@ import type { ActionState } from "@/lib/action-state";
 import { LOCALES } from "@/lib/i18n/locales";
 import { feedPtBR } from "@/lib/i18n/messages/feed";
 import { projectsPtBR } from "@/lib/i18n/messages/projects";
+import { profilesPtBR } from "@/lib/i18n/messages/profiles";
 import { localizeServerText } from "@/lib/i18n/server-text";
 import type { SiteRole } from "@/generated/prisma/enums";
 import { createSession } from "@/server/auth/service";
@@ -106,8 +107,8 @@ export type Gate =
  * runAction step), and a fixture may have saved pt-BR (AUTH-23), so a gate message is recognized in every wording.
  */
 const inEveryLanguage = (message: string, ...more: string[]) => new Set([...LOCALES.map((locale) => localizeServerText(locale, message)), ...more]);
-const UNAUTHENTICATED = inEveryLanguage(new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated, projectsPtBR.server.messages.signIn);
-const NOT_VERIFIED = inEveryLanguage(new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified, projectsPtBR.server.messages.verifyEmail);
+const UNAUTHENTICATED = inEveryLanguage(new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated, projectsPtBR.server.messages.signIn, profilesPtBR.server.generic.signIn);
+const NOT_VERIFIED = inEveryLanguage(new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified, projectsPtBR.server.messages.verifyEmail, profilesPtBR.server.generic.verifyEmail);
 
 /**
  * Calls the entry point as `user` (null = signed out) and reports only what its
