@@ -10,6 +10,7 @@ import { queueEmail } from "./mail/outbox";
 import { flushInlineJobs } from "./jobs/queue";
 import { applyAction, assertNotInvolved, assertStaff, moderationNotice, targetInfo } from "./moderation";
 import type { Actor } from "./auth/types";
+import { fill } from "@/lib/i18n/text";
 
 /** Content a signed-in member can appeal. Messages are deleted outright; suspended accounts appeal by emailed link. */
 const APPEALABLE_CONTENT: readonly ReportTarget[] = ["POST", "COMMENT", "PROJECT", "ORGANIZATION", "OPPORTUNITY"];
@@ -150,6 +151,9 @@ async function notifyUpheld(userId: string, type: ReportTarget, id: string, note
     await flushInlineJobs();
     return;
   }
-  const info = await targetInfo(type, id);
-  await moderationNotice(userId, `A moderator reviewed your appeal and your ${info?.noun ?? "content"} stays removed.${note ? ` Note: ${note}` : ""}`, "/notifications");
+  await moderationNotice(
+    userId,
+    (n) => [fill(n.moderation.appealUpheld, { noun: n.nouns[type] }), ...(note ? [fill(n.moderation.appealNote, { note })] : [])].join(" "),
+    "/notifications",
+  );
 }

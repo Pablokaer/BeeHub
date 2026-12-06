@@ -1,4 +1,6 @@
 import type { ActionState } from "@/lib/action-state";
+import type { Locale } from "./locales";
+import { noticesEn, noticesPtBR, type NoticesMessages } from "./messages/notices";
 import { fill } from "./text";
 
 /** A table of English text and its translation, matched by key. */
@@ -58,4 +60,25 @@ export function translateActionState<T>(state: ActionState<T>, messages: TextTab
     message: tr(state.message),
     ...(state.fieldErrors && { fieldErrors: Object.fromEntries(Object.entries(state.fieldErrors).map(([field, text]) => [field, tr(text)])) }),
   };
+}
+
+const noticeCatalogs: Record<Exclude<Locale, "en">, NoticesMessages> = { "pt-BR": noticesPtBR };
+
+/**
+ * The shared step every action and flash goes through (I18N-05, #233): `runAction` and `setFlash`
+ * (src/server/action-utils.ts) translate English service errors, zod messages and flashes through
+ * `notices.serverText`, with `notices.fieldLabels` for the `{label}` of the shared zod helpers. Text
+ * with no entry, or already translated, comes back unchanged, so an area's own table (for example
+ * `translateActionState` with `projects.server`) still applies afterwards.
+ */
+export function localizeServerText(locale: Locale, text: string): string {
+  if (locale === "en" || !text) return text;
+  const target = noticeCatalogs[locale];
+  return translateServerText(text, { from: noticesEn.serverText, to: target.serverText }, [{ from: noticesEn.fieldLabels, to: target.fieldLabels }]);
+}
+
+/** Field errors ({ field: message }) in the request's language. */
+export function localizeFieldErrors(locale: Locale, errors: Record<string, string>): Record<string, string> {
+  if (locale === "en") return errors;
+  return Object.fromEntries(Object.entries(errors).map(([field, message]) => [field, localizeServerText(locale, message)]));
 }
