@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
+import { getI18n } from "@/server/i18n";
 import Link from "next/link";
 import { Inbox } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { listSentApplications } from "@/server/applications";
-import { applicationStatusLabels, collaborationLabels } from "@/lib/constants";
-import { formatDate, timeAgo } from "@/lib/format";
+import { fill } from "@/lib/i18n/text";
 import { withdrawApplicationAction } from "@/app/actions/opportunities";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
@@ -12,23 +12,29 @@ import { ButtonLink } from "@/components/ui/button";
 import { ownerOf } from "@/components/opportunity-card";
 import { StatusTimeline, statusTone } from "@/components/application-status";
 
-export const metadata: Metadata = { title: "My applications" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.projects.applications.sentMetaTitle };
+}
 
 export default async function SentApplicationsPage() {
   const viewer = await requireViewerPage("/applications");
-  const apps = await listSentApplications(viewer);
+  const [apps, { t, fmt }] = await Promise.all([listSentApplications(viewer), getI18n()]);
+  const s = t.projects.applications;
+  const c = t.projects.common;
+  const L = t.projects.labels;
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="Applications" description="Follow the status of everything you've applied to." />
-      <Tabs label="Applications" items={[{ href: "/applications", label: "Sent", active: true, count: apps.length }, { href: "/applications/received", label: "Received" }]} />
+      <PageHeader title={s.title} description={s.sentDescription} />
+      <Tabs label={s.title} items={[{ href: "/applications", label: s.sent, active: true, count: apps.length }, { href: "/applications/received", label: s.received }]} />
       {apps.length === 0 ? (
-        <EmptyState icon={<Inbox />} title="You haven't applied to anything yet" action={<ButtonLink href="/opportunities?sort=match" size="sm">Find opportunities</ButtonLink>}>
-          Browse opportunities that match your skills and send your first application.
+        <EmptyState icon={<Inbox />} title={s.sentEmptyTitle} action={<ButtonLink href="/opportunities?sort=match" size="sm">{s.findOpportunities}</ButtonLink>}>
+          {s.sentEmptyBody}
         </EmptyState>
       ) : (
         <ul className="flex flex-col gap-3">
           {apps.map((a) => {
-            const owner = ownerOf(a.opportunity);
+            const owner = ownerOf(a.opportunity, c.aMember);
             return (
               <li key={a.id} className="panel flex flex-col gap-3 p-4 sm:flex-row">
                 <div className="shrink-0">{owner.logo}</div>
@@ -39,19 +45,19 @@ export default async function SentApplicationsPage() {
                         {a.opportunity.title}
                       </Link>
                       <p className="text-xs text-muted">
-                        {owner.name} · {collaborationLabels[a.opportunity.collaborationType]} · applied {formatDate(a.createdAt)}
-                        {a.organization && ` · as ${a.organization.name}`}
+                        {fill(s.sentMeta, { owner: owner.name, type: L.collaboration[a.opportunity.collaborationType], date: fmt.date(a.createdAt) })}
+                        {a.organization && fill(s.asOrg, { name: a.organization.name })}
                       </p>
                     </div>
-                    <Badge tone={statusTone(a.status)}>{applicationStatusLabels[a.status]}</Badge>
+                    <Badge tone={statusTone(a.status)}>{L.applicationStatus[a.status]}</Badge>
                   </div>
                   <StatusTimeline events={a.events} />
                   <p className="mt-2 line-clamp-2 text-[13px] text-ink-2">{a.message}</p>
                   <div className="mt-2 flex items-center gap-3 text-xs text-muted">
-                    <span>Updated {timeAgo(a.updatedAt)}</span>
+                    <span>{fill(s.updated, { time: fmt.timeAgo(a.updatedAt) })}</span>
                     {["RECEIVED", "IN_REVIEW", "CONTACTED"].includes(a.status) && (
-                      <ActionButton action={withdrawApplicationAction} fields={{ applicationId: a.id }} variant="ghost" confirm="Withdraw?">
-                        Withdraw
+                      <ActionButton action={withdrawApplicationAction} fields={{ applicationId: a.id }} variant="ghost" confirm={c.withdrawConfirm}>
+                        {c.withdraw}
                       </ActionButton>
                     )}
                   </div>

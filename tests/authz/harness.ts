@@ -5,6 +5,7 @@
  */
 import type { ActionState } from "@/lib/action-state";
 import { feedPtBR } from "@/lib/i18n/messages/feed";
+import { projectsPtBR } from "@/lib/i18n/messages/projects";
 import type { SiteRole } from "@/generated/prisma/enums";
 import { createSession } from "@/server/auth/service";
 import { isStaff } from "@/server/auth/types";
@@ -99,8 +100,8 @@ export type Gate =
   | { route: () => Promise<Response> };
 
 // Actions answer in the request's language (I18N-02), and a fixture may have saved pt-BR (AUTH-23).
-const UNAUTHENTICATED = new Set([new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated]);
-const NOT_VERIFIED = new Set([new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified]);
+const UNAUTHENTICATED = new Set([new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated, projectsPtBR.server.messages.signIn]);
+const NOT_VERIFIED = new Set([new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified, projectsPtBR.server.messages.verifyEmail]);
 
 /**
  * Calls the entry point as `user` (null = signed out) and reports only what its

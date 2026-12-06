@@ -195,7 +195,9 @@ const auth: ProbeTable = {
     run: async () => { const u = await mkUser(); return act(() => updateNotificationPreferences(u, [{ type: "POST_LIKE", inApp: false, email: false }])); },
   },
   "AUTH-23": {
-    gate: { action: setLocaleAction, fields: { locale: "pt-BR" } },
+    // The gate saves the choice on the shared unverified account, whose later gate checks read English
+    // error text: keep it English (#232 translates action errors into the member's saved language).
+    gate: { action: setLocaleAction, fields: { locale: "en" } },
     // Signed out, the choice lands in the cookie only; signed in, also on the member's own row.
     run: async (key) => {
       const me = key === "ANON" ? null : await mkUser();
