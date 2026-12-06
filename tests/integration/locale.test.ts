@@ -130,17 +130,11 @@ describe("interface language (I18N-01)", () => {
       expect(n.text).toBe(renderNotificationText({ key: "like", values: { name: "Ana" } }, "pt-BR"));
     });
 
-    it("falls back to a supported Accept-Language, and saves nothing without either", async () => {
-      const fromHeader = await createUser();
-      scope.headers = { origin: SITE, "accept-language": "fr-FR, pt;q=0.8" };
-      await startSession(fromHeader.id);
-      expect(await savedLocale(fromHeader.id)).toBe("pt-BR");
-
-      const silent = await createUser();
-      scope.cookies.clear();
-      scope.headers = { origin: SITE, "accept-language": "fr-FR, de" };
-      await startSession(silent.id);
-      expect(await savedLocale(silent.id)).toBeNull();
+    it("does not save a language guessed from Accept-Language", async () => {
+      const me = await createUser();
+      scope.headers = { origin: SITE, "accept-language": "pt-BR, en;q=0.5" };
+      await startSession(me.id);
+      expect(await savedLocale(me.id)).toBeNull();
     });
 
     it("never overwrites a saved language", async () => {

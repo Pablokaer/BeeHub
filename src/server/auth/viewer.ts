@@ -3,7 +3,7 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
-import { isLocale, LOCALE_COOKIE, matchAcceptLanguage } from "@/lib/i18n/locales";
+import { isLocale, LOCALE_COOKIE } from "@/lib/i18n/locales";
 import { env } from "../env";
 import { setLocaleCookie } from "../locale-cookie";
 import { clientIpFrom } from "../security/client-ip";
@@ -89,9 +89,10 @@ export async function getSessionToken() {
 export async function startSession(userId: string, opts: { twoFactorVerified?: boolean | undefined } = {}) {
   const ctx = await getRequestContext();
   const jar = await cookies();
-  // The language this browser shows (its cookie, else its Accept-Language), kept for a member who saved none.
-  const shown = jar.get(LOCALE_COOKIE)?.value;
-  const adoptLocale = isLocale(shown) ? shown : matchAcceptLanguage((await headers()).get("accept-language"));
+  // A language picked in this browser (the switcher's cookie) is kept for a member who saved none. Not
+  // Accept-Language: saving a guess would freeze it and override a later switch made while signed out.
+  const picked = jar.get(LOCALE_COOKIE)?.value;
+  const adoptLocale = isLocale(picked) ? picked : null;
   const { token, cookieExpiresAt, locale } = await createSession(userId, ctx, { ...opts, previousToken: jar.get(SESSION_COOKIE)?.value, adoptLocale });
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,

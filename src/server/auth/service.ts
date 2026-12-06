@@ -271,7 +271,7 @@ export function sessionExpiry(createdAt: Date, lastSeenAt: Date) {
  * Starts a session right after a password check. `previousToken` is the session cookie this browser
  * already carried: it is deleted in the same transaction, so signing in again (or as someone else)
  * never leaves the old session usable. `twoFactorVerified`: the sign-in included a second factor, so
- * staff tools are open for a few minutes. `adoptLocale`: the language this browser was showing
+ * staff tools are open for a few minutes. `adoptLocale`: the language picked in this browser
  * (I18N-07, #243); a member with no saved language keeps it, so the notifications and emails written
  * for them later (in `User.locale`) match what they saw. A saved language always wins.
  */
