@@ -12,6 +12,8 @@ import { sha256 } from "@/server/security/crypto";
 import { SESSION_COOKIE } from "@/server/auth/viewer";
 import { EmailNotVerifiedError, UnauthenticatedError, isAppError } from "@/server/errors";
 import { jar } from "./session-jar";
+import { LOCALES } from "@/lib/i18n/locales";
+import { localizeMessage } from "@/server/profiles-i18n";
 
 export type Outcome = string;
 
@@ -97,8 +99,11 @@ export type Gate =
   | { page: () => Promise<unknown> }
   | { route: () => Promise<Response> };
 
-const UNAUTHENTICATED = new UnauthenticatedError().message;
-const NOT_VERIFIED = new EmailNotVerifiedError().message;
+// In every language: a fixture account may have saved a language (AUTH-23 saves pt-BR for the
+// unverified one), and localized actions answer in it.
+const inEveryLocale = (message: string) => new Set(LOCALES.map((l) => localizeMessage(message, l)));
+const UNAUTHENTICATED = inEveryLocale(new UnauthenticatedError().message);
+const NOT_VERIFIED = inEveryLocale(new EmailNotVerifiedError().message);
 
 /**
  * Calls the entry point as `user` (null = signed out) and reports only what its
@@ -112,8 +117,8 @@ export async function gateOutcome(gate: Gate, user: { id: string } | null): Prom
       const fd = new FormData();
       for (const [k, v] of Object.entries(gate.fields ?? {})) fd.set(k, v);
       const r = await gate.action(null, fd);
-      if (r && !r.ok && r.message === UNAUTHENTICATED) return "401";
-      if (r && !r.ok && r.message === NOT_VERIFIED) return "V";
+      if (r && !r.ok && UNAUTHENTICATED.has(r.message)) return "401";
+      if (r && !r.ok && NOT_VERIFIED.has(r.message)) return "V";
       return "A";
     }
     if ("route" in gate) {
