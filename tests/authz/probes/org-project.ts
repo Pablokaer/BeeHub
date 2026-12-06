@@ -66,7 +66,7 @@ const addProjectMember = (projectId: string, role: MemberRole) =>
   mkUser().then(async (u) => (await db.projectMember.create({ data: { projectId, userId: u.id, role } }), u));
 
 const pendingInvitation = (data: { organizationId?: string; projectId?: string; inviterId: string }) =>
-  mkUser().then((u) => db.invitation.create({ data: { type: data.projectId ? "PROJECT_MEMBER" : "ORG_MEMBER", inviteeId: u.id, role: "MEMBER", ...data } }));
+  mkUser().then((u) => db.invitation.create({ data: { type: data.projectId ? "PROJECT_MEMBER" : "ORG_MEMBER", inviteeId: u.id, role: "MEMBER", expiresAt: new Date(Date.now() + 86_400_000), ...data } }));
 
 // ───────────── §3 Organization ─────────────
 

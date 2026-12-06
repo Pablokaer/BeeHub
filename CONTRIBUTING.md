@@ -35,6 +35,7 @@ The test runners apply migrations themselves.
 | `npm test` | Unit and integration tests (vitest) | `.env.test` (`collab_hub_test`), overridden by `TEST_DATABASE_URL` |
 | `npm run test:coverage` | The same, with the coverage thresholds CI enforces | same |
 | `npm run test:e2e` | Playwright against the standalone production build | `E2E_DATABASE_URL` (`collab_hub_e2e`) |
+| `npm run test:smoke` | Playwright smoke test against a running production image at `SMOKE_BASE_URL` (CI job `Production image smoke`) | none (the image's own) |
 | `npm run typecheck` / `npm run lint` | TypeScript and ESLint | none |
 
 To use another server or port without editing `.env.test`:
@@ -101,6 +102,7 @@ These checks must pass before a pull request can merge. They are the names to se
 | --- | --- | --- |
 | `test` | CI (`.github/workflows/ci.yml`) | Typecheck, lint, unit and integration tests with coverage thresholds, production build, e2e suite |
 | `Worker and migrate images` | CI | The `worker` and `migrate` Docker images build, the migrate image applies every migration to a throwaway Postgres, and the worker starts, reports healthy and stops cleanly |
+| `Production image smoke` | CI | The `runner` (web) image builds, starts in production mode against a Postgres migrated by the `migrate` image, reports ready with the commit as its version, and passes the Playwright smoke spec (`tests/smoke`: home, signup, login, `/api/health`) without logging an error. Added by #221: select it once that job has reported on `main` |
 | `Deploy blueprint (VPS)` | CI | The production compose file renders, the Caddyfile validates and the deploy scripts pass shellcheck |
 | `Migration guard` | CI | No destructive change in a new migration and no edit to a migration already on `main`. Added by #202: select it once that job has reported on `main` |
 | `npm audit (high/critical gate)` | Security (`.github/workflows/security.yml`) | High and critical npm advisories outside the allowlist |

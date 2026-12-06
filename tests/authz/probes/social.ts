@@ -6,10 +6,11 @@ import { addComment, createPost, deleteComment, deletePost, getPost, listComment
 import { getFeed } from "@/server/feed";
 import { searchPosts } from "@/server/search";
 import {
-  blockUser, cancelConnectionRequest, follow, listBlocked, removeConnection, respondToConnectionRequest, respondToFollowRequest, sendConnectionRequest, unblockUser,
-  unfollow,
+  blockUser, cancelConnectionRequest, follow, listBlocked, listConnections, listFollowers, listFollowing, mutualConnections, removeConnection, respondToConnectionRequest,
+  respondToFollowRequest, sendConnectionRequest, unblockUser, unfollow,
 } from "@/server/social/graph";
-import { updatePrivacy } from "@/server/profiles";
+import { getPublicProfile, updatePrivacy } from "@/server/profiles";
+import { suggestPeople } from "@/server/matching";
 import { blockConversationMember, getConversation, sendMessage, startConversation } from "@/server/messaging";
 import { listNotifications, markAllNotificationsRead, markNotificationRead, notify } from "@/server/notifications";
 import { fileReport } from "@/server/moderation";
@@ -363,6 +364,50 @@ const connections: ProbeTable = {
   "CON-05": { gate: { action: removeConnectionAction }, run: (k) => asConnection(k, "ACCEPTED", (a, o) => act(() => removeConnection(a, o.id))) },
 };
 
+/**
+ * A third party (owner) whose network holds the viewer V, a control member C and a member X
+ * blocked with V (`dir`: V blocked X, or X blocked V). X and C are connected to the owner and
+ * follow it both ways; M is a mutual connection of V and the owner, also blocked with V. The block
+ * rows are inserted directly, so the connections and follows survive and only the read filters
+ * can hide them.
+ */
+async function blockedNetwork(dir: "V_BLOCKED_X" | "X_BLOCKED_V") {
+  const [owner, v, c, x, m] = await Promise.all([mkUser(), mkUser(), mkUser(), mkUser(), mkUser()]);
+  await Promise.all([connect(owner.id, v.id), connect(owner.id, c.id), connect(owner.id, x.id), connect(owner.id, m.id), connect(v.id, m.id)]);
+  for (const u of [c, x]) {
+    await follow(u, { userId: owner.id });
+    await follow(owner, { userId: u.id });
+  }
+  for (const u of [x, m]) await (dir === "V_BLOCKED_X" ? block(v.id, u.id) : block(u.id, v.id));
+  return { owner, v, c, x, m };
+}
+
+/** BLK-05: X and M hidden from V on every list surface, while the control member C stays. */
+async function blockedHiddenFromLists(dir: "V_BLOCKED_X" | "X_BLOCKED_V"): Promise<Outcome> {
+  const { owner, v, c, x, m } = await blockedNetwork(dir);
+  const conn = (await listConnections(v, owner.id))?.items.map((u) => u.id);
+  const followers = (await listFollowers(v, owner.id))?.map((u) => u.id);
+  const following = (await listFollowing(v, owner.id))?.flatMap((r) => (r.user ? [r.user.id] : []));
+  const mutual = (await mutualConnections(v.id, owner.id)).users.map((u) => u.id);
+  const suggested = (await suggestPeople(v.id, 40)).map((s) => s.user.id);
+  const lists = [conn, followers, following, suggested];
+  if (lists.some((l) => !l?.includes(c.id))) return "N"; // the surfaces work at all
+  if (lists.some((l) => l?.includes(x.id) || l?.includes(m.id)) || mutual.includes(m.id)) return "N";
+  return "A";
+}
+
+/** BLK-06: the profile's counts equal the lengths of the lists V sees. */
+async function countsMatchLists(dir: "V_BLOCKED_X" | "X_BLOCKED_V"): Promise<Outcome> {
+  const { owner, v } = await blockedNetwork(dir);
+  const p = await getPublicProfile(v, owner.username);
+  if (!p || p.restricted) return "N";
+  const conn = (await listConnections(v, owner.id))?.items.length;
+  const followers = (await listFollowers(v, owner.id))?.length;
+  const following = (await listFollowing(v, owner.id))?.length;
+  const ok = p.connectionCount === conn && p.followerCount === followers && p.followingCount === following && p.mutual.count === p.mutual.users.length;
+  return ok ? "A" : "N";
+}
+
 const blocks: ProbeTable = {
   "BLK-01": {
     gate: { action: blockAction },
@@ -398,7 +443,7 @@ const blocks: ProbeTable = {
     run: async () => {
       const L = await mkProject();
       const outsider = await mkUser();
-      const inv = await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: L.project.id, inviteeId: outsider.id, inviterId: L.OWN.id } });
+      const inv = await db.invitation.create({ data: { type: "PROJECT_MEMBER", projectId: L.project.id, inviteeId: outsider.id, inviterId: L.OWN.id, expiresAt: new Date(Date.now() + 86_400_000) } });
       await blockUser(L.MEM, L.EDT.id);
       await blockUser(outsider, L.OWN.id);
       const stillTeammates = (await db.projectMember.count({ where: { projectId: L.project.id, userId: { in: [L.MEM.id, L.EDT.id] } } })) === 2;
@@ -406,6 +451,8 @@ const blocks: ProbeTable = {
       return stillTeammates && stillPending ? "A" : "N";
     },
   },
+  "BLK-05": { run: async () => same([await blockedHiddenFromLists("V_BLOCKED_X"), await blockedHiddenFromLists("X_BLOCKED_V")]) },
+  "BLK-06": { run: async () => same([await countsMatchLists("V_BLOCKED_X"), await countsMatchLists("X_BLOCKED_V")]) },
 };
 
 // ───────────── §12 Messages ─────────────

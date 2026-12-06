@@ -32,6 +32,11 @@ export const REPORT_EVIDENCE_RETENTION_DAYS = 180;
  * 6 months (Marco Civil da Internet, art. 15), so this is the legal floor and no shorter.
  */
 export const AUDIT_LOG_IP_RETENTION_DAYS = AUDIT_LOG_MIN_RETENTION_DAYS;
+/**
+ * Pending invitations past their expiry (SEC-19, `INVITATION_EXPIRY_DAYS`) are kept this long after they
+ * expired, so the invitee and the team see them as expired for a while, then deleted.
+ */
+export const EXPIRED_INVITATION_RETENTION_DAYS = 30;
 /** Rows deleted per statement. */
 export const PURGE_BATCH_SIZE = 1000;
 
@@ -180,4 +185,14 @@ export async function clearAuditLogIps({ now = new Date(), days = AUDIT_LOG_IP_R
   }
   logger.info("retention.purged", { table: "AuditLog", column: "ip", days, cleared });
   return { cleared };
+}
+
+/**
+ * Deletes PENDING invitations that expired more than `days` ago (SEC-19). Answered or cancelled
+ * invitations are kept: they are the team's membership history.
+ */
+export async function purgeExpiredInvitations({ now = new Date(), days = EXPIRED_INVITATION_RETENTION_DAYS, batchSize = PURGE_BATCH_SIZE }: PurgeOptions = {}) {
+  const deleted = await deleteInBatches("Invitation", Prisma.sql`status = 'PENDING' AND "expiresAt" < ${cutoff(now, days)}`, batchSize);
+  logger.info("retention.purged", { table: "Invitation", days, deleted });
+  return { deleted };
 }

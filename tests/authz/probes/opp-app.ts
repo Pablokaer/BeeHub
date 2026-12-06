@@ -239,6 +239,13 @@ const opp: ProbeTable = withSubjects(OPP_SUBJECTS, {
       }
     }])),
   },
+  "OPP-25": {
+    subjects: { MGR: ["EDT", "OD_EDT"] },
+    run: (k) => asApplication(k, {}, async ({ app: application, applicant }, a) => {
+      await block(applicant.id, a!.id);
+      return act(() => updateApplicationStatus(a!, application.id, "IN_REVIEW"));
+    }),
+  },
   "OPP-24": {
     custom: {
       MGR: async () => {

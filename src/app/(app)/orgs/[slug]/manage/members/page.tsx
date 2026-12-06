@@ -77,6 +77,7 @@ export default async function OrgMembersPage({ params }: PageProps<"/orgs/[slug]
                 <span className="flex-1">
                   {i.invitee.profile?.displayName} <span className="text-muted">@{i.invitee.username} · {memberRoleLabels[i.role]} · {timeAgo(i.createdAt)}</span>
                 </span>
+                {i.expired && <Badge tone="warn">Expired</Badge>}
                 {canManage && (
                   <ActionButton action={cancelInvitationAction} fields={{ invitationId: i.id }} variant="ghost">
                     Cancel

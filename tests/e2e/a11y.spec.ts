@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { account, newUserPage, signUpAndVerify, uid, L, type TestAccount } from "./helpers";
+import { account, newUserPage, sendMessage, signUpAndVerify, uid, L, type TestAccount } from "./helpers";
 import { THEME_STORAGE_KEY, type Theme } from "../../src/components/shell/theme";
 
 /**
@@ -98,9 +98,8 @@ test.describe("signed in", () => {
     await otherPage.getByRole("button", { name: "Message", exact: true }).click();
     await otherPage.waitForURL(/\/messages\/[a-z0-9]+$/);
     conversationPath = new URL(otherPage.url()).pathname;
-    await L(otherPage, "Message", { exact: true }).fill("Hi Ava, is the garden open to beginners?");
-    await otherPage.getByRole("button", { name: "Send" }).click();
-    await expect(otherPage.getByText("is the garden open to beginners?").first()).toBeVisible();
+    // Waits for the stored message, not the draft, before the context closes.
+    await sendMessage(otherPage, "Hi Ava, is the garden open to beginners?");
     await otherPage.context().close();
 
     storage = await page.context().storageState();

@@ -2,6 +2,7 @@ import "server-only";
 import { eraseStoredMedia } from "../auth/erasure";
 import { deliverOutboxEmail, failOutboxEmail } from "../mail/outbox";
 import { notifyMatchingMembers } from "../matching";
+import { runMatchScoreFill } from "../match-scores";
 import { deliverEntityFollowerNotifications, deliverMentionNotifications } from "../posts";
 import { logger } from "../logger";
 import { deliverSupportRequest, failSupportRequestDelivery } from "../support";
@@ -27,6 +28,10 @@ export const jobHandlers: JobHandlers = {
   },
   "notify-matching-members": async (p) => {
     await notifyMatchingMembers(p.opportunityId, p.actorId);
+  },
+  // Idempotent: only scores that are missing or outdated are written.
+  "fill-match-scores": async (p, ctx) => {
+    await runMatchScoreFill(p.userId, ctx.jobId);
   },
   // Throws on transport failure, so the queue retries with backoff; SENT only after SMTP accepted it.
   "send-email": async (p) => {

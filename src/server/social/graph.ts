@@ -125,14 +125,19 @@ export async function connectionIds(userId: string, tx: Tx = db): Promise<string
   return rows.map((r) => (r.userAId === userId ? r.userBId : r.userAId));
 }
 
-/** Accepted connections with active members: the same set listConnections pages through. */
-export async function connectionCount(userId: string) {
+/**
+ * Accepted connections with active members: the same set listConnections pages through.
+ * With a `viewerId` other than the owner, members blocked either way with the viewer are
+ * left out too, so the count matches the list that viewer sees.
+ */
+export async function connectionCount(userId: string, viewerId: string | null = null) {
+  const other = { status: "ACTIVE" as const, ...(viewerId && viewerId !== userId ? notBlockedWith(viewerId) : {}) };
   return db.connection.count({
     where: {
       status: "ACCEPTED",
       OR: [
-        { userAId: userId, userB: { status: "ACTIVE" } },
-        { userBId: userId, userA: { status: "ACTIVE" } },
+        { userAId: userId, userB: other },
+        { userBId: userId, userA: other },
       ],
     },
   });
@@ -264,7 +269,12 @@ export async function listConnectionRequests(actor: Actor) {
   return { incoming, outgoing };
 }
 
-/** Mutual connections of `a` and `b`: the active total plus the first `take`, by display name. */
+/**
+ * Mutual connections of `a` (the viewer) and `b`: the active total plus the first `take`, by
+ * display name. Members blocked either way with either side are never counted or shown. A block
+ * deletes the connection, so they can't normally be mutual; the filter keeps the hint safe even
+ * if a connection row outlived its block.
+ */
 export async function mutualConnections(a: string, b: string, take = 5) {
   if (a === b) return { count: 0, users: [] };
   const rows = await db.$queryRaw<{ id: string; total: bigint }[]>`
@@ -273,6 +283,8 @@ export async function mutualConnections(a: string, b: string, take = 5) {
     JOIN "User" u ON u.id = m.id
     JOIN "Profile" p ON p."userId" = u.id
     WHERE u.status = 'ACTIVE'
+      ${notBlockedWithSql(a, Prisma.sql`u.id`)}
+      ${notBlockedWithSql(b, Prisma.sql`u.id`)}
     ORDER BY p."displayName", u.id
     LIMIT ${Math.max(1, take)}`;
   const count = rows[0] ? Number(rows[0].total) : 0;
@@ -350,12 +362,42 @@ export async function listFollowRequests(actor: Actor) {
   });
 }
 
-export async function followerCount(target: FollowTarget) {
+/**
+ * Active followers of an organization or project, or of a member. For a member the count is the
+ * set listFollowers shows `viewerId`: active followers only and, for viewers other than the owner,
+ * none blocked either way with the viewer.
+ */
+export async function followerCount(target: FollowTarget, viewerId: string | null = null) {
+  if ("userId" in target) return db.follow.count({ where: followersWhere(target.userId, viewerId) });
   return db.follow.count({ where: { ...target, status: "ACTIVE" } });
 }
 
-export async function followingCount(userId: string) {
-  return db.follow.count({ where: { followerId: userId, status: "ACTIVE" } });
+/** What `userId` follows, counted over the same set listFollowing shows `viewerId`. */
+export async function followingCount(userId: string, viewerId: string | null = null) {
+  return db.follow.count({ where: followingWhere(userId, viewerId) });
+}
+
+/** The followers listFollowers returns and followerCount counts. */
+function followersWhere(ownerId: string, viewerId: string | null): Prisma.FollowWhereInput {
+  const others = viewerId && viewerId !== ownerId ? notBlockedWith(viewerId) : {};
+  return { userId: ownerId, status: "ACTIVE", follower: { status: "ACTIVE", ...others } };
+}
+
+/**
+ * The follows listFollowing returns and followingCount counts: active members (not blocked either
+ * way with a viewer other than the owner), active organizations and active public projects.
+ */
+function followingWhere(ownerId: string, viewerId: string | null): Prisma.FollowWhereInput {
+  const others = viewerId && viewerId !== ownerId ? notBlockedWith(viewerId) : {};
+  return {
+    followerId: ownerId,
+    status: "ACTIVE",
+    OR: [
+      { user: { status: "ACTIVE", ...others } },
+      { organization: { status: "ACTIVE" } },
+      { project: { status: "ACTIVE", visibility: "PUBLIC" } },
+    ],
+  };
 }
 
 export async function getFollowStatus(actorId: string | null | undefined, target: FollowTarget) {
@@ -371,9 +413,8 @@ export async function getFollowStatus(actorId: string | null | undefined, target
  */
 export async function listFollowers(viewer: Pick<Actor, "id"> | null, ownerId: string, opts: { take?: number } = {}) {
   if (!(await canSeeNetwork(viewer?.id ?? null, ownerId))) return null;
-  const viewerId = !viewer || viewer.id === ownerId ? null : viewer.id;
   const rows = await db.follow.findMany({
-    where: { userId: ownerId, status: "ACTIVE", follower: { status: "ACTIVE", ...(viewerId ? notBlockedWith(viewerId) : {}) } },
+    where: followersWhere(ownerId, viewer?.id ?? null),
     orderBy: { createdAt: "desc" },
     take: opts.take ?? 50,
     select: { follower: { select: userCardSelect } },
@@ -382,18 +423,13 @@ export async function listFollowers(viewer: Pick<Actor, "id"> | null, ownerId: s
 }
 
 /**
- * What `ownerId` follows (people, organizations, projects), newest first, as seen by `viewer`.
- * Same visibility, block and redaction rules as listFollowers.
+ * What `ownerId` follows (active people, active organizations, active public projects), newest
+ * first, as seen by `viewer`. Same visibility, block and redaction rules as listFollowers.
  */
 export async function listFollowing(viewer: Pick<Actor, "id"> | null, ownerId: string, opts: { take?: number } = {}) {
   if (!(await canSeeNetwork(viewer?.id ?? null, ownerId))) return null;
-  const viewerId = !viewer || viewer.id === ownerId ? null : viewer.id;
   const rows = await db.follow.findMany({
-    where: {
-      followerId: ownerId,
-      status: "ACTIVE",
-      ...(viewerId ? { OR: [{ userId: null }, { user: notBlockedWith(viewerId) }] } : {}),
-    },
+    where: followingWhere(ownerId, viewer?.id ?? null),
     orderBy: { createdAt: "desc" },
     take: opts.take ?? 50,
     select: {

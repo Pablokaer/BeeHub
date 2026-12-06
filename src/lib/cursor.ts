@@ -11,7 +11,8 @@
 export type CursorKey = {
   field: string;
   dir: "asc" | "desc";
-  type: "date" | "string";
+  /** "int": a whole number such as a match score (|n| up to 2^31). */
+  type: "date" | "string" | "int";
   /** Nullable columns sort their nulls explicitly; the seek predicate must agree with orderBy. */
   nulls?: "first" | "last";
 };
@@ -19,12 +20,13 @@ export type CursorKey = {
 /** One sort order. `tag` binds cursors to it; the last key must be the unique `id` tiebreak. */
 export type CursorSort = { tag: string; keys: readonly CursorKey[] };
 
-export type CursorValue = Date | string | null;
+export type CursorValue = Date | string | number | null;
 
 /** Longest raw cursor accepted; real cursors are far shorter. */
 export const MAX_CURSOR_LENGTH = 1024;
 const MAX_STRING = 400;
 const MAX_PAGE = 100_000;
+const MAX_INT = 2_147_483_647;
 /** Row ids are Prisma cuids (lowercase letters and digits). */
 const ID = /^[a-z0-9]{1,64}$/;
 // Postgres rejects NUL in text (22021); no other control character belongs in a sort key either.
@@ -42,7 +44,8 @@ export function encodeCursor(sort: CursorSort, page: number, row: Record<string,
   const k = sort.keys.map((key) => {
     const v = row[key.field];
     if (v === null || v === undefined) return null;
-    return v instanceof Date ? v.getTime() : String(v);
+    if (v instanceof Date) return v.getTime();
+    return key.type === "int" ? Number(v) : String(v);
   });
   const payload: Payload = { s: sort.tag, p: page, k };
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -74,6 +77,10 @@ export function decodeCursor(sort: CursorSort, raw: string | undefined | null): 
       // Years outside 1..9999 are valid JS dates but the pg adapter sends them as "0000-…"/"-1200-…", which Postgres rejects.
       if (Number.isNaN(d.getTime()) || d.getUTCFullYear() < 1 || d.getUTCFullYear() > 9999) return null;
       values.push(d);
+    } else if (key.type === "int") {
+      // Postgres INTEGER range, so a tampered value cannot overflow the comparison.
+      if (typeof v !== "number" || !Number.isInteger(v) || Math.abs(v) > MAX_INT) return null;
+      values.push(v);
     } else {
       if (typeof v !== "string" || v.length === 0 || v.length > MAX_STRING || CONTROL.test(v)) return null;
       if (key.field === "id" && !ID.test(v)) return null;

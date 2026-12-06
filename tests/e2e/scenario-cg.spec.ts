@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { account, addTags, expectToast, newUserPage, signUpAndVerify, uid, L, T, pickPosition } from "./helpers";
+import { account, addTags, expectToast, newUserPage, sendMessage, signUpAndVerify, uid, L, T, pickPosition } from "./helpers";
 
 test("Scenario C: an organization finds a partnership opportunity, applies and starts a conversation", async ({ page, browser }) => {
   const owner = account("acme", "Alice Acme");
@@ -45,9 +45,8 @@ test("Scenario C: an organization finds a partnership opportunity, applies and s
   await expect(T(page, "on behalf of")).toBeVisible();
   await page.getByRole("button", { name: /^Message Rui/ }).click();
   await page.waitForURL(/\/messages\/[a-z0-9]+$/);
-  await L(page, "Message", { exact: true }).fill("Hi Rui, thanks for your interest! When can we talk?");
-  await page.getByRole("button", { name: "Send" }).click();
-  await expect(T(page, "thanks for your interest")).toBeVisible();
+  // Stored before Rui looks: the unread badge below counts committed messages only.
+  await sendMessage(page, "Hi Rui, thanks for your interest! When can we talk?");
 
   await r.goto("/messages");
   // The unread badge is part of the link's name, after its visible label (WCAG 2.5.3).
@@ -57,9 +56,7 @@ test("Scenario C: an organization finds a partnership opportunity, applies and s
   expect(names.violations.map((v) => v.id)).toEqual([]);
   await r.getByRole("link", { name: /Alice Acme/ }).click();
   await expect(T(r, "thanks for your interest")).toBeVisible();
-  await L(r, "Message", { exact: true }).fill("Tomorrow at 10 works for us.");
-  await r.getByRole("button", { name: "Send" }).click();
-  await expect(T(r, "Tomorrow at 10 works for us.")).toBeVisible();
+  await sendMessage(r, "Tomorrow at 10 works for us.");
   // The other side receives it through polling without reloading.
   await expect(T(page, "Tomorrow at 10 works for us.")).toBeVisible({ timeout: 15_000 });
 });
