@@ -5,6 +5,8 @@ import { Plus, X } from "lucide-react";
 import { tagDisplayName, tagSlug } from "@/lib/tags";
 import { availablePresets } from "@/lib/profile-presets";
 import type { VocabularyGroup } from "@/lib/project-vocabulary";
+import { fill } from "@/lib/i18n/text";
+import { useUiMessages } from "@/components/i18n/use-ui";
 import { useFieldError } from "./form";
 import { cn } from "./cn";
 
@@ -44,11 +46,11 @@ export function TagInput({
   label,
   defaultValue = [],
   max = 20,
-  placeholder = "Type and press Enter",
+  placeholder,
   hint,
   suggest = true,
   presets = [],
-  presetsLabel = "Suggestions",
+  presetsLabel,
   vocabulary,
 }: {
   name: string;
@@ -65,7 +67,9 @@ export function TagInput({
   /** Curated vocabulary: suggested while typing and browsable by group under "Show all". */
   vocabulary?: readonly VocabularyGroup[];
 }) {
+  const ui = useUiMessages().tagInput;
   const [tags, setTags] = useState<string[]>(defaultValue);
+  const chipsLabel = presetsLabel ?? ui.suggestions;
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [active, setActive] = useState(-1);
@@ -168,7 +172,7 @@ export function TagInput({
           {tags.map((t) => (
             <span key={t} className="inline-flex items-center gap-1 rounded-full bg-accent-soft py-0.5 pl-2.5 pr-1 text-[13px] text-accent">
               {t}
-              <button type="button" aria-label={`Remove ${t}`} onClick={() => setTags((all) => all.filter((x) => x !== t))} className="rounded-full p-0.5 hover:bg-accent/10">
+              <button type="button" aria-label={fill(ui.remove, { tag: t })} onClick={() => setTags((all) => all.filter((x) => x !== t))} className="rounded-full p-0.5 hover:bg-accent/10">
                 <X className="size-3" />
               </button>
               <input type="hidden" name={name} value={t} />
@@ -185,7 +189,7 @@ export function TagInput({
             onFocus={() => setOpen(true)}
             onBlur={() => setTimeout(() => setOpen(false), 150)}
             onKeyDown={onKeyDown}
-            placeholder={tags.length >= max ? "Limit reached" : placeholder}
+            placeholder={tags.length >= max ? ui.limitReached : (placeholder ?? ui.placeholder)}
             disabled={tags.length >= max}
             role="combobox"
             aria-expanded={open && suggestions.length > 0}
@@ -218,14 +222,14 @@ export function TagInput({
         )}
       </div>
       {visiblePresets.length > 0 && tags.length < max && (
-        <div ref={presetsRef} role="group" aria-label={`${presetsLabel}: ${label}`} className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-muted">{presetsLabel}:</span>
+        <div ref={presetsRef} role="group" aria-label={`${chipsLabel}: ${label}`} className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted">{chipsLabel}:</span>
           {visiblePresets.map((p, i) => (
             <button
               key={p}
               type="button"
               data-preset
-              aria-label={`Add ${p}`}
+              aria-label={fill(ui.add, { tag: p })}
               onClick={() => {
                 focusPresetAt.current = i;
                 add(p);
@@ -243,7 +247,7 @@ export function TagInput({
               onClick={() => setShowAllPresets((v) => !v)}
               className="min-h-7 px-1.5 text-[13px] font-medium text-accent underline-offset-2 hover:underline"
             >
-              {showAllPresets ? "Show fewer" : `Show all (${remainingPresets.length})`}
+              {showAllPresets ? ui.showFewer : fill(ui.showAll, { count: remainingPresets.length })}
             </button>
           )}
         </div>
@@ -256,7 +260,7 @@ export function TagInput({
             onClick={() => setShowAllPresets((v) => !v)}
             className="min-h-7 px-0.5 text-[13px] font-medium text-accent underline-offset-2 hover:underline"
           >
-            {showAllPresets ? "Hide the full list" : `Browse all ${label.toLowerCase()} (${vocabularyCount})`}
+            {showAllPresets ? ui.hideList : fill(ui.browseAll, { label: label.toLowerCase(), count: vocabularyCount })}
           </button>
           {showAllPresets && (
             <div className="mt-1.5 flex max-h-80 flex-col gap-2.5 overflow-y-auto border border-line bg-sunken p-2.5">
@@ -268,7 +272,7 @@ export function TagInput({
                       <button
                         key={item}
                         type="button"
-                        aria-label={`Add ${item}`}
+                        aria-label={fill(ui.add, { tag: item })}
                         onClick={() => add(item)}
                         className="inline-flex min-h-7 items-center gap-1 rounded-full border border-line-strong bg-surface px-2.5 text-[13px] text-ink-2 hover:border-accent hover:bg-accent-soft hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                       >

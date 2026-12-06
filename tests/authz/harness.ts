@@ -5,6 +5,7 @@
  */
 import type { ActionState } from "@/lib/action-state";
 import { LOCALES } from "@/lib/i18n/locales";
+import { feedPtBR } from "@/lib/i18n/messages/feed";
 import { localizeServerText } from "@/lib/i18n/server-text";
 import type { SiteRole } from "@/generated/prisma/enums";
 import { createSession } from "@/server/auth/service";
@@ -100,12 +101,12 @@ export type Gate =
   | { route: () => Promise<Response> };
 
 /**
- * Action errors reach the member in their language (I18N-05), and AUTH-23's probe saves pt-BR for the
- * shared test accounts, so a gate message is recognized in every language.
+ * Actions answer in the request's language (I18N-02's localizeState, I18N-05's runAction step), and a
+ * fixture may have saved pt-BR (AUTH-23), so a gate message is recognized in every wording.
  */
-const inEveryLanguage = (message: string) => LOCALES.map((locale) => localizeServerText(locale, message));
-const UNAUTHENTICATED = inEveryLanguage(new UnauthenticatedError().message);
-const NOT_VERIFIED = inEveryLanguage(new EmailNotVerifiedError().message);
+const inEveryLanguage = (message: string, ...more: string[]) => new Set([...LOCALES.map((locale) => localizeServerText(locale, message)), ...more]);
+const UNAUTHENTICATED = inEveryLanguage(new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated);
+const NOT_VERIFIED = inEveryLanguage(new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified);
 
 /**
  * Calls the entry point as `user` (null = signed out) and reports only what its
@@ -119,8 +120,8 @@ export async function gateOutcome(gate: Gate, user: { id: string } | null): Prom
       const fd = new FormData();
       for (const [k, v] of Object.entries(gate.fields ?? {})) fd.set(k, v);
       const r = await gate.action(null, fd);
-      if (r && !r.ok && UNAUTHENTICATED.includes(r.message ?? "")) return "401";
-      if (r && !r.ok && NOT_VERIFIED.includes(r.message ?? "")) return "V";
+      if (r && !r.ok && UNAUTHENTICATED.has(r.message)) return "401";
+      if (r && !r.ok && NOT_VERIFIED.has(r.message)) return "V";
       return "A";
     }
     if ("route" in gate) {

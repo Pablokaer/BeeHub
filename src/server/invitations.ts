@@ -57,7 +57,7 @@ export async function inviteToProject(actor: Actor, projectId: string, input: In
     const inv = await db.invitation.create({
       data: { type: "PROJECT_MEMBER", projectId, inviteeId: invitee.id, inviterId: actor.id, role: input.role, title: input.title ?? null, message: input.message ?? null, expiresAt: invitationExpiresAt() },
     });
-    await notify({ userId: invitee.id, type: "INVITATION", actorId: actor.id, href: "/network/invitations", text: `You've been invited to join ${project.name}.` });
+    await notify({ userId: invitee.id, type: "INVITATION", actorId: actor.id, href: "/network/invitations", text: { key: "invitation", values: { entity: project.name } } });
     await audit({ actorId: actor.id, action: "project.member.invited", entityType: "Project", entityId: projectId, metadata: { inviteeId: invitee.id, role: input.role } });
     return inv;
   } catch (e) {
@@ -79,7 +79,7 @@ export async function inviteToOrganization(actor: Actor, organizationId: string,
     const inv = await db.invitation.create({
       data: { type: "ORG_MEMBER", organizationId, inviteeId: invitee.id, inviterId: actor.id, role: input.role, title: input.title ?? null, message: input.message ?? null, expiresAt: invitationExpiresAt() },
     });
-    await notify({ userId: invitee.id, type: "INVITATION", actorId: actor.id, href: "/network/invitations", text: `You've been invited to join ${org.name}.` });
+    await notify({ userId: invitee.id, type: "INVITATION", actorId: actor.id, href: "/network/invitations", text: { key: "invitation", values: { entity: org.name } } });
     await audit({ actorId: actor.id, action: "org.member.invited", entityType: "Organization", entityId: organizationId, metadata: { inviteeId: invitee.id, role: input.role } });
     return inv;
   } catch (e) {
@@ -144,9 +144,9 @@ export async function respondToInvitation(actor: Actor, invitationId: string, ac
     }
     if (inv.inviterId) {
       const me = await tx.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
-      const name = inv.project?.name ?? inv.organization?.name ?? "the team";
+      const name = inv.project?.name ?? inv.organization?.name;
       const href = inv.project ? `/p/${inv.project.slug}` : `/o/${inv.organization?.slug ?? ""}`;
-      await notify({ userId: inv.inviterId, type: "INVITATION_ACCEPTED", actorId: actor.id, href, text: `${me?.displayName ?? "Someone"} joined ${name}.` }, tx);
+      await notify({ userId: inv.inviterId, type: "INVITATION_ACCEPTED", actorId: actor.id, href, text: { key: "invitationAccepted", values: { name: me?.displayName, entity: name } } }, tx);
     }
   });
   await audit({ actorId: actor.id, action: accept ? "invitation.accepted" : "invitation.declined", entityType: "Invitation", entityId: inv.id });

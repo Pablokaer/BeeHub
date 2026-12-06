@@ -119,7 +119,7 @@ export async function notifyPendingApplicantsOfClose(closed: { id: string; title
       type: "APPLICATION_STATUS",
       actorId,
       href: "/applications",
-      text: `“${titles.get(a.opportunityId)}” has closed and no longer accepts applications.`,
+      text: { key: "opportunityClosed", values: { title: titles.get(a.opportunityId) } },
     });
   }
 }
