@@ -1,6 +1,7 @@
 import { forms, type Messages } from "./en";
 import { errorMessages } from "./errors";
 import { projectsPtBR } from "./projects";
+import { feedPtBR } from "./feed";
 
 /** Brazilian Portuguese catalog. Same keys as en.ts (the `Messages` type enforces it). */
 export const ptBR: Messages = {
@@ -225,6 +226,7 @@ export const ptBR: Messages = {
   },
   errors: errorMessages["pt-BR"],
   projects: projectsPtBR,
+  feed: feedPtBR,
   notFound: {
     title: "Esta página não está disponível",
     body: "Ela pode ter sido removida ou ficado privada, ou o link está errado.",

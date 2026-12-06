@@ -4,6 +4,8 @@
  * filtered out, 401 unauthenticated, V email not verified, R restricted stub.
  */
 import type { ActionState } from "@/lib/action-state";
+import { feedPtBR } from "@/lib/i18n/messages/feed";
+import { projectsPtBR } from "@/lib/i18n/messages/projects";
 import type { SiteRole } from "@/generated/prisma/enums";
 import { createSession } from "@/server/auth/service";
 import { isStaff } from "@/server/auth/types";
@@ -97,8 +99,9 @@ export type Gate =
   | { page: () => Promise<unknown> }
   | { route: () => Promise<Response> };
 
-const UNAUTHENTICATED = new UnauthenticatedError().message;
-const NOT_VERIFIED = new EmailNotVerifiedError().message;
+// Actions answer in the request's language (I18N-02), and a fixture may have saved pt-BR (AUTH-23).
+const UNAUTHENTICATED = new Set([new UnauthenticatedError().message, feedPtBR.server.generic.unauthenticated, projectsPtBR.server.messages.signIn]);
+const NOT_VERIFIED = new Set([new EmailNotVerifiedError().message, feedPtBR.server.generic.unverified, projectsPtBR.server.messages.verifyEmail]);
 
 /**
  * Calls the entry point as `user` (null = signed out) and reports only what its
@@ -112,8 +115,8 @@ export async function gateOutcome(gate: Gate, user: { id: string } | null): Prom
       const fd = new FormData();
       for (const [k, v] of Object.entries(gate.fields ?? {})) fd.set(k, v);
       const r = await gate.action(null, fd);
-      if (r && !r.ok && r.message === UNAUTHENTICATED) return "401";
-      if (r && !r.ok && r.message === NOT_VERIFIED) return "V";
+      if (r && !r.ok && UNAUTHENTICATED.has(r.message)) return "401";
+      if (r && !r.ok && NOT_VERIFIED.has(r.message)) return "V";
       return "A";
     }
     if ("route" in gate) {

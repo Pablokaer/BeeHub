@@ -5,7 +5,8 @@ import {
   listFollowers, listFollowing, mutualConnections, pair, removeConnection, respondToConnectionRequest, respondToFollowRequest, sendConnectionRequest, unfollow,
 } from "@/server/social/graph";
 import { addComment, createPost, deletePost, getPost, listComments, toggleLike, toggleSave, listSavedPosts } from "@/server/posts";
-import { getFeed } from "@/server/feed";
+import { feedReasonText, getFeed, type FeedReason } from "@/server/feed";
+import { feedEn, feedPtBR } from "@/lib/i18n/messages/feed";
 import { FEED_CONFIG } from "@/config/feed";
 import { createOrganization } from "@/server/organizations";
 import { createProject } from "@/server/projects";
@@ -16,6 +17,9 @@ import { createUser, drainJobs, resetDb, setSkills, viewerOf, withRecentTwoFacto
 import { createOpportunity } from "@/server/opportunities";
 import { suggestPeople } from "@/server/matching";
 import { required } from "@/lib/invariant";
+
+/** A feed reason as the English page words it. */
+const said = (reason: FeedReason | null | undefined) => feedReasonText(reason, feedEn);
 
 const post = (body: string, extra: Record<string, unknown> = {}) => ({ actingAs: "user", type: "TEXT" as const, body, imageKeys: [], ...extra });
 
@@ -387,6 +391,29 @@ describe("Scenario F: posts and interactions", () => {
     expect(await getPost(viewerOf(ana), update.id)).toBeNull();
   });
 
+  it("writes notifications in each recipient's saved language (I18N-02)", async () => {
+    const owner = await createUser({ name: "Olga Dona" });
+    const lia = await createUser({ name: "Lia Língua" });
+    const ben = await createUser({ name: "Ben English" });
+    await db.user.update({ where: { id: lia.id }, data: { locale: "pt-BR" } });
+    const p = await createProject(owner, { name: "Orbit", slug: "orbit-i18n", summary: "Satellite data made simple", category: "RESEARCH", stage: "MVP", visibility: "PUBLIC", isOpenSource: false, acceptsBeginners: false, tech: [], topics: [] });
+    await follow(lia, { projectId: p.id });
+    await follow(ben, { projectId: p.id });
+    const mine = await createPost(lia, post("Primeira publicação"));
+    await toggleLike(ben, mine.id);
+    await addComment(ben, { postId: mine.id, body: "Nice one" });
+    await createPost(owner, post(`Shipped! @${lia.username} @${ben.username}`, { actingAs: `project:${p.id}` }));
+    await drainJobs();
+    const texts = async (userId: string) => (await db.notification.findMany({ where: { userId }, orderBy: { createdAt: "asc" }, select: { type: true, text: true } })).map((n) => `${n.type}: ${n.text}`);
+    expect(await texts(lia.id)).toEqual(expect.arrayContaining([
+      "POST_LIKE: Ben English curtiu sua publicação.",
+      "POST_COMMENT: Ben English comentou: “Nice one”",
+      `MENTION: Olga Dona mencionou você: “Shipped! @${lia.username} @${ben.username}”`,
+      "ENTITY_UPDATE: Orbit publicou uma novidade.",
+    ]));
+    expect(await texts(ben.id)).toEqual(expect.arrayContaining([`MENTION: Olga Dona mentioned you: “Shipped! @${lia.username} @${ben.username}”`, "ENTITY_UPDATE: Orbit posted an update."]));
+  });
+
   it("ranks the feed by network, follows and interests", async () => {
     const me = await createUser();
     const friend = await createUser();
@@ -397,7 +424,8 @@ describe("Scenario F: posts and interactions", () => {
     const fp = await createPost(friend, post("Update from my friend"));
     const feed = await getFeed(viewerOf(me));
     expect(feed.items[0]?.post.id).toBe(fp.id);
-    expect(feed.items[0]?.reason).toBe("From your network");
+    expect(said(feed.items[0]?.reason)).toBe("From your network");
+    expect(feedReasonText(feed.items[0]?.reason, feedPtBR)).toBe("Da sua rede");
     expect(feed.items).toHaveLength(2);
     const latest = await getFeed(viewerOf(me), { mode: "latest" });
     expect(latest.items.map((i) => i.post.id)).toEqual([fp.id]);
@@ -428,10 +456,11 @@ describe("Scenario F: posts and interactions", () => {
     // Matching opportunity, then a post with two matching skills, then the network, then an
     // interest match; unrelated posts from strangers come last.
     expect(order[0]).toBe(oppPost.post.id);
-    expect(oppPost.reason).toMatch(/^Matches your skills: (React|TypeScript), (React|TypeScript)$/);
+    expect(said(oppPost.reason)).toMatch(/^Matches your skills: (React|TypeScript), (React|TypeScript)$/);
     expect(order.indexOf(skillPost.id)).toBeLessThan(order.indexOf(friendPost.id));
     expect(order.indexOf(friendPost.id)).toBeLessThan(order.indexOf(interestPost.id));
-    expect(feed.items.find((i) => i.post.id === interestPost.id)!.reason).toBe("Related to your interests: Education");
+    expect(said(feed.items.find((i) => i.post.id === interestPost.id)!.reason)).toBe("Related to your interests: Education");
+    expect(feedReasonText(feed.items.find((i) => i.post.id === interestPost.id)!.reason, feedPtBR)).toBe("Ligado aos seus interesses: Education");
     expect(order.at(-1)).toBe(unrelated.id);
   });
 
@@ -636,7 +665,7 @@ describe("Scenario F: posts and interactions", () => {
     const latest = await getFeed(viewerOf(me), { mode: "latest" });
     expect(latest.items.map((i) => i.post.id)).toEqual([b.id, a.id]);
     const forYou = await getFeed(viewerOf(me));
-    expect(forYou.items.slice(0, 2).map((i) => i.reason)).toEqual(["From your network", "From your network"]);
+    expect(forYou.items.slice(0, 2).map((i) => said(i.reason))).toEqual(["From your network", "From your network"]);
     expect(forYou.items.at(-1)!.post.id).toBe(s.id);
   });
 

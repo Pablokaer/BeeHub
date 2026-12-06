@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteCommentAction } from "@/app/actions/social";
-import { timeAgo } from "@/lib/format";
+import { formatterFor } from "@/lib/format";
+import type { Locale } from "@/lib/i18n/locales";
+import type { FeedMessages } from "@/lib/i18n/messages/feed";
 import { CommentForm } from "@/components/comment-form";
 import { ActionButton } from "@/components/ui/action-button";
 import { Avatar } from "@/components/ui/avatar";
@@ -21,7 +23,9 @@ type C = {
   mentions: MentionRef[];
 };
 
-function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: string | null; canModerate: boolean; onReply?: (() => void) | undefined }) {
+type Text = FeedMessages["comments"];
+
+function CommentItem({ c, viewerId, canModerate, onReply, t, locale }: { c: C; viewerId: string | null; canModerate: boolean; onReply?: (() => void) | undefined; t: Text; locale: Locale }) {
   const name = personName(c.author);
   return (
     <div id={`c-${c.id}`} className="flex gap-2.5">
@@ -35,15 +39,15 @@ function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: st
           <RichText text={c.body} mentions={c.mentions} className="mt-0.5 text-sm text-ink" />
         </div>
         <div className="mt-1 flex items-center gap-3 pl-1 text-xs text-muted">
-          <time dateTime={c.createdAt}>{timeAgo(c.createdAt)}</time>
+          <time dateTime={c.createdAt}>{formatterFor(locale).timeAgo(c.createdAt)}</time>
           {viewerId && onReply && (
             <button type="button" id={`reply-${c.id}`} onClick={onReply} className="font-medium hover:text-ink">
-              Reply
+              {t.reply}
             </button>
           )}
           {viewerId && (c.authorId === viewerId || canModerate) && (
-            <ActionButton action={deleteCommentAction} fields={{ commentId: c.id }} variant="ghost" size="sm" className="h-6 px-1 text-xs" confirm="Delete?">
-              Delete
+            <ActionButton action={deleteCommentAction} fields={{ commentId: c.id }} variant="ghost" size="sm" className="h-6 px-1 text-xs" confirm={t.deleteConfirm}>
+              {t.delete}
             </ActionButton>
           )}
           {viewerId && c.authorId !== viewerId && <ReportButton targetType="COMMENT" targetId={c.id} />}
@@ -53,7 +57,7 @@ function CommentItem({ c, viewerId, canModerate, onReply }: { c: C; viewerId: st
   );
 }
 
-export function Comments({ postId, comments, viewerId, canComment, canModerate }: { postId: string; comments: (C & { replies: C[] })[]; viewerId: string | null; canComment: boolean; canModerate: boolean }) {
+export function Comments({ postId, comments, viewerId, canComment, canModerate, t, locale }: { postId: string; comments: (C & { replies: C[] })[]; viewerId: string | null; canComment: boolean; canModerate: boolean; t: Text; locale: Locale }) {
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const toast = useToast();
   // Closing the reply composer (posted or cancelled) removes the focused field; send focus
@@ -66,8 +70,8 @@ export function Comments({ postId, comments, viewerId, canComment, canModerate }
   const closeReply = useCallback(() => setReplyTo(null), []);
   const replyPosted = useCallback(() => {
     setReplyTo(null);
-    toast("Reply posted.", "success");
-  }, [toast]);
+    toast(t.replyPosted, "success");
+  }, [toast, t.replyPosted]);
   useEffect(() => {
     if (replyTo !== null || !opener.current) return;
     const { id, el } = opener.current;
@@ -78,18 +82,18 @@ export function Comments({ postId, comments, viewerId, canComment, canModerate }
     target?.focus();
   }, [replyTo]);
   return (
-    <section id="comments" aria-label="Comments" className="flex flex-col gap-4">
-      {canComment && <CommentForm postId={postId} onDone={() => toast("Comment posted.", "success")} />}
-      {comments.length === 0 && <p className="text-sm text-muted">No comments yet.</p>}
+    <section id="comments" aria-label={t.region} className="flex flex-col gap-4">
+      {canComment && <CommentForm postId={postId} t={t} onDone={() => toast(t.commentPosted, "success")} />}
+      {comments.length === 0 && <p className="text-sm text-muted">{t.none}</p>}
       {comments.map((c) => (
         <div key={c.id} className="flex flex-col gap-3">
-          <CommentItem c={c} viewerId={viewerId} canModerate={canModerate} onReply={canComment ? () => openReply(c.id) : undefined} />
+          <CommentItem c={c} viewerId={viewerId} canModerate={canModerate} onReply={canComment ? () => openReply(c.id) : undefined} t={t} locale={locale} />
           {(c.replies.length > 0 || replyTo === c.id) && (
             <div className="ml-10 flex flex-col gap-3 border-l border-line pl-3">
               {c.replies.map((r) => (
-                <CommentItem key={r.id} c={r} viewerId={viewerId} canModerate={canModerate} onReply={canComment ? () => openReply(c.id) : undefined} />
+                <CommentItem key={r.id} c={r} viewerId={viewerId} canModerate={canModerate} onReply={canComment ? () => openReply(c.id) : undefined} t={t} locale={locale} />
               ))}
-              {replyTo === c.id && <CommentForm postId={postId} parentId={c.id} onDone={replyPosted} onCancel={closeReply} autoFocus />}
+              {replyTo === c.id && <CommentForm postId={postId} parentId={c.id} t={t} onDone={replyPosted} onCancel={closeReply} autoFocus />}
             </div>
           )}
         </div>

@@ -16,6 +16,14 @@ import { markAllNotificationsRead, markNotificationRead } from "@/server/notific
 import { fileReport, listAuditLogNetwork, resolveReport, setUserSuspended, type ModerationAction } from "@/server/moderation";
 import { fileAppeal, fileSuspensionAppeal, resolveAppeal, type AppealDecision } from "@/server/appeals";
 import { ValidationError } from "@/server/errors";
+import { getI18n } from "@/server/i18n";
+import { localizeState } from "@/server/localize-action";
+import { feedEn } from "@/lib/i18n/messages/feed";
+import type { Messages } from "@/lib/i18n/messages/en";
+
+/** Post, comment and notification results are worded in feedEn.server and shown in the request's language. */
+const say = feedEn.server;
+const feedServer = (m: Messages) => m.feed.server;
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "");
 
@@ -120,62 +128,68 @@ export async function blockInConversationAction(_prev: ActionState, formData: Fo
 // ───────────── Posts ─────────────
 
 export async function createPostAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireVerifiedViewer();
     const input = parseForm(postSchema, formData, ["imageKeys"]);
     await createPost(viewer, input);
     refresh();
-    return { ok: true, message: input.repostOfId && !input.body ? "Shared to your feed." : "Posted." };
+    return { ok: true, message: input.repostOfId && !input.body ? say.sharedToFeed : say.posted };
   });
+  return localizeState(state, feedServer);
 }
 
 export async function deletePostAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireViewer();
     await deletePost(viewer, str(formData, "postId"));
     if (formData.get("redirect")) {
-      await setFlash("Post deleted.");
+      await setFlash((await getI18n()).t.feed.server.postDeleted);
       redirect("/feed");
     }
     refresh();
-    return { ok: true, message: "Post deleted." };
+    return { ok: true, message: say.postDeleted };
   });
+  return localizeState(state, feedServer);
 }
 
 export async function toggleLikeAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireViewer();
     const r = await toggleLike(viewer, str(formData, "postId"));
     refresh();
     return { ok: true, data: r };
   });
+  return localizeState(state, feedServer);
 }
 
 export async function toggleSaveAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireViewer();
     const r = await toggleSave(viewer, str(formData, "postId"));
     refresh();
-    return { ok: true, message: r.saved ? "Saved for later." : "Removed from saved.", data: r };
+    return { ok: true, message: r.saved ? say.savedForLater : say.removedFromSaved, data: r };
   });
+  return localizeState(state, feedServer);
 }
 
 export async function commentAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireVerifiedViewer();
     await addComment(viewer, parseForm(commentSchema, formData));
     refresh();
     return { ok: true };
   });
+  return localizeState(state, feedServer);
 }
 
 export async function deleteCommentAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireViewer();
     await deleteComment(viewer, str(formData, "commentId"));
     refresh();
-    return { ok: true, message: "Comment deleted." };
+    return { ok: true, message: say.commentDeleted };
   });
+  return localizeState(state, feedServer);
 }
 
 // ───────────── Messages ─────────────
@@ -201,7 +215,7 @@ export async function sendMessageAction(_prev: ActionState, formData: FormData):
 // ───────────── Notifications ─────────────
 
 export async function markNotificationReadAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireViewer();
     // The destination is read from the viewer's own notification row, not the form.
     const href = await markNotificationRead(viewer, str(formData, "id"));
@@ -209,15 +223,17 @@ export async function markNotificationReadAction(_prev: ActionState, formData: F
     refresh();
     return { ok: true };
   });
+  return localizeState(state, feedServer);
 }
 
 export async function markAllNotificationsReadAction(_prev: ActionState): Promise<ActionState> {
-  return runAction(async () => {
+  const state = await runAction(async () => {
     const viewer = await requireViewer();
     await markAllNotificationsRead(viewer);
     refresh();
-    return { ok: true, message: "All caught up." };
+    return { ok: true, message: say.allCaughtUp };
   });
+  return localizeState(state, feedServer);
 }
 
 // ───────────── Reports & moderation ─────────────

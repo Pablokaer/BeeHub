@@ -14,6 +14,16 @@ import { canManageOpportunity, opportunityManagers } from "./opportunities";
 import { isAcceptingApplications } from "./opportunity-visibility";
 import { userCardSelect } from "./selects";
 import type { Actor } from "./auth/types";
+import type { NotificationKey, NotificationText } from "./notification-text";
+
+/** The APPLICATION_STATUS notification for every status but ACCEPTED (which welcomes the applicant). */
+const STATUS_NOTIFICATION: Record<Exclude<ApplicationStatus, "ACCEPTED">, NotificationKey> = {
+  RECEIVED: "applicationBackToReceived",
+  IN_REVIEW: "applicationInReview",
+  CONTACTED: "applicationContacted",
+  REJECTED: "applicationDeclined",
+  WITHDRAWN: "applicationWithdrawn",
+};
 
 /** Allowed transitions for the opportunity owner. WITHDRAWN is set only by the applicant. */
 export const STATUS_FLOW: Record<ApplicationStatus, ApplicationStatus[]> = {
@@ -77,9 +87,11 @@ export async function applyToOpportunity(actor: Actor, input: z.infer<typeof app
     db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } }),
     input.organizationId ? db.organization.findUnique({ where: { id: input.organizationId }, select: { name: true } }) : null,
   ]);
-  const who = org ? `${org.name} (via ${me?.displayName ?? "a member"})` : me?.displayName ?? "Someone";
+  const text: NotificationText = org
+    ? { key: "applicationReceivedVia", values: { org: org.name, member: me?.displayName, title: o.title } }
+    : { key: "applicationReceived", values: { name: me?.displayName, title: o.title } };
   for (const userId of await opportunityManagers(o)) {
-    await notify({ userId, type: "APPLICATION_RECEIVED", actorId: actor.id, href: `/applications/received?opportunity=${o.id}`, text: `${who} applied to “${o.title}”.` });
+    await notify({ userId, type: "APPLICATION_RECEIVED", actorId: actor.id, href: `/applications/received?opportunity=${o.id}`, text });
   }
   await audit({ actorId: actor.id, action: "application.submitted", entityType: "Application", entityId: applicationId, metadata: { opportunityId: o.id } });
   await recordFunnelEvent(actor.id, "APPLICATION_SENT");
@@ -163,8 +175,10 @@ export async function updateApplicationStatus(
     href: "/applications",
     text:
       status === "ACCEPTED"
-        ? `Your application to “${o.title}” was accepted${o.project ? ` — welcome to ${o.project.name}!` : "."}`
-        : `Your application to “${o.title}” is now: ${applicationStatusLabels[status]}.`,
+        ? o.project
+          ? { key: "applicationAcceptedProject", values: { title: o.title, project: o.project.name } }
+          : { key: "applicationAccepted", values: { title: o.title } }
+        : { key: STATUS_NOTIFICATION[status], values: { title: o.title } },
   });
   await audit({ actorId: actor.id, action: "application.status_changed", entityType: "Application", entityId: app.id, metadata: { from: app.status, to: status } });
   if (status === "ACCEPTED") await recordFunnelEvent(app.applicantId, "APPLICATION_ACCEPTED");
