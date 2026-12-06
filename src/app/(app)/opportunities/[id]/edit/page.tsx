@@ -1,26 +1,33 @@
 import type { Metadata } from "next";
+import { getI18n } from "@/server/i18n";
 import { orNotFound } from "@/server/page-utils";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { getOpportunityForEdit } from "@/server/opportunities";
 import { updateOpportunityAction } from "@/app/actions/opportunities";
 import { toDateInput } from "@/lib/format";
 import { PageHeader } from "@/components/ui/misc";
+import { fill } from "@/lib/i18n/text";
 import { OpportunityForm } from "../../opportunity-form";
 
-export const metadata: Metadata = { title: "Edit opportunity" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.projects.newOpportunity.editTitle };
+}
 
 export default async function EditOpportunityPage({ params }: PageProps<"/opportunities/[id]/edit">) {
   const { id } = await params;
   const viewer = await requireViewerPage(`/opportunities/${id}/edit`);
-  const o = await orNotFound(getOpportunityForEdit(viewer, id));
+  const [o, { t }] = await Promise.all([orNotFound(getOpportunityForEdit(viewer, id)), getI18n()]);
+  const n = t.projects.newOpportunity;
   const owner = o.projectId ? `project:${o.projectId}` : o.organizationId ? `org:${o.organizationId}` : "user";
-  const ownerLabel = o.project ? `Project · ${o.project.name}` : o.organization ? `Organization · ${o.organization.name}` : `Me · ${viewer.displayName}`;
+  const ownerLabel = o.project ? fill(n.ownerProject, { name: o.project.name }) : o.organization ? fill(n.ownerOrg, { name: o.organization.name }) : fill(n.ownerMe, { name: viewer.displayName });
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="Edit opportunity" />
+      <PageHeader title={n.editTitle} />
       <OpportunityForm
         action={updateOpportunityAction}
         owners={[{ value: owner, label: ownerLabel }]}
+        t={{ opportunityForm: t.projects.opportunityForm, common: t.projects.common, labels: t.projects.labels }}
         values={{
           id: o.id,
           owner,

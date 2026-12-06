@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import type { ActionState } from "@/lib/action-state";
-import { enumKeys, orgSizeLabels, orgTypeLabels } from "@/lib/constants";
+import { enumKeys } from "@/lib/constants";
+import { fill } from "@/lib/i18n/text";
+import type { ProjectsMessages } from "@/lib/i18n/messages/projects";
 import { slugify } from "@/lib/slug";
 import { ActionForm, Field, FormActions, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
 import { TagInput } from "@/components/ui/tag-input";
@@ -24,17 +26,33 @@ export type OrgFormValues = {
   tags: string[];
 };
 
-export function OrgForm({ action, values, submitLabel, canChangeSlug = true }: { action: (p: ActionState, f: FormData) => Promise<ActionState>; values?: OrgFormValues; submitLabel: string; canChangeSlug?: boolean }) {
+export function OrgForm({
+  action,
+  values,
+  submitLabel,
+  canChangeSlug = true,
+  t,
+}: {
+  action: (p: ActionState, f: FormData) => Promise<ActionState>;
+  values?: OrgFormValues;
+  submitLabel: string;
+  canChangeSlug?: boolean;
+  /** Catalog strings (I18N-04): this form's, the area's common ones and the enum labels. */
+  t: Pick<ProjectsMessages, "orgForm" | "common"> & { labels: Pick<ProjectsMessages["labels"], "orgType" | "orgSize"> };
+}) {
+  const f = t.orgForm;
+  const common = t.common;
+  const { orgType: typeLabels, orgSize: sizeLabels } = t.labels;
   const [slug, setSlug] = useState(values?.slug ?? "");
   const [touched, setTouched] = useState(!!values?.id);
   return (
     <ActionForm action={action} className="panel flex flex-col gap-5 p-5">
       {values?.id && <input type="hidden" name="organizationId" value={values.id} />}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Organization name" name="name">
+        <Field label={f.name} name="name">
           <Input name="name" defaultValue={values?.name} required maxLength={100} onChange={(e) => !touched && setSlug(slugify(e.target.value))} />
         </Field>
-        <Field label="Page URL" name="slug" hint={`/o/${slug || "your-org"} · also its @mention handle`}>
+        <Field label={f.url} name="slug" hint={fill(f.urlHint, { slug: slug || f.slugExample })}>
           <Input
             name="slug"
             value={slug}
@@ -48,50 +66,50 @@ export function OrgForm({ action, values, submitLabel, canChangeSlug = true }: {
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Type" name="type">
+        <Field label={f.type} name="type">
           <Select name="type" defaultValue={values?.type ?? "STARTUP"}>
-            {enumKeys(orgTypeLabels).map((v) => (
+            {enumKeys(typeLabels).map((v) => (
               <option key={v} value={v}>
-                {orgTypeLabels[v]}
+                {typeLabels[v]}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="Sector" name="industry" optional>
-          <Input name="industry" defaultValue={values?.industry ?? ""} maxLength={80} placeholder="Fintech, Education…" />
+        <Field label={f.sector} name="industry" optional>
+          <Input name="industry" defaultValue={values?.industry ?? ""} maxLength={80} placeholder={f.sectorPlaceholder} />
         </Field>
-        <Field label="Team size" name="size" optional>
+        <Field label={f.size} name="size" optional>
           <Select name="size" defaultValue={values?.size ?? ""}>
-            <option value="">Not specified</option>
-            {enumKeys(orgSizeLabels).map((v) => (
+            <option value="">{common.notSpecified}</option>
+            {enumKeys(sizeLabels).map((v) => (
               <option key={v} value={v}>
-                {orgSizeLabels[v]}
+                {sizeLabels[v]}
               </option>
             ))}
           </Select>
         </Field>
       </div>
-      <Field label="Tagline" name="tagline" optional>
+      <Field label={f.tagline} name="tagline" optional>
         <Input name="tagline" defaultValue={values?.tagline ?? ""} maxLength={140} />
       </Field>
-      <Field label="Description" name="description" optional>
+      <Field label={common.description} name="description" optional>
         <Textarea name="description" defaultValue={values?.description ?? ""} rows={6} maxLength={5000} />
       </Field>
-      <TagInput name="tags" label="Areas of expertise" defaultValue={values?.tags} max={20} />
+      <TagInput name="tags" label={f.tags} defaultValue={values?.tags} max={20} />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Website" name="website" optional>
+        <Field label={common.website} name="website" optional>
           <Input name="website" type="url" defaultValue={values?.website ?? ""} placeholder="https://" />
         </Field>
-        <Field label="Location" name="location" optional>
+        <Field label={common.location} name="location" optional>
           <Input name="location" defaultValue={values?.location ?? ""} maxLength={80} />
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <ImageUpload name="logoKey" label="Logo" purpose="logo" defaultKey={values?.logoKey} />
-        <ImageUpload name="coverKey" label="Cover image" purpose="cover" shape="wide" defaultKey={values?.coverKey} />
+        <ImageUpload name="logoKey" label={common.logo} purpose="logo" defaultKey={values?.logoKey} />
+        <ImageUpload name="coverKey" label={common.coverImage} purpose="cover" shape="wide" defaultKey={values?.coverKey} />
       </div>
       <FormActions>
-        <SubmitButton pendingLabel="Saving…">{submitLabel}</SubmitButton>
+        <SubmitButton pendingLabel={common.saving}>{submitLabel}</SubmitButton>
       </FormActions>
     </ActionForm>
   );

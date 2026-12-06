@@ -1,6 +1,8 @@
 import type { NotificationType } from "@/generated/prisma/enums";
 import type { PluralForms } from "@/lib/format";
 import { errorMessages } from "./errors";
+import { noticesEn } from "./notices";
+import { projectsEn } from "./projects";
 import { feedEn } from "./feed";
 
 /** Plural forms of a phrase (see formatterFor().count in src/lib/format.ts). */
@@ -238,6 +240,8 @@ export const en = {
     },
   },
   errors: errorMessages.en,
+  notices: noticesEn,
+  projects: projectsEn,
   feed: feedEn,
   notFound: {
     title: "This page isn't available",

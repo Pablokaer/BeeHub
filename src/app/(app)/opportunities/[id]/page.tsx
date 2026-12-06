@@ -9,11 +9,8 @@ import { getOpportunity, isOpportunityVisibleToOutsider } from "@/server/opportu
 import { suggestCandidatesFor } from "@/server/matching";
 import { listPublishIdentities } from "@/server/authz";
 import { canMessage } from "@/server/messaging";
-import {
-  applicationStatusLabels, collaborationLabels, commitmentLabels, compensationLabels, durationLabels, experienceLabels, opportunityCategoryLabels,
-  opportunityStatusLabels, workModeLabels,
-} from "@/lib/constants";
-import { formatDate, timeAgo } from "@/lib/format";
+import { getI18n } from "@/server/i18n";
+import { fill } from "@/lib/i18n/text";
 import { setOpportunityStatusAction, withdrawApplicationAction } from "@/app/actions/opportunities";
 import { startConversationAction } from "@/app/actions/social";
 import { ActionButton } from "@/components/ui/action-button";
@@ -33,8 +30,8 @@ const loadOpportunity = cache(getOpportunity);
 
 export async function generateMetadata({ params }: PageProps<"/opportunities/[id]">): Promise<Metadata> {
   const { id } = await params;
-  const data = await loadOpportunity(await getViewer(), id);
-  if (!data) return { title: "Opportunity", robots: NOINDEX };
+  const [data, { t }] = await Promise.all([loadOpportunity(await getViewer(), id), getI18n()]);
+  if (!data) return { title: t.projects.opportunityPage.metaTitle, robots: NOINDEX };
   const { opportunity: o, accepting } = data;
   return entityMetadata({
     title: o.title,
@@ -50,10 +47,13 @@ export async function generateMetadata({ params }: PageProps<"/opportunities/[id
 export default async function OpportunityPage({ params }: PageProps<"/opportunities/[id]">) {
   const { id } = await params;
   const viewer = await getViewer();
-  const data = await loadOpportunity(viewer, id);
+  const [data, { t, fmt }] = await Promise.all([loadOpportunity(viewer, id), getI18n()]);
   if (!data) notFound();
   const { opportunity: o, canManage, accepting, myApplication, match } = data;
-  const owner = ownerOf(o);
+  const op = t.projects.opportunityPage;
+  const c = t.projects.common;
+  const L = t.projects.labels;
+  const owner = ownerOf(o, c.aMember);
   const skills = o.tags.filter((t) => t.kind === "SKILL").map((t) => t.tag);
   const topics = o.tags.filter((t) => t.kind === "TOPIC").map((t) => t.tag);
   const orgs = viewer && !canManage ? (await listPublishIdentities(viewer.id)).orgs : [];
@@ -68,7 +68,7 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
             {owner.name}
           </MaybeLink>
           <p className="eyebrow mt-4 !normal-case !tracking-normal text-signal">
-            Looking for
+            {c.lookingFor}
             {findPosition(o.position) && (
               <>
                 {" · "}
@@ -80,108 +80,108 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
           </p>
           <h1 className="text-2xl font-semibold leading-tight">{o.title}</h1>
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {o.status !== "OPEN" && <Badge tone="warn">{opportunityStatusLabels[o.status]}</Badge>}
-            <Badge tone="signal">{collaborationLabels[o.collaborationType]}</Badge>
-            <Badge>{opportunityCategoryLabels[o.category]}</Badge>
-            <Badge>{workModeLabels[o.workMode]}{o.location ? ` · ${o.location}` : ""}</Badge>
-            {o.isPaid ? <Badge tone="success">Paid</Badge> : <Badge>Unpaid</Badge>}
+            {o.status !== "OPEN" && <Badge tone="warn">{L.opportunityStatus[o.status]}</Badge>}
+            <Badge tone="signal">{L.collaboration[o.collaborationType]}</Badge>
+            <Badge>{L.opportunityCategory[o.category]}</Badge>
+            <Badge>{L.workMode[o.workMode]}{o.location ? ` · ${o.location}` : ""}</Badge>
+            {o.isPaid ? <Badge tone="success">{c.paid}</Badge> : <Badge>{c.unpaid}</Badge>}
           </div>
           <p className="mt-3 text-[13px] text-muted">
-            Published {timeAgo(o.publishedAt ?? o.createdAt)}
+            {fill(op.published, { time: fmt.timeAgo(o.publishedAt ?? o.createdAt) })}
             {o.deadline && (
               <>
                 {" · "}
-                <CalendarClock className="inline size-3.5 align-[-2px]" aria-hidden /> Apply by {formatDate(o.deadline)}
+                <CalendarClock className="inline size-3.5 align-[-2px]" aria-hidden /> {fill(c.applyBy, { date: fmt.date(o.deadline) })}
               </>
             )}
           </p>
         </section>
         <Panel>
-          <SectionTitle>Description</SectionTitle>
+          <SectionTitle>{c.description}</SectionTitle>
           <RichText text={o.description} className="text-sm leading-relaxed text-ink-2" />
         </Panel>
         <Panel>
-          <SectionTitle>Details</SectionTitle>
+          <SectionTitle>{op.details}</SectionTitle>
           <KeyValue
             items={[
-              { label: "Collaboration", value: collaborationLabels[o.collaborationType] },
-              { label: "Work mode", value: workModeLabels[o.workMode] },
-              { label: "Location", value: o.location },
-              { label: "Experience", value: o.experienceLevel ? experienceLabels[o.experienceLevel] : "Any level" },
-              { label: "Duration", value: o.duration ? durationLabels[o.duration] : null },
-              { label: "Availability", value: o.commitment ? commitmentLabels[o.commitment] : null },
-              { label: "Compensation", value: `${compensationLabels[o.compensationType]}${o.compensation ? ` · ${o.compensation}` : ""}` },
+              { label: op.collaboration, value: L.collaboration[o.collaborationType] },
+              { label: op.workMode, value: L.workMode[o.workMode] },
+              { label: c.location, value: o.location },
+              { label: op.experience, value: o.experienceLevel ? L.experience[o.experienceLevel] : c.anyLevel },
+              { label: op.duration, value: o.duration ? L.duration[o.duration] : null },
+              { label: op.availability, value: o.commitment ? L.commitment[o.commitment] : null },
+              { label: op.compensation, value: `${L.compensation[o.compensationType]}${o.compensation ? ` · ${o.compensation}` : ""}` },
             ]}
           />
           {skills.length > 0 && (
             <>
-              <h3 className="mb-2 mt-4 text-sm font-semibold">Skills wanted</h3>
+              <h3 className="mb-2 mt-4 text-sm font-semibold">{op.skillsWanted}</h3>
               <TagList tags={skills} max={15} />
             </>
           )}
           {topics.length > 0 && (
             <>
-              <h3 className="mb-2 mt-4 text-sm font-semibold">Topics</h3>
+              <h3 className="mb-2 mt-4 text-sm font-semibold">{c.topics}</h3>
               <TagList tags={topics} max={10} />
             </>
           )}
         </Panel>
         {o.project && (
           <Panel>
-            <SectionTitle>About {o.project.name}</SectionTitle>
+            <SectionTitle>{fill(op.aboutProject, { name: o.project.name })}</SectionTitle>
             <p className="text-sm text-ink-2">{o.project.summary}</p>
             <Link href={`/p/${o.project.slug}`} className="link mt-2 inline-block text-sm">
-              View project
+              {op.viewProject}
             </Link>
           </Panel>
         )}
         {viewer && !canManage && (
           <div>
-            <ReportButton targetType="OPPORTUNITY" targetId={o.id} label="Report this opportunity" />
+            <ReportButton targetType="OPPORTUNITY" targetId={o.id} label={op.report} />
           </div>
         )}
       </article>
 
-      <aside aria-label={canManage ? "Manage this opportunity" : "Apply to this opportunity"} className="flex flex-col gap-4">
+      <aside aria-label={canManage ? op.asideManage : op.asideApply} className="flex flex-col gap-4">
         {canManage ? (
           <>
             <Panel>
-              <SectionTitle>Manage</SectionTitle>
+              <SectionTitle>{c.manage}</SectionTitle>
               <p className="flex items-center gap-1.5 text-sm">
-                <Users className="size-4 text-muted" aria-hidden /> {o._count.applications} application{o._count.applications === 1 ? "" : "s"}
+                <Users className="size-4 text-muted" aria-hidden /> {fmt.count(o._count.applications, c.applications)}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <ButtonLink href={`/applications/received?opportunity=${o.id}`} size="sm">
-                  Review applications
+                  {op.reviewApplications}
                 </ButtonLink>
                 <ButtonLink href={`/opportunities/${o.id}/edit`} size="sm" variant="secondary">
-                  <Pencil className="size-3.5" aria-hidden /> Edit
+                  <Pencil className="size-3.5" aria-hidden /> {c.edit}
                 </ButtonLink>
               </div>
               <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
                 {(o.status === "DRAFT" || o.status === "CLOSED" || o.status === "FILLED") && (
                   <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "OPEN" }} variant="primary">
-                    {o.status === "DRAFT" ? "Publish" : "Reopen"}
+                    {o.status === "DRAFT" ? c.publish : c.reopen}
                   </ActionButton>
                 )}
                 {o.status === "OPEN" && (
                   <>
                     <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "CLOSED" }}>
-                      Close applications
+                      {op.closeApplications}
                     </ActionButton>
                     <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "FILLED" }}>
-                      Mark filled
+                      {op.markFilled}
                     </ActionButton>
                   </>
                 )}
                 {o.status !== "ARCHIVED" && (
-                  <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "ARCHIVED" }} variant="ghost" confirm="Archive?">
-                    Archive
+                  <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "ARCHIVED" }} variant="ghost" confirm={op.archiveConfirm}>
+                    {op.archive}
                   </ActionButton>
                 )}
                 {o.status === "ARCHIVED" && (
                   <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "CLOSED" }}>
-                    Unarchive
+                    {op.unarchive}
                   </ActionButton>
                 )}
               </div>
@@ -196,50 +196,50 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
           <Panel>
             {!viewer ? (
               <>
-                <SectionTitle>Interested?</SectionTitle>
-                <p className="text-sm text-muted">Sign in to apply and see how well this matches your profile.</p>
+                <SectionTitle>{op.interested}</SectionTitle>
+                <p className="text-sm text-muted">{op.signInBody}</p>
                 <ButtonLink href={`/login?next=/opportunities/${o.id}`} className="mt-3 w-full">
-                  Sign in to apply
+                  {op.signIn}
                 </ButtonLink>
               </>
             ) : myApplication && myApplication.status !== "WITHDRAWN" ? (
               <>
-                <SectionTitle>Your application</SectionTitle>
+                <SectionTitle>{op.yourApplication}</SectionTitle>
                 <p className="text-sm">
-                  Status: <Badge tone={myApplication.status === "ACCEPTED" ? "success" : myApplication.status === "REJECTED" ? "danger" : "accent"}>{applicationStatusLabels[myApplication.status]}</Badge>
+                  {op.status} <Badge tone={myApplication.status === "ACCEPTED" ? "success" : myApplication.status === "REJECTED" ? "danger" : "accent"}>{L.applicationStatus[myApplication.status]}</Badge>
                 </p>
-                <p className="mt-1 text-xs text-muted">Sent {timeAgo(myApplication.createdAt)}</p>
+                <p className="mt-1 text-xs text-muted">{fill(op.sent, { time: fmt.timeAgo(myApplication.createdAt) })}</p>
                 <div className="mt-3 flex gap-2">
                   <ButtonLink href="/applications" size="sm" variant="secondary">
-                    Track applications
+                    {op.track}
                   </ButtonLink>
                   {["RECEIVED", "IN_REVIEW", "CONTACTED"].includes(myApplication.status) && (
-                    <ActionButton action={withdrawApplicationAction} fields={{ applicationId: myApplication.id }} variant="ghost" confirm="Withdraw?" swapFocus={`application:${o.id}`}>
-                      Withdraw
+                    <ActionButton action={withdrawApplicationAction} fields={{ applicationId: myApplication.id }} variant="ghost" confirm={c.withdrawConfirm} swapFocus={`application:${o.id}`}>
+                      {c.withdraw}
                     </ActionButton>
                   )}
                 </div>
               </>
             ) : !accepting ? (
               <>
-                <SectionTitle>Applications closed</SectionTitle>
-                <p className="text-sm text-muted">This opportunity is no longer accepting applications.</p>
+                <SectionTitle>{op.closedTitle}</SectionTitle>
+                <p className="text-sm text-muted">{op.closedBody}</p>
               </>
             ) : !viewer.emailVerified ? (
               <>
-                <SectionTitle>Apply</SectionTitle>
-                <p className="text-sm text-muted">Confirm your email address to apply.</p>
+                <SectionTitle>{op.apply}</SectionTitle>
+                <p className="text-sm text-muted">{op.confirmEmail}</p>
               </>
             ) : (
               <>
-                <SectionTitle>Apply</SectionTitle>
-                <ApplyForm opportunityId={o.id} orgs={orgs.map((x) => ({ id: x.id, name: x.name }))} />
+                <SectionTitle>{op.apply}</SectionTitle>
+                <ApplyForm opportunityId={o.id} orgs={orgs.map((x) => ({ id: x.id, name: x.name }))} t={t.projects.applyForm} />
               </>
             )}
             {creatorMessage && o.createdBy && (
               <div className="mt-4 border-t border-line pt-3">
                 <ActionButton action={startConversationAction} fields={{ userId: o.createdBy.id }}>
-                  Message {o.createdBy.profile?.displayName}
+                  {fill(c.messageName, { name: o.createdBy.profile?.displayName ?? "" })}
                 </ActionButton>
               </div>
             )}
@@ -252,12 +252,13 @@ export default async function OpportunityPage({ params }: PageProps<"/opportunit
 }
 
 async function Candidates({ viewerId, opportunityId }: { viewerId: string; opportunityId: string }) {
-  const people = await suggestCandidatesFor(viewerId, opportunityId, 6);
+  const [people, { t }] = await Promise.all([suggestCandidatesFor(viewerId, opportunityId, 6), getI18n()]);
+  const op = t.projects.opportunityPage;
   return (
     <Panel>
-      <SectionTitle>Suggested people</SectionTitle>
+      <SectionTitle>{op.suggested}</SectionTitle>
       {people.length === 0 ? (
-        <p className="text-[13px] text-muted">No strong matches yet. Members whose skills fit will appear here as they join.</p>
+        <p className="text-[13px] text-muted">{op.suggestedEmpty}</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {people.map(({ user, match }) => {

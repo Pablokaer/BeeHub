@@ -12,7 +12,9 @@ import {
   accountDeletionTemplate,
   accountRecoveredTemplate,
   deletionCancelledTemplate,
+  defaultSuspensionReason,
   emailChangeConfirmTemplate,
+  emailLocale,
   emailChangeNoticeTemplate,
   emailChangeRevertedTemplate,
   emailInUseTemplate,
@@ -199,7 +201,7 @@ async function discardToken(rendered: Rendered) {
 }
 
 const nameOf = (u: { username: string; profile: { displayName: string } | null }) => u.profile?.displayName ?? u.username;
-const userSelect = { email: true, pendingEmail: true, username: true, status: true, emailVerifiedAt: true, profile: { select: { displayName: true } } } as const;
+const userSelect = { email: true, pendingEmail: true, username: true, status: true, emailVerifiedAt: true, locale: true, profile: { select: { displayName: true } } } as const;
 
 /** Renders the email; null when it no longer applies (CANCELLED), RELEASE for a digest whose recipient changed. */
 async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null> {
@@ -226,24 +228,24 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
         orderBy: { resolvedAt: "desc" },
         select: { resolutionNote: true },
       });
-      return suspensionAppealUpheldTemplate(nameOf(user), appeal?.resolutionNote ?? null);
+      return suspensionAppealUpheldTemplate(nameOf(user), appeal?.resolutionNote ?? null, emailLocale(user.locale));
     }
     case "email-in-use": {
       // Only while that address is still the pending request; a newer request or a cancel supersedes it.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED" || !sameAddress(user.pendingEmail, row.to)) return null;
-      return emailInUseTemplate();
+      return emailInUseTemplate(emailLocale(user.locale));
     }
     case "account-recovered": {
       // To every address the account had at the time, even if it changed since: the point is that each one hears of it.
       const user = await db.user.findUnique({ where: { id: row.userId }, select: { ...userSelect, twoFactor: { select: { enabledAt: true } } } });
       if (!user || user.status === "DELETED") return null;
-      return accountRecoveredTemplate(nameOf(user), { addressRemoved: !sameAddress(user.email, row.to), twoFactorOff: !user.twoFactor?.enabledAt });
+      return accountRecoveredTemplate(nameOf(user), { addressRemoved: !sameAddress(user.email, row.to), twoFactorOff: !user.twoFactor?.enabledAt }, emailLocale(user.locale));
     }
     case "email-change-reverted": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED") return null;
-      return emailChangeRevertedTemplate();
+      return emailChangeRevertedTemplate(emailLocale(user.locale));
     }
     case "password-changed":
     case "failed-logins":
@@ -253,10 +255,11 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
       if (!user || user.status === "DELETED") return null;
       const name = nameOf(user);
-      if (row.kind === "password-changed") return passwordChangedTemplate(name);
-      if (row.kind === "failed-logins") return failedLoginsTemplate(name);
-      if (row.kind === "signup-attempt") return signupAttemptTemplate(name);
-      return deletionCancelledTemplate(name);
+      const locale = emailLocale(user.locale);
+      if (row.kind === "password-changed") return passwordChangedTemplate(name, locale);
+      if (row.kind === "failed-logins") return failedLoginsTemplate(name, locale);
+      if (row.kind === "signup-attempt") return signupAttemptTemplate(name, locale);
+      return deletionCancelledTemplate(name, locale);
     }
     case "notification-digest": {
       const user = await db.user.findUnique({ where: { id: row.userId }, select: userSelect });
@@ -274,7 +277,7 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
       const userId = row.userId;
       const all = createUnsubscribeToken(userId, "ALL");
       const categories = [...new Set(items.map((i) => i.type))].map((type) => ({ type, url: unsubscribePageUrl(createUnsubscribeToken(userId, type)) }));
-      const tpl = notificationDigestTemplate(nameOf(user), items, { all: unsubscribePageUrl(all), categories });
+      const tpl = notificationDigestTemplate(nameOf(user), items, { all: unsubscribePageUrl(all), categories }, emailLocale(user.locale));
       return { ...tpl, headers: listUnsubscribeHeaders(all) };
     }
     default:
@@ -285,7 +288,6 @@ async function render(row: OutboxRow): Promise<Rendered | typeof RELEASE | null>
 const sameAddress = (a: string | null | undefined, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
 
 type User = { email: string; pendingEmail: string | null; status: string; emailVerifiedAt: Date | null; deletionScheduledFor: Date | null };
-const DEFAULT_SUSPENSION_REASON = "A violation of our community guidelines";
 
 /**
  * Whether the email still applies, and the address the token is bound to (AuthToken.email). For the
@@ -333,17 +335,17 @@ async function issueTokenAndRender(row: OutboxRow, userId: string, type: Emailed
     if (!user || !target) return null;
     const expiresAt = type === "ACCOUNT_RESTORE" ? required(user.deletionScheduledFor, "account restore needs a scheduled deletion") : new Date(Date.now() + TOKEN_TTL_MS[type]);
     await tx.authToken.create({ data: { userId, type, tokenHash, email: target.email, expiresAt } });
-    return { name: nameOf(user), newEmail: target.newEmail, expiresAt, reason: user.suspensionReason };
+    return { name: nameOf(user), newEmail: target.newEmail, expiresAt, reason: user.suspensionReason, locale: emailLocale(user.locale) };
   });
   if (issued === null) return null;
-  const { name, newEmail, expiresAt, reason } = issued;
+  const { name, newEmail, expiresAt, reason, locale } = issued;
   const tpl =
-    type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token)
-    : type === "PASSWORD_RESET" ? resetPasswordTemplate(name, token)
-    : type === "EMAIL_CHANGE" ? emailChangeConfirmTemplate(name, token)
-    : type === "ACCOUNT_RESTORE" ? accountDeletionTemplate(name, token, expiresAt)
-    : type === "APPEAL" ? suspensionNoticeTemplate(name, reason ?? DEFAULT_SUSPENSION_REASON, token)
-    : emailChangeNoticeTemplate(name, newEmail ?? "", token);
+    type === "EMAIL_VERIFY" ? verifyEmailTemplate(name, token, locale)
+    : type === "PASSWORD_RESET" ? resetPasswordTemplate(name, token, locale)
+    : type === "EMAIL_CHANGE" ? emailChangeConfirmTemplate(name, token, locale)
+    : type === "ACCOUNT_RESTORE" ? accountDeletionTemplate(name, token, expiresAt, locale)
+    : type === "APPEAL" ? suspensionNoticeTemplate(name, reason ?? defaultSuspensionReason(locale), token, locale)
+    : emailChangeNoticeTemplate(name, newEmail ?? "", token, locale);
   return { subject: tpl.subject, text: tpl.text, tokenHash };
 }
 
