@@ -13,7 +13,7 @@ import { userCardSelect, type UserCardData } from "../selects";
 import { redactPeople } from "../person-visibility";
 import { profilesEn } from "@/lib/i18n/messages/profiles";
 
-/** English; the actions translate it (src/server/profiles-i18n.ts). */
+/** English; runAction translates it (src/lib/i18n/server-text.ts). */
 const E = profilesEn.server.errors;
 
 export { userCardSelect };

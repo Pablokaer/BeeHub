@@ -24,8 +24,9 @@ const plural = (f: PluralForms): PluralForms => f;
  * (I18N-04, #232). Mounted as `projects` in en.ts and pt-BR.ts.
  *
  * `server` holds the English text the services, zod schemas and errors of this area produce, and its
- * translation: the area's server actions translate a failed result through it (`localized` in
- * src/server/i18n-projects.ts), so services keep throwing plain English and tests keep reading it.
+ * translation: `runAction` translates a result through it (src/lib/i18n/server-text.ts), so services
+ * keep throwing plain English and tests keep reading it. The shared messages (src/server/errors.ts
+ * defaults, zod templates such as `{label} is required`) are in `notices.serverText`.
  */
 export const projectsEn = {
   labels: {
@@ -620,29 +621,12 @@ export const projectsEn = {
   server: {
     /** English text thrown by this area's services, schemas and actions (`{name}` captures a value). */
     messages: {
-      checkFields: "Please check the highlighted fields.",
-      signIn: "You need to sign in to do that.",
-      forbidden: "You don't have permission to do that.",
-      notFound: "We couldn't find what you were looking for.",
-      rateLimited: "Too many attempts. Please wait a moment and try again.",
-      verifyEmail: "Please verify your email address before doing that.",
-      somethingWrong: "Something went wrong on our side. Please try again.",
-      crossSite: "Cross-site request blocked.",
-      required: "{label} is required",
-      minChars: "{label} must be at least {min} characters",
-      maxChars: "{label} must be at most {max} characters",
-      atMostChars: "Must be at most {max} characters",
-      chooseAtMost: "Choose at most {max}",
-      url: "Enter a full URL starting with https://",
-      date: "Enter a valid date",
       handleFormat: "3–40 characters: lowercase letters, numbers and dashes",
       handleReserved: "That name is reserved",
       handleDashes: "Avoid consecutive dashes",
-      invalidIdentity: "Invalid identity",
       enterUsername: "Enter a username",
       inviteRole: "Invite as admin, editor or member",
       choosePosition: "Choose a position from the list",
-      titleMin: "Title must be at least 5 characters",
       addSkill: "Add at least one skill",
       nameTaken: "That name is already taken",
       projectNotFound: "Project not found.",
@@ -701,13 +685,10 @@ export const projectsEn = {
       chooseEntity: "Choose a project or organization.",
       chooseYourEntity: "Choose one of your projects or organizations",
     },
-    /** Words the messages above fill in (field labels, statuses), translated when captured. */
+    /** Words the messages fill in (field labels, statuses), translated when captured; the shared labels are in `notices.fieldLabels`. */
     values: {
-      name: "Name",
       summary: "Summary",
       description: "Description",
-      message: "Message",
-      thisField: "This field",
       draft: "draft",
       open: "open",
       closed: "closed",
@@ -1313,29 +1294,12 @@ export const projectsPtBR: ProjectsMessages = {
   },
   server: {
     messages: {
-      checkFields: "Confira os campos destacados.",
-      signIn: "Você precisa entrar para fazer isso.",
-      forbidden: "Você não tem permissão para fazer isso.",
-      notFound: "Não encontramos o que você procurava.",
-      rateLimited: "Muitas tentativas. Aguarde um pouco e tente de novo.",
-      verifyEmail: "Confirme seu endereço de e-mail antes de fazer isso.",
-      somethingWrong: "Algo deu errado do nosso lado. Tente de novo.",
-      crossSite: "Pedido de outro site bloqueado.",
-      required: "Preencha o campo {label}",
-      minChars: "{label} precisa ter pelo menos {min} caracteres",
-      maxChars: "{label} pode ter no máximo {max} caracteres",
-      atMostChars: "Use no máximo {max} caracteres",
-      chooseAtMost: "Escolha no máximo {max}",
-      url: "Informe um endereço completo, começando com https://",
-      date: "Informe uma data válida",
       handleFormat: "De 3 a 40 caracteres: letras minúsculas, números e hifens",
       handleReserved: "Esse nome é reservado",
       handleDashes: "Evite hifens seguidos",
-      invalidIdentity: "Identidade inválida",
       enterUsername: "Informe um nome de usuário",
       inviteRole: "Convide como administrador, editor ou membro",
       choosePosition: "Escolha uma posição da lista",
-      titleMin: "O título precisa ter pelo menos 5 caracteres",
       addSkill: "Adicione pelo menos uma habilidade",
       nameTaken: "Esse nome já está em uso",
       projectNotFound: "Projeto não encontrado.",
@@ -1395,11 +1359,8 @@ export const projectsPtBR: ProjectsMessages = {
       chooseYourEntity: "Escolha um dos seus projetos ou organizações",
     },
     values: {
-      name: "Nome",
       summary: "Resumo",
       description: "Descrição",
-      message: "Mensagem",
-      thisField: "Este campo",
       draft: "rascunho",
       open: "aberta",
       closed: "encerrada",

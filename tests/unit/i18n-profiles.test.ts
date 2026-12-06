@@ -4,15 +4,14 @@ import { ptBR } from "@/lib/i18n/messages/pt-BR";
 import { profilesEn, profilesPtBR } from "@/lib/i18n/messages/profiles";
 import { educationSchema, experienceSchema, fieldErrorsFrom, messageSchema, profileSchema } from "@/lib/validation";
 import { EmailNotVerifiedError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError } from "@/server/errors";
-import { localizeMessage, localizeState } from "@/server/profiles-i18n";
-import { localizeServerText } from "@/lib/i18n/server-text";
-import { noticesPtBR } from "@/lib/i18n/messages/notices";
+import { localizeActionState, localizeServerText } from "@/lib/i18n/server-text";
+import { noticesEn, noticesPtBR } from "@/lib/i18n/messages/notices";
 import { availabilityLabels, collaborationLabels, experienceLabels, workModeLabels } from "@/lib/constants";
 
 /** I18N-03 (#231): profiles, network, messages and analytics in Brazilian Portuguese. */
 
-/** What a localized action of this area returns: runAction's shared step, then the area's table. */
-const pt = (text: string) => localizeMessage(localizeServerText("pt-BR", text), "pt-BR");
+/** What an action of this area returns: runAction's server-text step (shared and area tables, I18N-06). */
+const pt = (text: string) => localizeServerText("pt-BR", text);
 
 describe("profiles catalog", () => {
   it("is wired into both catalogs (the parity test in i18n.test.ts covers its keys)", () => {
@@ -32,18 +31,18 @@ describe("profiles catalog", () => {
   });
 
   it("has unique server messages, so each English text maps to one translation", () => {
-    const texts = [profilesEn.server.toasts, profilesEn.server.errors, profilesEn.server.generic].flatMap((s) => Object.values(s));
+    const texts = [profilesEn.server.toasts, profilesEn.server.errors].flatMap((s) => Object.values(s));
     expect(new Set(texts).size).toBe(texts.length);
   });
 
   it("matches the default messages of the shared errors", () => {
-    const g = profilesEn.server.generic;
+    const g = noticesEn.serverText;
     expect(new ValidationError().message).toBe(g.checkFields);
-    expect(new UnauthenticatedError().message).toBe(g.signIn);
+    expect(new UnauthenticatedError().message).toBe(g.signInFirst);
     expect(new ForbiddenError().message).toBe(g.forbidden);
     expect(new NotFoundError().message).toBe(g.notFound);
     expect(new RateLimitError().message).toBe(g.rateLimited);
-    expect(new EmailNotVerifiedError().message).toBe(g.verifyEmail);
+    expect(new EmailNotVerifiedError().message).toBe(g.verifyFirst);
   });
 });
 
@@ -53,7 +52,7 @@ describe("server messages in the request's language", () => {
     expect(pt("You're already connected.")).toBe("Vocês já estão conectados.");
     // Shared messages keep the shared wording (runAction translates them first).
     expect(pt("Too many attempts. Please wait a moment and try again.")).toBe(noticesPtBR.serverText.rateLimited);
-    expect(localizeMessage("Profile saved.", "en")).toBe("Profile saved.");
+    expect(localizeServerText("en", "Profile saved.")).toBe("Profile saved.");
     expect(pt("Something nobody wrote down")).toBe("Something nobody wrote down");
   });
 
@@ -70,14 +69,14 @@ describe("server messages in the request's language", () => {
   });
 
   it("translates a failed result's message and field errors, and a success toast", () => {
-    expect(localizeState({ ok: false, message: "You're already connected.", fieldErrors: { avatarArt: "Choose an avatar from the illustration catalog" } }, "pt-BR")).toEqual({
+    expect(localizeActionState("pt-BR", { ok: false, message: "You're already connected.", fieldErrors: { avatarArt: "Choose an avatar from the illustration catalog" } })).toEqual({
       ok: false,
       message: "Vocês já estão conectados.",
       fieldErrors: { avatarArt: "Escolha um avatar do catálogo de ilustrações" },
     });
-    expect(localizeState({ ok: true, message: "Connection request sent.", at: 1 }, "pt-BR")).toEqual({ ok: true, message: "Pedido de conexão enviado.", at: 1 });
-    expect(localizeState({ ok: true }, "pt-BR")).toEqual({ ok: true });
-    expect(localizeState(null, "pt-BR")).toBeNull();
+    expect(localizeActionState("pt-BR", { ok: true, message: "Connection request sent.", at: 1 })).toEqual({ ok: true, message: "Pedido de conexão enviado.", at: 1 });
+    expect(localizeActionState("pt-BR", { ok: true })).toEqual({ ok: true });
+    expect(localizeActionState("pt-BR", null)).toBeNull();
   });
 
   /** Every message the area's forms can produce has a translation (catches drift in src/lib/validation.ts). */

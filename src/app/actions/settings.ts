@@ -11,14 +11,13 @@ import { endSession, getRequestContext, getSessionId, requireViewer, startSessio
 import { deleteEducation, deleteExperience, updatePrivacy, updateProfile, upsertEducation, upsertExperience } from "@/server/profiles";
 import { updateNotificationPreferences } from "@/server/notifications";
 import { unblockUser } from "@/server/social/graph";
-import { localizedAction } from "@/server/profiles-i18n";
 import { profilesEn } from "@/lib/i18n/messages/profiles";
 
-/** Toasts of the profile actions, in English; localizedAction translates them. */
+/** Toasts of the profile actions, in English; runAction shows them in the request's language. */
 const T = profilesEn.server.toasts;
 
 export async function updateProfileAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return localizedAction(async () => {
+  return runAction(async () => {
     const viewer = await requireViewer();
     const input = parseForm(profileSchema, formData, ["skills", "interests", "availability", "preferredWorkModes", "preferredCollabs", "languages"]);
     await updateProfile(viewer, input);
@@ -28,7 +27,7 @@ export async function updateProfileAction(_prev: ActionState, formData: FormData
 }
 
 export async function saveExperienceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return localizedAction(async () => {
+  return runAction(async () => {
     const viewer = await requireViewer();
     await upsertExperience(viewer, parseForm(experienceSchema, formData));
     refresh();
@@ -37,7 +36,7 @@ export async function saveExperienceAction(_prev: ActionState, formData: FormDat
 }
 
 export async function deleteExperienceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return localizedAction(async () => {
+  return runAction(async () => {
     const viewer = await requireViewer();
     await deleteExperience(viewer, String(formData.get("id")));
     refresh();
@@ -46,7 +45,7 @@ export async function deleteExperienceAction(_prev: ActionState, formData: FormD
 }
 
 export async function saveEducationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return localizedAction(async () => {
+  return runAction(async () => {
     const viewer = await requireViewer();
     await upsertEducation(viewer, parseForm(educationSchema, formData));
     refresh();
@@ -55,7 +54,7 @@ export async function saveEducationAction(_prev: ActionState, formData: FormData
 }
 
 export async function deleteEducationAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  return localizedAction(async () => {
+  return runAction(async () => {
     const viewer = await requireViewer();
     await deleteEducation(viewer, String(formData.get("id")));
     refresh();

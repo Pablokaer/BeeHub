@@ -6,13 +6,13 @@ import { describe, expect, it } from "vitest";
 import { projectsEn, projectsPtBR } from "@/lib/i18n/messages/projects";
 import { en } from "@/lib/i18n/messages/en";
 import { ptBR } from "@/lib/i18n/messages/pt-BR";
-import { translateActionState, translateServerText } from "@/lib/i18n/server-text";
-import { localizeProjectsStateWith } from "@/lib/i18n/projects-state";
+import { localizeActionState, localizeServerText, translateActionState, translateServerText } from "@/lib/i18n/server-text";
+import { noticesPtBR } from "@/lib/i18n/messages/notices";
 import { applicationSchema, fieldErrorsFrom, inviteSchema, opportunitySchema, organizationSchema, partnershipRequestSchema, projectSchema } from "@/lib/validation";
 import { ConflictError, EmailNotVerifiedError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError } from "@/server/errors";
 import { InviteForm } from "@/components/team-controls";
 
-const toPt = (text: string) => localizeProjectsStateWith({ ok: false, message: text }, projectsPtBR)?.message;
+const toPt = (text: string) => localizeServerText("pt-BR", text);
 
 describe("projects catalog (I18N-04)", () => {
   it("is mounted in both catalogs, so the shared parity test covers it", () => {
@@ -57,14 +57,14 @@ describe("translateServerText", () => {
 describe("server text of the projects area in pt-BR", () => {
   it("keeps English results unchanged", () => {
     const state = { ok: false as const, message: "Project not found." };
-    expect(localizeProjectsStateWith(state, projectsEn)).toBe(state);
+    expect(localizeActionState("en", state)).toBe(state);
   });
 
   it("translates the default error messages", () => {
     for (const e of [new ValidationError(), new UnauthenticatedError(), new ForbiddenError(), new NotFoundError(), new RateLimitError(), new EmailNotVerifiedError(), new ConflictError("You're already partners.")]) {
       expect(toPt(e.message), e.message).not.toBe(e.message);
     }
-    expect(toPt("Something went wrong on our side. Please try again.")).toBe(projectsPtBR.server.messages.somethingWrong);
+    expect(toPt("Something went wrong on our side. Please try again.")).toBe(noticesPtBR.serverText.internal);
   });
 
   it("translates every literal message thrown by the area's services and actions", () => {
@@ -104,11 +104,12 @@ describe("server text of the projects area in pt-BR", () => {
     }
     expect(messages.size).toBeGreaterThan(12);
     const untranslated = [...messages].filter((text) => {
-      const state = localizeProjectsStateWith({ ok: false, message: "", fieldErrors: { f: text } }, projectsPtBR);
+      const state = localizeActionState("pt-BR", { ok: false, message: "", fieldErrors: { f: text } });
       return !state || state.ok || state.fieldErrors?.f === text;
     });
     expect(untranslated).toEqual([]);
-    expect(toPt("Summary must be at least 10 characters")).toBe("Resumo precisa ter pelo menos 10 caracteres");
+    // The shared wording (notices.serverText), with the area's field label translated (I18N-06).
+    expect(toPt("Summary must be at least 10 characters")).toBe("Resumo: use pelo menos 10 caracteres");
   });
 });
 

@@ -6,8 +6,9 @@ import type { PluralForms } from "@/lib/format";
  * analytics (I18N-03, #231). Wired into en.ts and pt-BR.ts as `profiles`.
  *
  * `server` holds the text this area's actions and services send back (toasts, errors, validation).
- * Services throw the English text; `localizedAction` (src/server/profiles-i18n.ts) swaps it for the
- * request's language, so every `server` string must be unique and match what the code throws.
+ * Services throw the English text; `runAction` swaps it for the request's language
+ * (src/lib/i18n/server-text.ts), so every `server` string must be unique and match what the code throws.
+ * The shared messages (src/server/errors.ts defaults, zod templates) are in `notices.serverText`.
  */
 const forms = (f: PluralForms): PluralForms => f;
 
@@ -383,24 +384,13 @@ export const profilesEn = {
       linkGithub: "Use a github.com link or GitHub username",
       linkLinkedin: "Use a linkedin.com link or LinkedIn username",
       linkFallback: "Enter a valid profile link",
-      validDate: "Enter a valid date",
       startDateRequired: "Start date is required",
       endDateOrder: "End date must be after start date",
       endYearOrder: "End year must be after start year",
     },
-    /** The default messages of src/server/errors.ts and runAction, as this area's actions return them. */
-    generic: {
-      checkFields: "Please check the highlighted fields.",
-      signIn: "You need to sign in to do that.",
-      forbidden: "You don't have permission to do that.",
-      notFound: "We couldn't find what you were looking for.",
-      rateLimited: "Too many attempts. Please wait a moment and try again.",
-      verifyEmail: "Please verify your email address before doing that.",
-      internal: "Something went wrong on our side. Please try again.",
-    },
     /**
      * Messages with numbers in them (src/server/security/spam.ts), matched whole. The shared zod
-     * templates (`{label} is required`…) are translated by runAction (notices.serverText).
+     * templates (`{label} is required`…) are in `notices.serverText`.
      */
     patterns: {
       limitedMessages: "New and unverified accounts can only send {n} messages a day for now. Please try again tomorrow.",
@@ -784,19 +774,9 @@ export const profilesPtBR: ProfilesMessages = {
       linkGithub: "Use um link do github.com ou um nome de usuário do GitHub",
       linkLinkedin: "Use um link do linkedin.com ou um nome de usuário do LinkedIn",
       linkFallback: "Informe um link de perfil válido",
-      validDate: "Informe uma data válida",
       startDateRequired: "Informe a data de início",
       endDateOrder: "A data de término deve ser posterior à de início",
       endYearOrder: "O ano de conclusão deve ser posterior ao de início",
-    },
-    generic: {
-      checkFields: "Confira os campos destacados.",
-      signIn: "Você precisa entrar para fazer isso.",
-      forbidden: "Você não tem permissão para fazer isso.",
-      notFound: "Não encontramos o que você procurava.",
-      rateLimited: "Muitas tentativas. Aguarde um momento e tente de novo.",
-      verifyEmail: "Confirme seu endereço de e-mail antes de fazer isso.",
-      internal: "Algo deu errado do nosso lado. Tente de novo.",
     },
     patterns: {
       limitedMessages: "Por enquanto, contas novas ou não verificadas só podem enviar {n} mensagens por dia. Tente de novo amanhã.",

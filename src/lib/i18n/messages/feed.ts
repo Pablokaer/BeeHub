@@ -8,8 +8,8 @@ const forms = (f: PluralForms): PluralForms => f;
  * posts, the notifications page and the in-app notification texts. Wired into en.ts and pt-BR.ts as
  * `feed`, so the catalog parity test covers it.
  *
- * `server` and `notify` hold the text services produce in English, word for word: actions translate a
- * result through `localizeMessage` (src/lib/i18n/localize.ts), and notifications are written in the
+ * `server` and `notify` hold the text services produce in English, word for word: `runAction` translates
+ * an action's result through `server` (src/lib/i18n/server-text.ts), and notifications are written in the
  * recipient's saved language (src/server/notification-text.ts). Change a sentence there and in the
  * service together.
  */
@@ -290,8 +290,9 @@ export const feedEn = {
   },
   /**
    * What the post, comment, like, save and notification actions answer, word for word as the services
-   * and schemas produce it (src/server/posts.ts, src/server/security/spam.ts, src/lib/validation.ts,
-   * src/server/errors.ts defaults). `{n}` stands for a number in the message.
+   * and schemas produce it (src/server/posts.ts, src/server/security/spam.ts, src/lib/validation.ts; the
+   * shared messages, such as the src/server/errors.ts defaults, are in `notices.serverText`). `{n}`
+   * stands for a number in the message.
    */
   server: {
     posted: "Posted.",
@@ -310,7 +311,6 @@ export const feedEn = {
     duplicate: "You've just posted this. Try saying something new.",
     orgUnavailable: "That organization is not available.",
     projectUnavailable: "That project is not available.",
-    invalidIdentity: "Invalid identity.",
     imageMissing: "An uploaded image could not be found. Please upload it again.",
     ownImagesOnly: "You can only use images you uploaded.",
     limitedPosts: "New and unverified accounts can only publish {n} posts a day for now. Please try again tomorrow.",
@@ -330,18 +330,6 @@ export const feedEn = {
       emptyPost: "Write something or add an image",
       commentRequired: "Comment is required",
       commentTooLong: "Comment must be at most {n} characters",
-      tooLong: "Must be at most {n} characters",
-      url: "Enter a full URL starting with https://",
-      identity: "Invalid identity",
-    },
-    generic: {
-      validation: "Please check the highlighted fields.",
-      unauthenticated: "You need to sign in to do that.",
-      forbidden: "You don't have permission to do that.",
-      notFound: "We couldn't find what you were looking for.",
-      rateLimited: "Too many attempts. Please wait a moment and try again.",
-      unverified: "Please verify your email address before doing that.",
-      internal: "Something went wrong on our side. Please try again.",
     },
   },
 };
@@ -630,7 +618,6 @@ export const feedPtBR: FeedMessages = {
     duplicate: "Você acabou de publicar isso. Tente dizer algo novo.",
     orgUnavailable: "Essa organização não está disponível.",
     projectUnavailable: "Esse projeto não está disponível.",
-    invalidIdentity: "Identidade inválida.",
     imageMissing: "Não encontramos uma das imagens enviadas. Envie-a de novo.",
     ownImagesOnly: "Você só pode usar imagens que você mesmo enviou.",
     limitedPosts: "Contas novas e não confirmadas podem publicar só {n} vezes por dia por enquanto. Tente de novo amanhã.",
@@ -650,18 +637,6 @@ export const feedPtBR: FeedMessages = {
       emptyPost: "Escreva algo ou adicione uma imagem",
       commentRequired: "O comentário é obrigatório",
       commentTooLong: "O comentário pode ter no máximo {n} caracteres",
-      tooLong: "Use no máximo {n} caracteres",
-      url: "Informe um endereço completo, começando com https://",
-      identity: "Identidade inválida",
-    },
-    generic: {
-      validation: "Verifique os campos destacados.",
-      unauthenticated: "Você precisa entrar para fazer isso.",
-      forbidden: "Você não tem permissão para fazer isso.",
-      notFound: "Não encontramos o que você procurava.",
-      rateLimited: "Muitas tentativas. Aguarde um momento e tente de novo.",
-      unverified: "Confirme seu endereço de e-mail antes de fazer isso.",
-      internal: "Algo deu errado do nosso lado. Tente de novo.",
     },
   },
 };

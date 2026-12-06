@@ -1,84 +1,93 @@
 import type { ActionState } from "@/lib/action-state";
 import type { Locale } from "./locales";
+import { feedEn, feedPtBR, type FeedMessages } from "./messages/feed";
 import { noticesEn, noticesPtBR, type NoticesMessages } from "./messages/notices";
-import { fill } from "./text";
-
-/** A table of English text and its translation, matched by key. */
-export type TextTable = { from: Readonly<Record<string, string>>; to: Readonly<Record<string, string>> };
-
-const PLACEHOLDER = /\{(\w+)\}/;
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const compiled = new Map<string, { re: RegExp; names: string[] }>();
-function compile(template: string) {
-  let entry = compiled.get(template);
-  if (!entry) {
-    // split() with a capture group alternates literal text and placeholder names.
-    const parts = template.split(new RegExp(PLACEHOLDER, "g"));
-    const names = parts.filter((_, i) => i % 2 === 1);
-    const source = parts.map((part, i) => (i % 2 === 0 ? escapeRe(part) : "(.+?)")).join("");
-    entry = { re: new RegExp(`^${source}$`, "s"), names };
-    compiled.set(template, entry);
-  }
-  return entry;
-}
-
-function translateValue(value: string, values: readonly TextTable[]): string {
-  for (const { from, to } of values) {
-    for (const [key, text] of Object.entries(from)) if (text === value && to[key] !== undefined) return to[key];
-  }
-  return value;
-}
+import { profilesEn, profilesPtBR, type ProfilesMessages } from "./messages/profiles";
+import { projectsEn, projectsPtBR, type ProjectsMessages } from "./messages/projects";
+import { sectionTable, translateText, type TextTable } from "./text";
 
 /**
- * Translates English text produced on the server (a service error, a zod message) through a table of
- * known messages: an exact match first, then templates whose `{name}` placeholders capture the varying
- * part, which is itself translated when it appears in one of `values` (field labels, statuses). Text
- * the table doesn't know is returned unchanged.
+ * Server text in the request's language (I18N-06, #241): the one translation step for every action
+ * result and flash. Services and zod schemas keep producing English (they also run in jobs, scripts and
+ * tests, and their messages stay stable in logs); `runAction` and `setFlash` (src/server/action-utils.ts)
+ * pass what reaches the member through `localizeServerText`.
+ *
+ * Each area keeps one table of its server text, word for word, in its catalog module; the shared
+ * messages (src/server/errors.ts defaults, the shared zod helpers, auth and token pages) live once in
+ * `notices.serverText`, and no area repeats them (tests/unit/i18n-server-text.test.ts). A message is
+ * matched whole in any table first, then against the `{name}` templates, the areas' before the shared
+ * ones, so an area's own wording ("Comment is required") wins over a generic template ("{label} is
+ * required"). A captured value is translated when it is a known field label or status. Text no table
+ * knows (user content, an already translated catalog string) comes back unchanged.
  */
-export function translateServerText(text: string, messages: TextTable, values: readonly TextTable[] = []): string {
-  for (const [key, template] of Object.entries(messages.from)) {
-    if (template === text && messages.to[key] !== undefined) return messages.to[key];
+export { sectionTable, translateText as translateServerText, type TextTable };
+
+type Catalogs = { notices: NoticesMessages; feed: FeedMessages; profiles: ProfilesMessages; projects: ProjectsMessages };
+
+const CATALOGS: Record<Locale, Catalogs> = {
+  en: { notices: noticesEn, feed: feedEn, profiles: profilesEn, projects: projectsEn },
+  "pt-BR": { notices: noticesPtBR, feed: feedPtBR, profiles: profilesPtBR, projects: projectsPtBR },
+};
+
+/** The table of each area, in matching order for templates: the areas first, the shared messages last. */
+export const SERVER_TEXT_AREAS = {
+  feed: (c: Catalogs) => c.feed.server,
+  profiles: (c: Catalogs) => c.profiles.server,
+  projects: (c: Catalogs) => c.projects.server.messages,
+  shared: (c: Catalogs) => c.notices.serverText,
+} as const;
+
+/** Words the messages capture and that are translated too: field labels, opportunity and application statuses. */
+const VALUES = [(c: Catalogs) => c.notices.fieldLabels, (c: Catalogs) => c.projects.server.values, (c: Catalogs) => c.projects.labels.applicationStatus];
+
+const tablesByLocale = new Map<Locale, { messages: TextTable[]; values: TextTable[] }>();
+
+/** Every server-text table between English and `locale`. */
+export function serverTextTables(locale: Locale): { messages: TextTable[]; values: TextTable[] } {
+  let tables = tablesByLocale.get(locale);
+  if (!tables) {
+    const en = CATALOGS.en;
+    const to = CATALOGS[locale];
+    tables = {
+      messages: Object.values(SERVER_TEXT_AREAS).map((pick) => sectionTable(pick(en), pick(to))),
+      values: VALUES.map((pick) => sectionTable(pick(en), pick(to))),
+    };
+    tablesByLocale.set(locale, tables);
   }
-  for (const [key, template] of Object.entries(messages.from)) {
-    const target = messages.to[key];
-    if (target === undefined || !PLACEHOLDER.test(template)) continue;
-    const { re, names } = compile(template);
-    const match = re.exec(text);
-    if (!match) continue;
-    return fill(target, Object.fromEntries(names.map((name, i) => [name, translateValue(match[i + 1] ?? "", values)])));
-  }
-  return text;
+  return tables;
 }
 
-/** A failed action result with its message and field errors translated; other results unchanged. */
-export function translateActionState<T>(state: ActionState<T>, messages: TextTable, values: readonly TextTable[] = []): ActionState<T> {
-  if (!state || state.ok) return state;
-  const tr = (text: string) => translateServerText(text, messages, values);
-  return {
-    ...state,
-    message: tr(state.message),
-    ...(state.fieldErrors && { fieldErrors: Object.fromEntries(Object.entries(state.fieldErrors).map(([field, text]) => [field, tr(text)])) }),
-  };
-}
-
-const noticeCatalogs: Record<Exclude<Locale, "en">, NoticesMessages> = { "pt-BR": noticesPtBR };
-
-/**
- * The shared step every action and flash goes through (I18N-05, #233): `runAction` and `setFlash`
- * (src/server/action-utils.ts) translate English service errors, zod messages and flashes through
- * `notices.serverText`, with `notices.fieldLabels` for the `{label}` of the shared zod helpers. Text
- * with no entry, or already translated, comes back unchanged, so an area's own table (for example
- * `translateActionState` with `projects.server`) still applies afterwards.
- */
+/** One server message in the request's language; unknown or already translated text is returned unchanged. */
 export function localizeServerText(locale: Locale, text: string): string {
   if (locale === "en" || !text) return text;
-  const target = noticeCatalogs[locale];
-  return translateServerText(text, { from: noticesEn.serverText, to: target.serverText }, [{ from: noticesEn.fieldLabels, to: target.fieldLabels }]);
+  const { messages, values } = serverTextTables(locale);
+  return translateText(text, messages, values);
 }
 
 /** Field errors ({ field: message }) in the request's language. */
 export function localizeFieldErrors(locale: Locale, errors: Record<string, string>): Record<string, string> {
   if (locale === "en") return errors;
   return Object.fromEntries(Object.entries(errors).map(([field, message]) => [field, localizeServerText(locale, message)]));
+}
+
+/** An action result with its message (a toast or an error) and field errors in the request's language. */
+export function localizeActionState<T>(locale: Locale, state: ActionState<T>): ActionState<T> {
+  if (!state || locale === "en") return state;
+  if (state.ok) return state.message ? { ...state, message: localizeServerText(locale, state.message) } : state;
+  return {
+    ...state,
+    message: localizeServerText(locale, state.message),
+    ...(state.fieldErrors && { fieldErrors: localizeFieldErrors(locale, state.fieldErrors) }),
+  };
+}
+
+/** A failed action result translated through the given tables; other results unchanged. For tables of one's own (tests). */
+export function translateActionState<T>(state: ActionState<T>, messages: TextTable | readonly TextTable[], values: readonly TextTable[] = []): ActionState<T> {
+  if (!state || state.ok) return state;
+  const tr = (text: string) => translateText(text, messages, values);
+  return {
+    ...state,
+    message: tr(state.message),
+    ...(state.fieldErrors && { fieldErrors: Object.fromEntries(Object.entries(state.fieldErrors).map(([field, text]) => [field, tr(text)])) }),
+  };
 }

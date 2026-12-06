@@ -267,8 +267,9 @@ export const noticesEn = {
     },
   },
   /**
-   * Server text in English (service errors, validation messages) and its translation, matched whole
-   * by src/lib/i18n/server-text.ts. `{name}` matches any text and is carried over; a value that is
+   * Server text shared by every area (src/server/errors.ts defaults, the shared zod helpers, auth and
+   * token pages) in English and its translation, matched whole by src/lib/i18n/server-text.ts. An
+   * area's own `server` table never repeats one of these. `{name}` matches any text and is carried over; a value that is
    * itself in `fieldLabels` is translated too.
    */
   serverText: {
@@ -281,6 +282,9 @@ export const noticesEn = {
     tooLarge: "That request is too large.",
     stepUp: "Confirm it's you with your authenticator code to use moderation tools.",
     internal: "Something went wrong on our side. Please try again.",
+    crossSite: "Cross-site request blocked.",
+    invalidIdentity: "Invalid identity",
+    invalidIdentityStop: "Invalid identity.",
     maxChars: "Must be at most {max} characters",
     labelRequired: "{label} is required",
     labelMin: "{label} must be at least {min} characters",
@@ -324,6 +328,14 @@ export const noticesEn = {
     unsubscribeInvalid: "This unsubscribe link is invalid or has expired. Sign in to change your email settings.",
     chooseCategory: "Choose what your message is about",
     takedownUrl: "Give the link to the content you want removed",
+    securityCheck: "Please complete the security check and try again.",
+    securityCheckField: "Complete the check to continue.",
+    unsupportedLanguage: "Choose a supported language.",
+    orgArchived: "That organization is archived.",
+    reportTargetMissing: "We couldn't find what you're reporting.",
+    reportSelf: "You can't report yourself.",
+    reportOwnMessage: "You can't report your own message.",
+    alreadyReported: "You've already reported this. Our moderators will review it.",
   },
   /** Field names the validation messages above interpolate as {label}. */
   fieldLabels: {
@@ -598,6 +610,9 @@ export const noticesPtBR: NoticesMessages = {
     tooLarge: "Essa solicitação é grande demais.",
     stepUp: "Confirme que é você com o código do autenticador para usar as ferramentas de moderação.",
     internal: "Algo deu errado do nosso lado. Tente de novo.",
+    crossSite: "Pedido de outro site bloqueado.",
+    invalidIdentity: "Identidade inválida",
+    invalidIdentityStop: "Identidade inválida.",
     maxChars: "Use no máximo {max} caracteres",
     labelRequired: "{label}: campo obrigatório",
     labelMin: "{label}: use pelo menos {min} caracteres",
@@ -641,6 +656,14 @@ export const noticesPtBR: NoticesMessages = {
     unsubscribeInvalid: "Este link de cancelamento é inválido ou expirou. Entre para mudar suas configurações de e-mail.",
     chooseCategory: "Escolha sobre o que é a sua mensagem",
     takedownUrl: "Informe o link do conteúdo que você quer remover",
+    securityCheck: "Conclua a verificação de segurança e tente de novo.",
+    securityCheckField: "Conclua a verificação para continuar.",
+    unsupportedLanguage: "Escolha um idioma disponível.",
+    orgArchived: "Essa organização está arquivada.",
+    reportTargetMissing: "Não encontramos o que você está denunciando.",
+    reportSelf: "Você não pode denunciar a si mesmo.",
+    reportOwnMessage: "Você não pode denunciar a sua própria mensagem.",
+    alreadyReported: "Você já denunciou isso. A moderação vai analisar.",
   },
   fieldLabels: {
     field: "Este campo",
