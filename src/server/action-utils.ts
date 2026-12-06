@@ -4,7 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import type { z } from "zod";
 import type { ActionState } from "@/lib/action-state";
 import { fieldErrorsFrom, formToObject } from "@/lib/validation";
-import { localizeFieldErrors, localizeServerText } from "@/lib/i18n/server-text";
+import { localizeActionState, localizeFieldErrors, localizeServerText } from "@/lib/i18n/server-text";
 import type { Locale } from "@/lib/i18n/locales";
 import { isAppError, ValidationError } from "./errors";
 import { getLocale } from "./i18n";
@@ -28,7 +28,8 @@ export function parseForm<S extends z.ZodType>(schema: S, formData: FormData, ar
  * Runs an action body and converts domain errors into ActionState. Framework control
  * flow (redirect, notFound) is re-thrown so Next.js can handle it. The body runs in a request
  * context (log lines carry the proxy's `requestId`), is counted in the request metrics, and
- * unhandled errors are reported.
+ * unhandled errors are reported. The result's message (an English service error, zod message or
+ * toast) reaches the member in the request's language (src/lib/i18n/server-text.ts).
  */
 export async function runAction<T>(fn: () => Promise<ActionState<T> | void>): Promise<ActionState<T>> {
   const requestId = await incomingRequestId();
@@ -37,7 +38,8 @@ export async function runAction<T>(fn: () => Promise<ActionState<T> | void>): Pr
     try {
       const r = await fn();
       recordRequest("action", "ok", startedAt);
-      return { ...(r ?? { ok: true }), at: Date.now() } as ActionState<T>;
+      const state = { ...(r ?? { ok: true }), at: Date.now() } as ActionState<T>;
+      return state?.message ? localizeActionState(await requestLocale(), state) : state;
     } catch (e) {
       try {
         unstable_rethrow(e);

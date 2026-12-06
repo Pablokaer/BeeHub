@@ -15,7 +15,7 @@ import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/locales";
 import { renderNotificationText } from "./notification-text";
 import { profilesEn } from "@/lib/i18n/messages/profiles";
 
-/** English; the actions translate it (src/server/profiles-i18n.ts). */
+/** English; runAction translates it (src/lib/i18n/server-text.ts). */
 const E = profilesEn.server.errors;
 
 /** The NEW_MESSAGE notification text: who wrote, never what (see sendMessage). */

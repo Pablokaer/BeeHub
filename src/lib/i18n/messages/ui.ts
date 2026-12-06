@@ -35,7 +35,7 @@ export const uiEn = {
     remove: "Remove",
     hint: "JPEG, PNG, WebP or GIF, up to 5 MB. Metadata is removed.",
     failed: "Upload failed",
-    /** What /api/uploads answers (src/server/uploads.ts, src/server/http.ts), word for word, for localizeMessage. */
+    /** What /api/uploads answers (src/server/uploads.ts, src/server/http.ts), word for word, for translateText (src/lib/i18n/text.ts). */
     errors: {
       tooLarge: "Images must be smaller than {mb} MB.",
       choose: "Choose an image to upload.",
@@ -93,8 +93,8 @@ export const uiPtBR: UiMessages = {
       unreadable: "Não foi possível ler o envio. Tente de novo.",
       unauthenticated: "Você precisa entrar para fazer isso.",
       unverified: "Confirme seu endereço de e-mail antes de fazer isso.",
-      rateLimited: "Muitas tentativas. Aguarde um momento e tente de novo.",
-      crossSite: "Solicitação de outro site bloqueada.",
+      rateLimited: "Muitas tentativas. Espere um pouco e tente de novo.",
+      crossSite: "Pedido de outro site bloqueado.",
     },
   },
 };

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { commentSchema, fieldErrorsFrom, postSchema } from "@/lib/validation";
 import { formatterFor } from "@/lib/format";
-import { localizeFieldErrors, localizeMessage } from "@/lib/i18n/localize";
+import { localizeFieldErrors, localizeServerText } from "@/lib/i18n/server-text";
+import { sectionTable, translateText } from "@/lib/i18n/text";
 import { feedEn, feedPtBR } from "@/lib/i18n/messages/feed";
 import { uiEn, uiMessages, uiPtBR } from "@/lib/i18n/messages/ui";
 import { en } from "@/lib/i18n/messages/en";
@@ -37,27 +38,26 @@ describe("I18N-02 catalogs (#230)", () => {
   });
 });
 
-describe("localizeMessage", () => {
-  const from = feedEn.server;
-  const to = feedPtBR.server;
+describe("feed server text (through localizeServerText)", () => {
+  const pt = (text: string) => localizeServerText("pt-BR", text);
 
   it("translates exact messages and leaves unknown text alone", () => {
-    expect(localizeMessage("Posted.", from, to)).toBe("Publicado.");
-    expect(localizeMessage("Post not found.", from, to)).toBe("Publicação não encontrada.");
-    expect(localizeMessage("You need to sign in to do that.", from, to)).toBe("Você precisa entrar para fazer isso.");
-    expect(localizeMessage("Some member's own words", from, to)).toBe("Some member's own words");
-    expect(localizeMessage("Posted.", from, from)).toBe("Posted.");
+    expect(pt("Posted.")).toBe("Publicado.");
+    expect(pt("Post not found.")).toBe("Publicação não encontrada.");
+    expect(pt("You need to sign in to do that.")).toBe("Você precisa entrar para fazer isso.");
+    expect(pt("Some member's own words")).toBe("Some member's own words");
+    expect(localizeServerText("en", "Posted.")).toBe("Posted.");
   });
 
   it("fills templates with the values captured from the English message", () => {
     // As src/server/security/spam.ts words them.
-    expect(localizeMessage("You can include at most 5 links per post.", from, to)).toBe("Você pode incluir no máximo 5 links por publicação.");
-    expect(localizeMessage("New and unverified accounts can mention at most 3 members, organizations or projects per comment.", from, to)).toBe(
+    expect(pt("You can include at most 5 links per post.")).toBe("Você pode incluir no máximo 5 links por publicação.");
+    expect(pt("New and unverified accounts can mention at most 3 members, organizations or projects per comment.")).toBe(
       "Contas novas e não confirmadas podem mencionar no máximo 3 membros, organizações ou projetos por comentário.",
     );
-    expect(localizeMessage("New and unverified accounts can only publish 5 posts a day for now. Please try again tomorrow.", from, to)).toContain("só 5 vezes por dia");
+    expect(pt("New and unverified accounts can only publish 5 posts a day for now. Please try again tomorrow.")).toContain("só 5 vezes por dia");
     // The image uploader's errors, read in the browser.
-    expect(localizeMessage("Images must be smaller than 8 MB.", uiEn.imageUpload.errors, uiPtBR.imageUpload.errors)).toBe("As imagens devem ter menos de 8 MB.");
+    expect(translateText("Images must be smaller than 8 MB.", sectionTable(uiEn.imageUpload.errors, uiPtBR.imageUpload.errors))).toBe("As imagens devem ter menos de 8 MB.");
   });
 
   it("translates the post and comment schemas' field messages", () => {
@@ -66,9 +66,9 @@ describe("localizeMessage", () => {
     const comment = commentSchema.safeParse({ postId: "p1", body: "   " });
     expect(long.success || empty.success || comment.success).toBe(false);
     if (long.success || empty.success || comment.success) return;
-    expect(localizeFieldErrors(fieldErrorsFrom(long.error), from, to)).toMatchObject({ body: "As publicações podem ter no máximo 3.000 caracteres" });
-    expect(localizeFieldErrors(fieldErrorsFrom(empty.error), from, to)).toMatchObject({ body: "Escreva algo ou adicione uma imagem" });
-    expect(localizeFieldErrors(fieldErrorsFrom(comment.error), from, to)).toMatchObject({ body: "O comentário é obrigatório" });
+    expect(localizeFieldErrors("pt-BR", fieldErrorsFrom(long.error))).toMatchObject({ body: "As publicações podem ter no máximo 3.000 caracteres" });
+    expect(localizeFieldErrors("pt-BR", fieldErrorsFrom(empty.error))).toMatchObject({ body: "Escreva algo ou adicione uma imagem" });
+    expect(localizeFieldErrors("pt-BR", fieldErrorsFrom(comment.error))).toMatchObject({ body: "O comentário é obrigatório" });
   });
 });
 

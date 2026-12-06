@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { ImagePlus, Loader2, Trash2 } from "lucide-react";
 import { mediaUrl } from "@/lib/media";
-import { localizeMessage } from "@/lib/i18n/localize";
+import { sectionTable, translateText } from "@/lib/i18n/text";
 import { uiEn, type UiMessages } from "@/lib/i18n/messages/ui";
 import { useUiMessages } from "@/components/i18n/use-ui";
 import { useToast } from "./toast";
@@ -13,7 +13,7 @@ type UploadPurpose = "avatar" | "cover" | "logo" | "gallery" | "post";
 
 /** /api/uploads answers in English; show its error in the page's language (or a generic "Upload failed"). */
 export function uploadErrorText(message: unknown, ui: UiMessages): string {
-  return typeof message === "string" && message ? localizeMessage(message, uiEn.imageUpload.errors, ui.imageUpload.errors) : ui.imageUpload.failed;
+  return typeof message === "string" && message ? translateText(message, sectionTable(uiEn.imageUpload.errors, ui.imageUpload.errors)) : ui.imageUpload.failed;
 }
 
 /**
