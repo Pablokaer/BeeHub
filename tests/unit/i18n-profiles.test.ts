@@ -5,11 +5,14 @@ import { profilesEn, profilesPtBR } from "@/lib/i18n/messages/profiles";
 import { educationSchema, experienceSchema, fieldErrorsFrom, messageSchema, profileSchema } from "@/lib/validation";
 import { EmailNotVerifiedError, ForbiddenError, NotFoundError, RateLimitError, UnauthenticatedError, ValidationError } from "@/server/errors";
 import { localizeMessage, localizeState } from "@/server/profiles-i18n";
+import { localizeServerText } from "@/lib/i18n/server-text";
+import { noticesPtBR } from "@/lib/i18n/messages/notices";
 import { availabilityLabels, collaborationLabels, experienceLabels, workModeLabels } from "@/lib/constants";
 
 /** I18N-03 (#231): profiles, network, messages and analytics in Brazilian Portuguese. */
 
-const pt = (text: string) => localizeMessage(text, "pt-BR");
+/** What a localized action of this area returns: runAction's shared step, then the area's table. */
+const pt = (text: string) => localizeMessage(localizeServerText("pt-BR", text), "pt-BR");
 
 describe("profiles catalog", () => {
   it("is wired into both catalogs (the parity test in i18n.test.ts covers its keys)", () => {
@@ -48,29 +51,29 @@ describe("server messages in the request's language", () => {
   it("translates exact messages, and leaves English and unknown text alone", () => {
     expect(pt("Profile saved.")).toBe("Perfil salvo.");
     expect(pt("You're already connected.")).toBe("Vocês já estão conectados.");
-    expect(pt("Too many attempts. Please wait a moment and try again.")).toBe("Muitas tentativas. Aguarde um momento e tente de novo.");
+    // Shared messages keep the shared wording (runAction translates them first).
+    expect(pt("Too many attempts. Please wait a moment and try again.")).toBe(noticesPtBR.serverText.rateLimited);
     expect(localizeMessage("Profile saved.", "en")).toBe("Profile saved.");
     expect(pt("Something nobody wrote down")).toBe("Something nobody wrote down");
   });
 
   it("translates messages with values, including the field name", () => {
     expect(pt("Name must be at least 2 characters")).toBe("Nome: use pelo menos 2 caracteres");
-    expect(pt("Message is required")).toBe("Preencha o campo Mensagem");
+    expect(pt("Message is required")).toBe("Mensagem: campo obrigatório");
+    expect(pt("Title must be at least 2 characters")).toBe("Título: use pelo menos 2 caracteres");
     expect(pt("Must be at most 120 characters")).toBe("Use no máximo 120 caracteres");
     expect(pt("Choose at most 30")).toBe("Escolha no máximo 30");
     expect(pt("New and unverified accounts can only send 50 messages a day for now. Please try again tomorrow.")).toBe(
       "Por enquanto, contas novas ou não verificadas só podem enviar 50 mensagens por dia. Tente de novo amanhã.",
     );
     expect(pt("You can include at most 10 links per message.")).toBe("Você pode incluir no máximo 10 links por mensagem.");
-    // An unknown field name stays as it is rather than failing.
-    expect(pt("Nickname is required")).toBe("Preencha o campo Nickname");
   });
 
   it("translates a failed result's message and field errors, and a success toast", () => {
-    expect(localizeState({ ok: false, message: "Please check the highlighted fields.", fieldErrors: { displayName: "Name is required" } }, "pt-BR")).toEqual({
+    expect(localizeState({ ok: false, message: "You're already connected.", fieldErrors: { avatarArt: "Choose an avatar from the illustration catalog" } }, "pt-BR")).toEqual({
       ok: false,
-      message: "Confira os campos destacados.",
-      fieldErrors: { displayName: "Preencha o campo Nome" },
+      message: "Vocês já estão conectados.",
+      fieldErrors: { avatarArt: "Escolha um avatar do catálogo de ilustrações" },
     });
     expect(localizeState({ ok: true, message: "Connection request sent.", at: 1 }, "pt-BR")).toEqual({ ok: true, message: "Pedido de conexão enviado.", at: 1 });
     expect(localizeState({ ok: true }, "pt-BR")).toEqual({ ok: true });

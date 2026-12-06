@@ -2,7 +2,7 @@ import "server-only";
 import type { ActionState } from "@/lib/action-state";
 import type { Locale } from "@/lib/i18n/locales";
 import { profilesEn, profilesPtBR, type ProfilesMessages } from "@/lib/i18n/messages/profiles";
-import { fill } from "@/lib/i18n/text";
+import { translateServerText, type TextTable } from "@/lib/i18n/server-text";
 import { runAction } from "./action-utils";
 import { getLocale } from "./i18n";
 
@@ -11,49 +11,29 @@ import { getLocale } from "./i18n";
  *
  * The services keep throwing English (`profilesEn.server`), so they stay usable outside a request
  * (jobs, tests) and their messages stay stable in logs. The actions of this area run through
- * `localizedAction`, which swaps the toast, error and field messages it returns for the request's
- * language: exact messages by lookup, messages with values in them (`{label} is required`) by pattern.
- * Anything it doesn't recognise is returned as it is.
+ * `localizedAction`: `runAction` already translates the shared messages (src/lib/i18n/server-text.ts),
+ * then this area's table translates its own toasts, errors and messages with the same
+ * `translateServerText` (exact text first, then `{n}`-style templates). Unknown text is left as it is.
  */
 type Server = ProfilesMessages["server"];
-const SERVER: Record<Locale, Server> = { en: profilesEn.server, "pt-BR": profilesPtBR.server };
 
-type Section = "toasts" | "errors" | "generic";
-const SECTIONS: Section[] = ["toasts", "errors", "generic"];
-
-/** English text → where it lives, for the exact messages. */
-const EXACT = new Map<string, { section: Section; key: string }>();
-for (const section of SECTIONS) {
-  for (const [key, text] of Object.entries(profilesEn.server[section])) EXACT.set(text, { section, key });
+/** One flat English → translation table of the area's server text, keyed `section.key`. */
+function table(server: Server): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const section of ["toasts", "errors", "generic", "patterns"] as const) {
+    for (const [key, text] of Object.entries(server[section])) out[`${section}.${key}`] = text;
+  }
+  return out;
 }
 
-type PatternKey = keyof Server["patterns"];
-const PLACEHOLDER = /\{(\w+)\}/;
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** `{label} is required` → /^(?<label>.+?) is required$/ */
-const PATTERNS = (Object.entries(profilesEn.server.patterns) as [PatternKey, string][]).map(([key, template]) => {
-  const source = template
-    .split(PLACEHOLDER)
-    .map((part, i) => (i % 2 === 0 ? escape(part) : `(?<${part}>.+?)`))
-    .join("");
-  return { key, re: new RegExp(`^${source}$`) };
-});
+const TABLES: Record<Exclude<Locale, "en">, TextTable> = {
+  "pt-BR": { from: table(profilesEn.server), to: table(profilesPtBR.server) },
+};
 
 /** One server message of this area in a locale; unknown text is returned unchanged. */
 export function localizeMessage(text: string, locale: Locale): string {
   if (locale === "en") return text;
-  const target = SERVER[locale];
-  const exact = EXACT.get(text);
-  if (exact) return (target[exact.section] as Record<string, string>)[exact.key] ?? text;
-  for (const { key, re } of PATTERNS) {
-    const groups = re.exec(text)?.groups;
-    if (!groups) continue;
-    const values: Record<string, string> = { ...groups };
-    if (values.label) values.label = (target.labels as Record<string, string>)[values.label] ?? values.label;
-    return fill(target.patterns[key], values);
-  }
-  return text;
+  return translateServerText(text, TABLES[locale]);
 }
 
 /** An action result with its message and field errors in a locale. */

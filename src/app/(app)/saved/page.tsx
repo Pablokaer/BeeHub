@@ -4,16 +4,25 @@ import { requireViewerPage } from "@/server/auth/viewer";
 import { listSavedPosts } from "@/server/posts";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { PostList } from "@/components/post-card";
+import { getI18n } from "@/server/i18n";
 
-export const metadata: Metadata = { title: "Saved posts" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.feed.saved.title };
+}
 
 export default async function SavedPage() {
   const viewer = await requireViewerPage("/saved");
-  const posts = await listSavedPosts(viewer);
+  const [posts, { t: messages }] = await Promise.all([listSavedPosts(viewer), getI18n()]);
+  const t = messages.feed.saved;
   return (
     <div className="mx-auto max-w-2xl">
-      <PageHeader title="Saved posts" description="Only you can see what you've saved." />
-      {posts.length === 0 ? <EmptyState icon={<Bookmark />} title="Nothing saved yet">Use the Save button on any post to keep it for later.</EmptyState> : <PostList posts={posts} signedIn />}
+      <PageHeader title={t.title} description={t.description} />
+      {posts.length === 0 ? (
+        <EmptyState icon={<Bookmark />} title={t.emptyTitle}>
+          {t.emptyBody}
+        </EmptyState>
+      ) : <PostList posts={posts} signedIn />}
     </div>
   );
 }

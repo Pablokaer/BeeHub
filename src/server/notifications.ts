@@ -4,13 +4,15 @@ import { db, type Tx } from "./db";
 import { safeRedirect } from "@/lib/safe-redirect";
 import { isBlockedEitherWay } from "./authz";
 import type { Actor } from "./auth/types";
+import { recipientLocale, renderNotificationText, type NotificationText } from "./notification-text";
 
 export type NotifyInput = {
   userId: string;
   type: NotificationType;
   actorId?: string | null;
   href: string;
-  text: string;
+  /** A fixed text, or a catalog key rendered in the recipient's saved language (src/server/notification-text.ts). */
+  text: string | NotificationText;
 };
 
 /** Types that are off by default for in-app delivery (noisy). */
@@ -23,7 +25,7 @@ const DEFAULT_OFF = new Set<NotificationType>([]);
  */
 export async function notify(input: NotifyInput, tx: Tx = db) {
   if (input.actorId && input.actorId === input.userId) return null;
-  const recipient = await tx.user.findUnique({ where: { id: input.userId }, select: { status: true } });
+  const recipient = await tx.user.findUnique({ where: { id: input.userId }, select: { status: true, locale: true } });
   if (!recipient || recipient.status !== "ACTIVE") return null;
   if (input.actorId && (await isBlockedEitherWay(input.actorId, input.userId, tx))) return null;
   const pref = await tx.notificationPreference.findUnique({
@@ -37,7 +39,7 @@ export async function notify(input: NotifyInput, tx: Tx = db) {
       type: input.type,
       actorId: input.actorId ?? null,
       href: input.href,
-      text: input.text.slice(0, 280),
+      text: renderNotificationText(input.text, recipientLocale(recipient.locale)).slice(0, 280),
       emailStatus: pref?.email ? "QUEUED" : null,
     },
   });
@@ -57,7 +59,7 @@ export async function notifyBulk(input: Omit<NotifyInput, "userId">, userIds: st
   if (ids.length === 0) return 0;
   const actorId = input.actorId ?? null;
   const [active, blocks, prefs] = await Promise.all([
-    db.user.findMany({ where: { id: { in: ids }, status: "ACTIVE" }, select: { id: true } }),
+    db.user.findMany({ where: { id: { in: ids }, status: "ACTIVE" }, select: { id: true, locale: true } }),
     actorId
       ? db.block.findMany({
           where: { OR: [{ blockerId: actorId, blockedId: { in: ids } }, { blockedId: actorId, blockerId: { in: ids } }] },
@@ -66,11 +68,18 @@ export async function notifyBulk(input: Omit<NotifyInput, "userId">, userIds: st
       : Promise.resolve([]),
     db.notificationPreference.findMany({ where: { userId: { in: ids }, type: input.type }, select: { userId: true, inApp: true, email: true } }),
   ]);
-  const activeIds = new Set(active.map((u) => u.id));
+  const localeOf = new Map(active.map((u) => [u.id, recipientLocale(u.locale)]));
+  const textIn = new Map<string, string>();
+  const textFor = (id: string) => {
+    const locale = localeOf.get(id) ?? recipientLocale(null);
+    let text = textIn.get(locale);
+    if (text === undefined) textIn.set(locale, (text = renderNotificationText(input.text, locale).slice(0, 280)));
+    return text;
+  };
   const blocked = new Set(blocks.map((b) => (b.blockerId === actorId ? b.blockedId : b.blockerId)));
   const prefBy = new Map(prefs.map((p) => [p.userId, p]));
   const data = ids
-    .filter((id) => activeIds.has(id) && !blocked.has(id))
+    .filter((id) => localeOf.has(id) && !blocked.has(id))
     .filter((id) => {
       const pref = prefBy.get(id);
       return pref ? pref.inApp : !DEFAULT_OFF.has(input.type);
@@ -80,7 +89,7 @@ export async function notifyBulk(input: Omit<NotifyInput, "userId">, userIds: st
       type: input.type,
       actorId,
       href: input.href,
-      text: input.text.slice(0, 280),
+      text: textFor(id),
       emailStatus: prefBy.get(id)?.email ? ("QUEUED" as const) : null,
     }));
   if (data.length === 0) return 0;

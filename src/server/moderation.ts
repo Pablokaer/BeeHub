@@ -17,6 +17,8 @@ import { visiblePostWhere } from "./posts";
 import { canManageOpportunity, closeOpenOpportunities, notifyPendingApplicantsOfClose } from "./opportunities";
 import { publicOpportunityWhere } from "./opportunity-visibility";
 import { required } from "@/lib/invariant";
+import { noticesFor, type NoticesMessages } from "@/lib/i18n/messages/notices";
+import { fill } from "@/lib/i18n/text";
 
 /**
  * Whether the reporter can see the target. A hidden or private item answers exactly like a
@@ -214,8 +216,6 @@ const ACTION_TARGETS: Record<Exclude<ModerationAction, "dismiss">, readonly Repo
   restore: ["USER", "POST", "COMMENT", "PROJECT", "ORGANIZATION", "OPPORTUNITY"],
 };
 
-const DEFAULT_REASON = "A violation of our community guidelines";
-
 /** Ends a moderator's reason with exactly one full stop, so notices never read "spam..". */
 const asSentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
@@ -280,10 +280,12 @@ export async function assertNotInvolved(actor: Actor, type: ReportTarget, id: st
  * Tells a member about a decision that affects them. Always delivered (members can't opt out)
  * and queued for the email digest; the moderator stays anonymous.
  */
-export async function moderationNotice(userId: string, text: string, href: string) {
-  const user = await db.user.findUnique({ where: { id: userId }, select: { status: true } });
+export async function moderationNotice(userId: string, text: (notices: NoticesMessages) => string, href: string) {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { status: true, locale: true } });
   if (!user || user.status === "DELETED") return;
-  await db.notification.create({ data: { userId, type: "MODERATION_NOTICE", href, text: text.slice(0, 280), emailStatus: "QUEUED" } });
+  // Written in the member's saved language (I18N-05): the notice is a stored snapshot, and so is its email.
+  const notice = text(noticesFor(user.locale));
+  await db.notification.create({ data: { userId, type: "MODERATION_NOTICE", href, text: notice.slice(0, 280), emailStatus: "QUEUED" } });
 }
 
 export const appealHref = (type: ReportTarget, id: string) => `/appeal?type=${type}&id=${encodeURIComponent(id)}`;
@@ -307,12 +309,13 @@ export async function applyAction(actor: Actor, type: ReportTarget, id: string, 
   const restore = action === "restore";
   const info = await targetInfo(type, id);
   if (!info) throw new NotFoundError();
-  const why = asSentence(reason ?? DEFAULT_REASON);
+  /** The moderator's reason as written, or the default one in the member's language. */
+  const why = (n: NoticesMessages) => asSentence(reason ?? n.moderation.defaultReason);
   if (type === "MESSAGE") {
     // Messages are deleted outright, so there is nothing left to appeal.
     const { count } = await db.message.deleteMany({ where: { id } });
     if (count !== 1) throw new ConflictError("This message was already removed.");
-    if (info.ownerId) await moderationNotice(info.ownerId, `A message you sent was removed by our moderators. Reason: ${why}`, "/messages");
+    if (info.ownerId) await moderationNotice(info.ownerId, (n) => fill(n.moderation.messageRemoved, { reason: why(n) }), "/messages");
     return;
   }
   if (!(await changeStatus(type, id, restore))) {
@@ -320,8 +323,8 @@ export async function applyAction(actor: Actor, type: ReportTarget, id: string, 
   }
   if (restore) await closeOpenAppeals(actor, type, id);
   if (!info.ownerId) return;
-  if (restore) await moderationNotice(info.ownerId, `Your ${info.noun} was restored after a moderation review.`, info.href);
-  else await moderationNotice(info.ownerId, `Your ${info.noun} was removed by our moderators. Reason: ${why} Open this notice to appeal.`, appealHref(type, id));
+  if (restore) await moderationNotice(info.ownerId, (n) => fill(n.moderation.restored, { noun: n.nouns[type] }), info.href);
+  else await moderationNotice(info.ownerId, (n) => fill(n.moderation.removed, { noun: n.nouns[type], reason: why(n) }), appealHref(type, id));
 }
 
 /** Moves content between its live status and REMOVED, only from the expected prior status. */
@@ -413,7 +416,7 @@ export async function setUserSuspended(actor: Actor, userId: string, suspended: 
     });
     if (!done) throw new ConflictError("This account isn't suspended.");
     await closeOpenAppeals(actor, "USER", userId);
-    await moderationNotice(userId, "Your account was reinstated after a moderation review.", "/feed");
+    await moderationNotice(userId, (n) => n.moderation.reinstated, "/feed");
   }
   await audit({
     actorId: actor.id, action: suspended ? "moderation.user_suspended" : "moderation.user_restored", entityType: "User", entityId: userId,

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
+import { getI18n } from "@/server/i18n";
 import Link from "next/link";
 import { Plus, Briefcase } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { listManagedOpportunities } from "@/server/opportunities";
-import { opportunityStatusLabels } from "@/lib/constants";
-import { timeAgo } from "@/lib/format";
+import { fill } from "@/lib/i18n/text";
 import { setOpportunityStatusAction } from "@/app/actions/opportunities";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, EmptyState, PageHeader, Tabs } from "@/components/ui/misc";
@@ -12,7 +12,10 @@ import { ButtonLink } from "@/components/ui/button";
 import { ownerOf } from "@/components/opportunity-card";
 import type { OpportunityStatus } from "@/generated/prisma/enums";
 
-export const metadata: Metadata = { title: "My opportunities" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.projects.manageOpportunities.title };
+}
 
 const FILTERS = ["ALL", "OPEN", "DRAFT", "CLOSED", "FILLED", "ARCHIVED"] as const;
 
@@ -20,22 +23,25 @@ export default async function ManageOpportunitiesPage({ searchParams }: PageProp
   const sp = await searchParams;
   const viewer = await requireViewerPage("/opportunities/manage");
   const status = (FILTERS.find((f) => f === sp.status) ?? "ALL") as OpportunityStatus | "ALL";
-  const items = await listManagedOpportunities(viewer, { status });
+  const [items, { t, fmt }] = await Promise.all([listManagedOpportunities(viewer, { status }), getI18n()]);
+  const s = t.projects.manageOpportunities;
+  const c = t.projects.common;
+  const statusLabels = t.projects.labels.opportunityStatus;
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        title="My opportunities"
-        description="Everything you publish personally or for projects and organizations you manage."
+        title={s.title}
+        description={s.description}
         actions={
           <ButtonLink href="/opportunities/new" size="sm">
-            <Plus className="size-4" aria-hidden /> New
+            <Plus className="size-4" aria-hidden /> {s.new}
           </ButtonLink>
         }
       />
-      <Tabs label="Status" items={FILTERS.map((f) => ({ href: f === "ALL" ? "/opportunities/manage" : `/opportunities/manage?status=${f}`, label: f === "ALL" ? "All" : opportunityStatusLabels[f], active: status === f }))} />
+      <Tabs label={s.statusLabel} items={FILTERS.map((f) => ({ href: f === "ALL" ? "/opportunities/manage" : `/opportunities/manage?status=${f}`, label: f === "ALL" ? s.all : statusLabels[f], active: status === f }))} />
       {items.length === 0 ? (
-        <EmptyState icon={<Briefcase />} title="Nothing here yet" action={<ButtonLink href="/opportunities/new" size="sm">Publish an opportunity</ButtonLink>}>
-          Opportunities let you describe what your project or organization needs and receive applications.
+        <EmptyState icon={<Briefcase />} title={s.emptyTitle} action={<ButtonLink href="/opportunities/new" size="sm">{s.emptyAction}</ButtonLink>}>
+          {s.emptyBody}
         </EmptyState>
       ) : (
         <ul className="panel divide-y divide-line">
@@ -46,24 +52,24 @@ export default async function ManageOpportunitiesPage({ searchParams }: PageProp
                   {o.title}
                 </Link>
                 <p className="text-xs text-muted">
-                  {ownerOf(o).name} · updated {timeAgo(o.publishedAt ?? o.createdAt)}
+                  {fill(s.updated, { owner: ownerOf(o, c.aMember).name, time: fmt.timeAgo(o.publishedAt ?? o.createdAt) })}
                 </p>
               </div>
-              <Badge tone={o.status === "OPEN" ? "success" : o.status === "DRAFT" ? "warn" : "neutral"}>{opportunityStatusLabels[o.status]}</Badge>
+              <Badge tone={o.status === "OPEN" ? "success" : o.status === "DRAFT" ? "warn" : "neutral"}>{statusLabels[o.status]}</Badge>
               <Link href={`/applications/received?opportunity=${o.id}`} className="link text-[13px]">
-                {o._count.applications} application{o._count.applications === 1 ? "" : "s"}
+                {fmt.count(o._count.applications, c.applications)}
               </Link>
               {o.status === "OPEN" ? (
                 <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "CLOSED" }}>
-                  Close
+                  {s.close}
                 </ActionButton>
               ) : o.status !== "ARCHIVED" && o.status !== "REMOVED" ? (
                 <ActionButton action={setOpportunityStatusAction} fields={{ opportunityId: o.id, status: "OPEN" }}>
-                  {o.status === "DRAFT" ? "Publish" : "Reopen"}
+                  {o.status === "DRAFT" ? c.publish : c.reopen}
                 </ActionButton>
               ) : null}
               <ButtonLink href={`/opportunities/${o.id}/edit`} size="sm" variant="ghost">
-                Edit
+                {c.edit}
               </ButtonLink>
             </li>
           ))}

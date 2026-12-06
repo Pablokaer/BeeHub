@@ -8,6 +8,9 @@ import { PixelIcon } from "./colmeia/pixel-icon";
 import { toggleLikeAction, toggleSaveAction, createPostAction, deletePostAction } from "@/app/actions/social";
 import type { ActionState } from "@/lib/action-state";
 import { scrollBehavior } from "@/lib/motion";
+import { formatterFor } from "@/lib/format";
+import type { Locale } from "@/lib/i18n/locales";
+import type { FeedMessages } from "@/lib/i18n/messages/feed";
 import { ActionForm, SubmitButton, Textarea } from "./ui/form";
 import { ReportDialog } from "./report-dialog";
 import { CommentForm } from "./comment-form";
@@ -19,6 +22,10 @@ import { cn } from "./ui/cn";
 const btn = "inline-flex min-h-10 min-w-11 items-center justify-center gap-1.5 px-2 text-[13px] font-semibold text-muted transition-colors hover:bg-sunken hover:text-ink disabled:opacity-50 aria-disabled:opacity-50";
 /** Pixel glyphs read as "off" until the action is active (state is also exposed via aria-pressed). */
 const glyphOff = "opacity-60 grayscale";
+
+type ActionsText = FeedMessages["actions"];
+/** The strings PostActions and the inline comment box need, from the server's catalog. */
+export type PostActionsText = { actions: ActionsText; comments: FeedMessages["comments"] };
 
 export function PostActions({
   postId,
@@ -32,6 +39,8 @@ export function PostActions({
   commentsHref,
   standalone,
   quotePreview,
+  t,
+  locale,
 }: {
   postId: string;
   shareTargetId: string;
@@ -46,7 +55,10 @@ export function PostActions({
   standalone?: boolean | undefined;
   /** The original post (byline + content), shown under the message in the "share with your thoughts" dialog. */
   quotePreview?: ReactNode;
+  t: PostActionsText;
+  locale: Locale;
 }) {
+  const a = t.actions;
   const toast = useToast();
   const [optimistic, setOptimistic] = useOptimistic({ liked, likeCount }, (s, next: boolean) => ({ liked: next, likeCount: s.likeCount + (next ? 1 : -1) }));
   const withToast = (fn: (p: ActionState, f: FormData) => Promise<ActionState>) => async (p: ActionState, f: FormData) => {
@@ -80,17 +92,17 @@ export function PostActions({
       <div className="flex items-center gap-1 text-[13px] text-muted">
         <span className={btn}>
           <PixelIcon name="heart" size={18} /> {likeCount}
-          <span className="sr-only">likes</span>
+          <span className="sr-only">{a.likes}</span>
         </span>
         <Link href={commentsHref} className={btn}>
           <PixelIcon name="comment" size={18} /> {commentCount}
-          <span className="sr-only">comments</span>
+          <span className="sr-only">{a.comments}</span>
         </Link>
         <span className={btn}>
           <PixelIcon name="share" size={18} /> {shareCount}
         </span>
         <Link href="/login" className="link ml-auto text-[13px]">
-          Sign in to interact
+          {a.signInToInteract}
         </Link>
       </div>
     );
@@ -121,15 +133,16 @@ export function PostActions({
         >
           <PixelIcon name="heart" size={18} className={cn(!optimistic.liked && glyphOff)} />
           <span>{optimistic.likeCount}</span>
-          <span className="sr-only">{optimistic.liked ? "Unlike" : "Like"}</span>
+          <span className="sr-only">{optimistic.liked ? a.unlike : a.like}</span>
         </button>
         <button type="button" className={cn(btn, commenting && "bg-sunken text-ink")} aria-expanded={standalone ? undefined : commenting} aria-controls={standalone ? undefined : inlineFieldId} onClick={openComments}>
           <PixelIcon name="comment" size={18} className={cn(!commenting && glyphOff)} /> {commentCount}
-          <span className="sr-only">{commenting ? "Close comment box" : "Comment"}</span>
+          <span className="sr-only">{commenting ? a.closeComment : a.comment}</span>
         </button>
         <ShareMenu
           count={shareCount}
           busy={sharing}
+          t={a}
           onShare={() => startTransition(() => shareAction(fd({ repostOfId: shareTargetId, actingAs: "user", type: "TEXT", body: "" })))}
           onQuote={(from) => {
             quoteFrom.current = from;
@@ -138,7 +151,7 @@ export function PostActions({
         />
         <button type="button" className={cn(btn, "ml-auto", saved && "bg-sunken text-ink")} aria-pressed={saved} onClick={() => startTransition(() => saveAction(fd({ postId })))}>
           <PixelIcon name="bookmark" size={18} className={cn(!saved && glyphOff)} />
-          <span className="sr-only sm:not-sr-only">{saved ? "Saved" : "Save"}</span>
+          <span className="sr-only sm:not-sr-only">{saved ? a.saved : a.save}</span>
         </button>
       </div>
       {commenting && (
@@ -147,17 +160,18 @@ export function PostActions({
             postId={postId}
             fieldId={inlineFieldId}
             autoFocus
-            onDone={() => toast("Comment posted.", "success")}
+            t={t.comments}
+            onDone={() => toast(a.commentPosted, "success")}
             onCancel={() => setCommenting(false)}
           />
           {commentCount > 0 && (
             <Link href={commentsHref} className="link self-start text-[13px]">
-              View all {commentCount} {commentCount === 1 ? "comment" : "comments"}
+              {formatterFor(locale).count(commentCount, a.viewComments)}
             </Link>
           )}
         </div>
       )}
-      {quoting && <QuoteDialog postId={postId} shareTargetId={shareTargetId} preview={quotePreview} returnFocus={quoteFrom} onClose={() => setQuoting(false)} />}
+      {quoting && <QuoteDialog postId={postId} shareTargetId={shareTargetId} preview={quotePreview} returnFocus={quoteFrom} onClose={() => setQuoting(false)} t={a} />}
     </div>
   );
 }
@@ -167,7 +181,7 @@ export function PostActions({
  * post right below it. Native <dialog> gives the focus trap and Escape; focus returns to `returnFocus`
  * (the menu item that opened it has unmounted by then, so the element that had focus can't be used).
  */
-function QuoteDialog({ postId, shareTargetId, preview, returnFocus, onClose }: { postId: string; shareTargetId: string; preview?: ReactNode; returnFocus: RefObject<HTMLElement | null>; onClose: () => void }) {
+function QuoteDialog({ postId, shareTargetId, preview, returnFocus, onClose, t }: { postId: string; shareTargetId: string; preview?: ReactNode; returnFocus: RefObject<HTMLElement | null>; onClose: () => void; t: ActionsText }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -195,8 +209,8 @@ function QuoteDialog({ postId, shareTargetId, preview, returnFocus, onClose }: {
       }}
     >
       <div className="cm-dialog-head">
-        <h2 id={titleId}>Share with your thoughts</h2>
-        <button type="button" onClick={close} aria-label="Close" className="grid size-11 place-items-center hover:bg-sunken">
+        <h2 id={titleId}>{t.quoteTitle}</h2>
+        <button type="button" onClick={close} aria-label={t.close} className="grid size-11 place-items-center hover:bg-sunken">
           <X className="size-5" aria-hidden />
         </button>
       </div>
@@ -204,20 +218,20 @@ function QuoteDialog({ postId, shareTargetId, preview, returnFocus, onClose }: {
         <input type="hidden" name="repostOfId" value={shareTargetId} />
         <input type="hidden" name="actingAs" value="user" />
         <label htmlFor={`quote-${postId}`} className="sr-only">
-          Your message
+          {t.yourMessage}
         </label>
-        <Textarea id={`quote-${postId}`} name="body" rows={4} maxLength={3000} placeholder="What do you think about this? Use @ to mention and # for topics." required />
+        <Textarea id={`quote-${postId}`} name="body" rows={4} maxLength={3000} placeholder={t.quotePlaceholder} required />
         {preview && (
-          <div className="cm-quote-preview" role="group" aria-label="Original post">
+          <div className="cm-quote-preview" role="group" aria-label={t.originalPost}>
             {preview}
           </div>
         )}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className={btn} onClick={close}>
-            Cancel
+            {t.cancel}
           </button>
-          <SubmitButton size="sm" pendingLabel="Posting…">
-            Post
+          <SubmitButton size="sm" pendingLabel={t.posting}>
+            {t.post}
           </SubmitButton>
         </div>
       </ActionForm>
@@ -249,7 +263,7 @@ function useMenuPosition(open: boolean, trigger: RefObject<HTMLButtonElement | n
 
 const menuItem = "block w-full px-3 py-1.5 text-left text-sm hover:bg-sunken focus-visible:bg-sunken";
 
-function ShareMenu({ count, busy, onShare, onQuote }: { count: number; busy: boolean; onShare: () => void; onQuote: (trigger: HTMLElement | null) => void }) {
+function ShareMenu({ count, busy, onShare, onQuote, t }: { count: number; busy: boolean; onShare: () => void; onQuote: (trigger: HTMLElement | null) => void; t: ActionsText }) {
   const { open, close, trigger, triggerProps, menuProps } = useMenu();
   const pos = useMenuPosition(open, trigger, 224);
   return (
@@ -264,15 +278,15 @@ function ShareMenu({ count, busy, onShare, onQuote }: { count: number; busy: boo
         onKeyDown={(e) => !busy && triggerProps.onKeyDown(e)}
       >
         <PixelIcon name="share" size={18} /> {count}
-        <span className="sr-only">Share options</span>
+        <span className="sr-only">{t.shareOptions}</span>
       </button>
       {open && pos && createPortal(
         <div {...menuProps} style={{ top: pos.top, left: pos.left }} className="absolute z-[100] w-56 border-2 border-line-strong bg-surface py-1 shadow-[3px_3px_0_var(--c-line-strong)]">
           <button role="menuitem" tabIndex={-1} type="button" className={menuItem} onClick={() => { close({ focusTrigger: true }); onShare(); }}>
-            Share now
+            {t.shareNow}
           </button>
           <button role="menuitem" tabIndex={-1} type="button" className={menuItem} onClick={() => { close({ focusTrigger: true }); onQuote(trigger.current); }}>
-            Share with your thoughts…
+            {t.shareWithThoughts}
           </button>
         </div>,
         document.body,
@@ -282,7 +296,7 @@ function ShareMenu({ count, busy, onShare, onQuote }: { count: number; busy: boo
 }
 
 /** Overflow menu: report or delete. */
-export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete }: { postId: string; canDelete: boolean; signedIn: boolean; redirectAfterDelete?: boolean | undefined }) {
+export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete, t }: { postId: string; canDelete: boolean; signedIn: boolean; redirectAfterDelete?: boolean | undefined; t: ActionsText }) {
   const [reporting, setReporting] = useState(false);
   const toast = useToast();
   const [, del, deleting] = useActionState(async (p: ActionState, f: FormData) => {
@@ -296,7 +310,7 @@ export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete }: {
   if (!signedIn) return null;
   return (
     <div className="relative">
-      <button {...triggerProps} type="button" className="inline-flex size-10 items-center justify-center text-muted hover:bg-sunken hover:text-ink" aria-label="Post options">
+      <button {...triggerProps} type="button" className="inline-flex size-10 items-center justify-center text-muted hover:bg-sunken hover:text-ink" aria-label={t.postOptions}>
         <PixelIcon name="more" size={16} />
       </button>
       {open && (
@@ -317,16 +331,16 @@ export function PostMenu({ postId, canDelete, signedIn, redirectAfterDelete }: {
                   close({ focusTrigger: true });
                 }}
               >
-                Confirm delete
+                {t.confirmDelete}
               </button>
             ) : (
               // React reuses this <button> for "Confirm delete", so focus stays on it.
               <button role="menuitem" tabIndex={-1} type="button" className={cn(menuItem, "text-danger")} onClick={() => setConfirming(true)}>
-                Delete post
+                {t.deletePost}
               </button>
             ))}
           <button role="menuitem" tabIndex={-1} type="button" className={menuItem} onClick={() => { close({ focusTrigger: true }); setReporting(true); }}>
-            Report post
+            {t.reportPost}
           </button>
         </div>
       )}

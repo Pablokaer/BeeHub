@@ -1,7 +1,9 @@
 import Link from "next/link";
 import type { PartnerEntity } from "@/server/partnerships";
 import type { PartnershipStatus } from "@/generated/prisma/enums";
-import { timeAgo } from "@/lib/format";
+import { getI18n } from "@/server/i18n";
+import type { ProjectsMessages } from "@/lib/i18n/messages/projects";
+import type { Formatter } from "@/lib/format";
 import { cancelPartnershipAction, endPartnershipAction, respondPartnershipAction } from "@/app/actions/teams";
 import { ActionButton } from "./ui/action-button";
 import { EntityLogo } from "./ui/avatar";
@@ -9,7 +11,7 @@ import { EmptyState, Panel, SectionTitle } from "./ui/misc";
 
 type Row = { id: string; status: PartnershipStatus; message: string | null; createdAt: Date; direction: "outgoing" | "incoming"; other: PartnerEntity };
 
-function Item({ row, children }: { row: Row; children?: React.ReactNode }) {
+function Item({ row, children, t, fmt }: { row: Row; children?: React.ReactNode; t: ProjectsMessages; fmt: Formatter }) {
   return (
     <li className="flex flex-wrap items-start gap-3 py-3">
       <EntityLogo name={row.other.name} imageKey={row.other.logoKey} kind={row.other.kind} size="sm" />
@@ -18,7 +20,7 @@ function Item({ row, children }: { row: Row; children?: React.ReactNode }) {
           {row.other.name}
         </Link>
         <p className="text-xs text-muted">
-          {row.other.kind === "project" ? "Project" : "Organization"} · {timeAgo(row.createdAt)}
+          {row.other.kind === "project" ? t.common.project : t.common.organization} · {fmt.timeAgo(row.createdAt)}
         </p>
         {row.message && <p className="prose-plain mt-1 text-[13px] text-ink-2">“{row.message}”</p>}
       </div>
@@ -28,7 +30,10 @@ function Item({ row, children }: { row: Row; children?: React.ReactNode }) {
 }
 
 /** Incoming, outgoing and active partnerships for a project or organization. */
-export function PartnershipManager({ rows, canManage }: { rows: Row[]; canManage: boolean }) {
+export async function PartnershipManager({ rows, canManage }: { rows: Row[]; canManage: boolean }) {
+  const { t: catalog, fmt } = await getI18n();
+  const t = catalog.projects;
+  const s = t.partners;
   const incoming = rows.filter((r) => r.status === "PENDING" && r.direction === "incoming");
   const outgoing = rows.filter((r) => r.status === "PENDING" && r.direction === "outgoing");
   const active = rows.filter((r) => r.status === "ACTIVE");
@@ -36,17 +41,17 @@ export function PartnershipManager({ rows, canManage }: { rows: Row[]; canManage
     <div className="flex flex-col gap-4">
       {incoming.length > 0 && (
         <Panel>
-          <SectionTitle>Requests to review</SectionTitle>
+          <SectionTitle>{s.requestsToReview}</SectionTitle>
           <ul className="divide-y divide-line">
             {incoming.map((r) => (
-              <Item key={r.id} row={r}>
+              <Item key={r.id} row={r} t={t} fmt={fmt}>
                 {canManage && (
                   <>
                     <ActionButton action={respondPartnershipAction} fields={{ partnershipId: r.id, accept: "true" }} variant="primary">
-                      Accept
+                      {s.accept}
                     </ActionButton>
                     <ActionButton action={respondPartnershipAction} fields={{ partnershipId: r.id, accept: "false" }}>
-                      Decline
+                      {s.decline}
                     </ActionButton>
                   </>
                 )}
@@ -56,16 +61,16 @@ export function PartnershipManager({ rows, canManage }: { rows: Row[]; canManage
         </Panel>
       )}
       <Panel>
-        <SectionTitle>Active partners</SectionTitle>
+        <SectionTitle>{s.active}</SectionTitle>
         {active.length === 0 ? (
-          <EmptyState title="No partners yet">Partnerships appear on both pages. Find complementary projects below or in Discover, then propose a partnership from their page.</EmptyState>
+          <EmptyState title={s.emptyTitle}>{s.emptyBody}</EmptyState>
         ) : (
           <ul className="divide-y divide-line">
             {active.map((r) => (
-              <Item key={r.id} row={r}>
+              <Item key={r.id} row={r} t={t} fmt={fmt}>
                 {canManage && (
-                  <ActionButton action={endPartnershipAction} fields={{ partnershipId: r.id }} variant="ghost" confirm="End partnership?">
-                    End
+                  <ActionButton action={endPartnershipAction} fields={{ partnershipId: r.id }} variant="ghost" confirm={s.endConfirm}>
+                    {s.end}
                   </ActionButton>
                 )}
               </Item>
@@ -75,13 +80,13 @@ export function PartnershipManager({ rows, canManage }: { rows: Row[]; canManage
       </Panel>
       {outgoing.length > 0 && (
         <Panel>
-          <SectionTitle>Sent requests</SectionTitle>
+          <SectionTitle>{s.sentRequests}</SectionTitle>
           <ul className="divide-y divide-line">
             {outgoing.map((r) => (
-              <Item key={r.id} row={r}>
+              <Item key={r.id} row={r} t={t} fmt={fmt}>
                 {canManage && (
                   <ActionButton action={cancelPartnershipAction} fields={{ partnershipId: r.id }} variant="ghost">
-                    Cancel
+                    {t.common.cancel}
                   </ActionButton>
                 )}
               </Item>

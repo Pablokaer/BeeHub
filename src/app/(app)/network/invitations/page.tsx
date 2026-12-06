@@ -1,29 +1,34 @@
 import type { Metadata } from "next";
+import { getI18n } from "@/server/i18n";
 import Link from "next/link";
 import { MailOpen } from "lucide-react";
 import { requireViewerPage } from "@/server/auth/viewer";
 import { listMyInvitations } from "@/server/invitations";
 import { listConnectionRequests, listFollowRequests } from "@/server/social/graph";
 import { respondInvitationAction } from "@/app/actions/teams";
-import { memberRoleLabels } from "@/lib/constants";
-import { timeAgo } from "@/lib/format";
+import { rich } from "@/lib/i18n/text";
 import { EntityLogo } from "@/components/ui/avatar";
 import { required } from "@/lib/invariant";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge, EmptyState, PageHeader } from "@/components/ui/misc";
 import { NetworkTabs } from "../tabs";
 
-export const metadata: Metadata = { title: "Team invitations" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.projects.invitations.metaTitle };
+}
 
 export default async function InvitationsPage() {
   const viewer = await requireViewerPage("/network/invitations");
-  const [invitations, { incoming }, follows] = await Promise.all([listMyInvitations(viewer), listConnectionRequests(viewer), listFollowRequests(viewer)]);
+  const [invitations, { incoming }, follows, { t, fmt }] = await Promise.all([listMyInvitations(viewer), listConnectionRequests(viewer), listFollowRequests(viewer), getI18n()]);
+  const s = t.projects.invitations;
+  const c = t.projects.common;
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="My network" />
+      <PageHeader title={s.title} />
       <NetworkTabs active="invitations" counts={{ requests: incoming.length + follows.length, invitations: invitations.filter((i) => !i.expired).length }} />
       {invitations.length === 0 ? (
-        <EmptyState icon={<MailOpen />} title="No pending invitations">When a project or organization invites you to join their team, it shows up here.</EmptyState>
+        <EmptyState icon={<MailOpen />} title={s.emptyTitle}>{s.emptyBody}</EmptyState>
       ) : (
         <ul className="flex flex-col gap-3">
           {invitations.map((i) => {
@@ -33,29 +38,33 @@ export default async function InvitationsPage() {
                 <EntityLogo name={entity.name} imageKey={entity.logo} kind={entity.kind} />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm">
-                    <span className="font-medium">{i.inviter?.profile?.displayName ?? "Someone"}</span> invited you to join{" "}
-                    <Link href={entity.href} className="font-semibold hover:underline">
-                      {entity.name}
-                    </Link>{" "}
-                    as <strong>{i.title ?? memberRoleLabels[i.role]}</strong>
+                    {rich(s.invited, {
+                      inviter: <span className="font-medium">{i.inviter?.profile?.displayName ?? s.someone}</span>,
+                      entity: (
+                        <Link href={entity.href} className="font-semibold hover:underline">
+                          {entity.name}
+                        </Link>
+                      ),
+                      role: <strong>{i.title ?? t.projects.labels.memberRole[i.role]}</strong>,
+                    })}
                   </p>
                   {entity.about && <p className="text-[13px] text-muted">{entity.about}</p>}
                   {i.message && <p className="prose-plain mt-1 text-[13px] text-ink-2">“{i.message}”</p>}
                   <p className="mt-1 text-xs text-muted">
-                    {timeAgo(i.createdAt)}
-                    {i.expired && " · This invitation has expired. Ask the team to invite you again."}
+                    {fmt.timeAgo(i.createdAt)}
+                    {i.expired && ` · ${s.expiredNote}`}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   {i.expired ? (
-                    <Badge tone="warn">Expired</Badge>
+                    <Badge tone="warn">{c.expired}</Badge>
                   ) : (
                     <ActionButton action={respondInvitationAction} fields={{ invitationId: i.id, accept: "true" }} variant="primary">
-                      Join
+                      {s.join}
                     </ActionButton>
                   )}
                   <ActionButton action={respondInvitationAction} fields={{ invitationId: i.id, accept: "false" }}>
-                    {i.expired ? "Dismiss" : "Decline"}
+                    {i.expired ? s.dismiss : s.decline}
                   </ActionButton>
                 </div>
               </li>

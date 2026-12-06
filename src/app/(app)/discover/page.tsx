@@ -3,7 +3,9 @@ import Link from "next/link";
 import { Compass, Search } from "lucide-react";
 import { getViewer } from "@/server/auth/viewer";
 import { quickSearch, searchOrganizations, searchPeople, searchPosts, searchProjects, type Page } from "@/server/search";
-import { resultCountLabel } from "@/lib/pagination";
+import { resultCountText } from "@/lib/pagination";
+import { fill } from "@/lib/i18n/text";
+import { getI18n } from "@/server/i18n";
 import { popularTags } from "@/server/tags";
 import type { Viewer } from "@/server/auth/types";
 import {
@@ -16,14 +18,18 @@ import { PostList } from "@/components/post-card";
 import { FilterCheck, FilterGroup, FilterPanel, FilterText } from "@/components/filters";
 import { EmptyState, PageHeader, Pagination, SectionTitle, Tabs, TagChip } from "@/components/ui/misc";
 
-export const metadata: Metadata = { title: "Discover" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  return { title: t.feed.discover.title };
+}
 
 const TYPES = ["all", "people", "projects", "organizations", "posts"] as const;
 type DiscoverType = (typeof TYPES)[number];
 
 export default async function DiscoverPage({ searchParams }: PageProps<"/discover">) {
   const sp = (await searchParams) as SP;
-  const viewer = await getViewer();
+  const [viewer, { t: messages }] = await Promise.all([getViewer(), getI18n()]);
+  const t = messages.feed.discover;
   const type: DiscoverType = TYPES.find((t) => t === str(sp, "type")) ?? "all";
   const q = str(sp, "q");
   const tabHref = (t: DiscoverType) => {
@@ -36,7 +42,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
 
   return (
     <div>
-      <PageHeader title="Discover" description="Find people, projects and organizations by name, skill, technology or topic." />
+      <PageHeader title={t.title} description={t.description} />
       <form action="/discover" role="search" className="mb-4 flex gap-2">
         {type !== "all" && <input type="hidden" name="type" value={type} />}
         {Object.entries(sp).flatMap(([key, value]) =>
@@ -48,17 +54,17 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
           <label htmlFor="discover-q" className="sr-only">
-            Search
+            {t.searchLabel}
           </label>
-          <input id="discover-q" name="q" type="search" defaultValue={q} placeholder="Try “AI projects”, “react freelancer” or “fintech startup”" className="h-10 w-full rounded-md border border-line-strong bg-surface pl-9 pr-3 text-sm focus:border-accent" />
+          <input id="discover-q" name="q" type="search" defaultValue={q} placeholder={t.searchPlaceholder} className="h-10 w-full rounded-md border border-line-strong bg-surface pl-9 pr-3 text-sm focus:border-accent" />
         </div>
         <button type="submit" className="cm-gold h-11 px-5 text-sm">
-          Search
+          {t.searchButton}
         </button>
       </form>
       <Tabs
-        label="Result type"
-        items={TYPES.map((t) => ({ href: tabHref(t), label: t === "all" ? "Overview" : t.charAt(0).toUpperCase() + t.slice(1), active: type === t }))}
+        label={t.tabsLabel}
+        items={TYPES.map((k) => ({ href: tabHref(k), label: t.tabs[k], active: type === k }))}
       />
       {type === "all" && <Overview viewer={viewer} q={q} tabHref={tabHref} />}
       {type === "people" && <People viewer={viewer} sp={sp} />}
@@ -70,13 +76,14 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
 }
 
 async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: string | undefined; tabHref: (t: DiscoverType) => string }) {
+  const t = (await getI18n()).t.feed.discover;
   if (!q) {
     const [projects, tags, orgs] = await Promise.all([searchProjects(viewer, { openOpportunities: true }), popularTags(24), searchOrganizations({})]);
     return (
       <div className="flex flex-col gap-8">
         {tags.length > 0 && (
           <section>
-            <SectionTitle>Browse by tag</SectionTitle>
+            <SectionTitle>{t.browseByTag}</SectionTitle>
             <div className="flex flex-wrap gap-1.5">
               {tags.map((t) => (
                 <TagChip key={t.slug} slug={t.slug} name={t.name} />
@@ -85,9 +92,9 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
           </section>
         )}
         <section>
-          <SectionTitle action={<Link href="/discover?type=projects&open=1" className="link text-[13px]">See all</Link>}>Projects looking for collaborators</SectionTitle>
+          <SectionTitle action={<Link href="/discover?type=projects&open=1" className="link text-[13px]">{t.seeAll}</Link>}>{t.recruiting}</SectionTitle>
           {projects.items.length === 0 ? (
-            <EmptyState icon={<Compass />} title="No projects are recruiting yet" />
+            <EmptyState icon={<Compass />} title={t.noneRecruiting} />
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {projects.items.slice(0, 6).map((p) => (
@@ -98,7 +105,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
         </section>
         {orgs.items.length > 0 && (
           <section>
-            <SectionTitle action={<Link href="/discover?type=organizations" className="link text-[13px]">See all</Link>}>Organizations</SectionTitle>
+            <SectionTitle action={<Link href="/discover?type=organizations" className="link text-[13px]">{t.seeAll}</Link>}>{t.organizations}</SectionTitle>
             <div className="grid gap-4 md:grid-cols-2">
               {orgs.items.slice(0, 4).map((o) => (
                 <OrgCard key={o.id} org={o} />
@@ -110,12 +117,12 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
     );
   }
   const r = await quickSearch(viewer, q);
-  if (r.people.length + r.projects.length + r.organizations.length + r.opportunities.length === 0) return <EmptyState icon={<Search />} title={`No results for “${q}”`}>Try a broader term, a skill like “React”, or a topic like “education”.</EmptyState>;
+  if (r.people.length + r.projects.length + r.organizations.length + r.opportunities.length === 0) return <EmptyState icon={<Search />} title={fill(t.noResults, { q })}>{t.noResultsHint}</EmptyState>;
   return (
     <div className="flex flex-col gap-8">
       {r.opportunities.length > 0 && (
         <section>
-          <SectionTitle action={r.more.opportunities ? <Link href={`/opportunities?q=${encodeURIComponent(q)}`} className="link text-[13px]">All opportunities</Link> : undefined}>Opportunities</SectionTitle>
+          <SectionTitle action={r.more.opportunities ? <Link href={`/opportunities?q=${encodeURIComponent(q)}`} className="link text-[13px]">{t.allOpportunities}</Link> : undefined}>{t.opportunities}</SectionTitle>
           <div className="flex flex-col gap-3">
             {r.opportunities.map((o) => (
               <OpportunityCard key={o.id} opportunity={o} />
@@ -125,7 +132,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
       )}
       {r.projects.length > 0 && (
         <section>
-          <SectionTitle action={r.more.projects ? <Link href={tabHref("projects")} className="link text-[13px]">All projects</Link> : undefined}>Projects</SectionTitle>
+          <SectionTitle action={r.more.projects ? <Link href={tabHref("projects")} className="link text-[13px]">{t.allProjects}</Link> : undefined}>{t.projects}</SectionTitle>
           <div className="grid gap-4 md:grid-cols-2">
             {r.projects.map((p) => (
               <ProjectCard key={p.id} project={p} />
@@ -135,7 +142,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
       )}
       {r.people.length > 0 && (
         <section>
-          <SectionTitle action={r.more.people ? <Link href={tabHref("people")} className="link text-[13px]">All people</Link> : undefined}>People</SectionTitle>
+          <SectionTitle action={r.more.people ? <Link href={tabHref("people")} className="link text-[13px]">{t.allPeople}</Link> : undefined}>{t.people}</SectionTitle>
           <div className="grid gap-4 md:grid-cols-2">
             {r.people.map((u) => (
               <PersonCard key={u.id} user={u} />
@@ -145,7 +152,7 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
       )}
       {r.organizations.length > 0 && (
         <section>
-          <SectionTitle action={r.more.organizations ? <Link href={tabHref("organizations")} className="link text-[13px]">All organizations</Link> : undefined}>Organizations</SectionTitle>
+          <SectionTitle action={r.more.organizations ? <Link href={tabHref("organizations")} className="link text-[13px]">{t.allOrganizations}</Link> : undefined}>{t.organizations}</SectionTitle>
           <div className="grid gap-4 md:grid-cols-2">
             {r.organizations.map((o) => (
               <OrgCard key={o.id} org={o} />
@@ -157,13 +164,15 @@ async function Overview({ viewer, q, tabHref }: { viewer: Viewer | null; q?: str
   );
 }
 
-function Layout({ filters, children, results, sp, base }: { filters: React.ReactNode; children: React.ReactNode; results: Page<unknown>; sp: SP; base: string; }) {
+async function Layout({ filters, children, results, sp, base }: { filters: React.ReactNode; children: React.ReactNode; results: Page<unknown>; sp: SP; base: string; }) {
+  const { t, fmt } = await getI18n();
+  const d = t.feed.discover;
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-      <aside aria-label="Filters">{filters}</aside>
-      <section aria-label="Results" className="min-w-0">
+      <aside aria-label={d.filtersLabel}>{filters}</aside>
+      <section aria-label={d.resultsLabel} className="min-w-0">
         <p className="mb-3 text-[13px] text-muted" aria-live="polite">
-          {resultCountLabel(results, "result", "results")}
+          {resultCountText(results, d.results, fmt)}
         </p>
         {children}
         <Pagination page={results.page} hasMore={results.hasMore} nextCursor={results.nextCursor} baseHref={base} params={sp} />
@@ -183,7 +192,9 @@ async function People({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
     language: str(sp, "language"),
     cursor: cursor(sp),
   };
-  const r = await searchPeople(viewer, f);
+  const [r, { t: messages }] = await Promise.all([searchPeople(viewer, f), getI18n()]);
+  const t = messages.feed.discover;
+  const l = t.filters;
   return (
     <Layout
       results={r}
@@ -191,27 +202,27 @@ async function People({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
       base="/discover"
       filters={
         <FilterPanel action="/discover" hidden={{ type: "people", q: f.q }}>
-          <FilterText name="skills" label="Skills" defaultValue={f.skills.join(", ")} placeholder="react, ui/ux" />
-          <FilterText name="interests" label="Interests" defaultValue={f.interests.join(", ")} placeholder="ai, education" />
-          <FilterGroup legend="Availability">
+          <FilterText name="skills" label={l.skills} defaultValue={f.skills.join(", ")} placeholder="react, ui/ux" />
+          <FilterText name="interests" label={l.interests} defaultValue={f.interests.join(", ")} placeholder="ai, education" />
+          <FilterGroup legend={l.availability}>
             {enumKeys(availabilityLabels)
               .filter((a) => a !== "UNAVAILABLE")
               .map((v) => (
                 <FilterCheck key={v} name="availability" value={v} label={availabilityLabels[v]} checked={f.availability.includes(v)} />
               ))}
           </FilterGroup>
-          <FilterGroup legend="Experience">
+          <FilterGroup legend={l.experience}>
             {enumKeys(experienceLabels).map((v) => (
               <FilterCheck key={v} name="level" value={v} label={experienceLabels[v]} checked={f.experience.includes(v)} />
             ))}
           </FilterGroup>
-          <FilterText name="location" label="Location" defaultValue={f.location} />
-          <FilterText name="language" label="Language" defaultValue={f.language} placeholder="English" />
+          <FilterText name="location" label={l.location} defaultValue={f.location} />
+          <FilterText name="language" label={l.language} defaultValue={f.language} placeholder={l.languagePlaceholder} />
         </FilterPanel>
       }
     >
       {r.items.length === 0 ? (
-        <EmptyState title="No people match these filters" />
+        <EmptyState title={t.noPeople} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {r.items.map((u) => (
@@ -237,7 +248,9 @@ async function Projects({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
     sort: (["recent", "new", "name"] as const).find((s) => s === str(sp, "sort")),
     cursor: cursor(sp),
   };
-  const r = await searchProjects(viewer, f);
+  const [r, { t: messages }] = await Promise.all([searchProjects(viewer, f), getI18n()]);
+  const t = messages.feed.discover;
+  const l = t.filters;
   return (
     <Layout
       results={r}
@@ -245,24 +258,24 @@ async function Projects({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
       base="/discover"
       filters={
         <FilterPanel action="/discover" hidden={{ type: "projects", q: f.q }}>
-          <FilterText name="lookingFor" label="Looking for skills" defaultValue={f.lookingFor.join(", ")} placeholder="frontend, marketing" />
-          <FilterGroup legend="Recruiting">
-            <FilterCheck name="open" value="1" label="Has open opportunities" checked={!!f.openOpportunities} />
-            <FilterCheck name="beginners" value="1" label="Beginner-friendly" checked={!!f.beginnerFriendly} />
-            <FilterCheck name="oss" value="1" label="Open source" checked={!!f.openSource} />
+          <FilterText name="lookingFor" label={l.lookingFor} defaultValue={f.lookingFor.join(", ")} placeholder="frontend, marketing" />
+          <FilterGroup legend={l.recruiting}>
+            <FilterCheck name="open" value="1" label={l.hasOpenOpportunities} checked={!!f.openOpportunities} />
+            <FilterCheck name="beginners" value="1" label={l.beginnerFriendly} checked={!!f.beginnerFriendly} />
+            <FilterCheck name="oss" value="1" label={l.openSource} checked={!!f.openSource} />
           </FilterGroup>
-          <FilterGroup legend="Stage">
+          <FilterGroup legend={l.stage}>
             {enumKeys(projectStageLabels).map((v) => (
               <FilterCheck key={v} name="stage" value={v} label={projectStageLabels[v]} checked={f.stage.includes(v)} />
             ))}
           </FilterGroup>
-          <FilterGroup legend="Category">
+          <FilterGroup legend={l.category}>
             {enumKeys(projectCategoryLabels).map((v) => (
               <FilterCheck key={v} name="category" value={v} label={projectCategoryLabels[v]} checked={f.category.includes(v)} />
             ))}
           </FilterGroup>
-          <FilterText name="tech" label="Technologies" defaultValue={f.tech.join(", ")} placeholder="python, react" />
-          <FilterGroup legend="Collaboration offered">
+          <FilterText name="tech" label={l.technologies} defaultValue={f.tech.join(", ")} placeholder="python, react" />
+          <FilterGroup legend={l.collaboration}>
             {enumKeys(collaborationLabels).map((v) => (
               <FilterCheck key={v} name="collab" value={v} label={collaborationLabels[v]} checked={f.collaborationType.includes(v)} />
             ))}
@@ -271,7 +284,7 @@ async function Projects({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
       }
     >
       {r.items.length === 0 ? (
-        <EmptyState title="No projects match these filters" />
+        <EmptyState title={t.noProjects} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {r.items.map((p) => (
@@ -293,7 +306,9 @@ async function Organizations({ sp }: { sp: SP }) {
     tags: list(sp, "tags"),
     cursor: cursor(sp),
   };
-  const r = await searchOrganizations(f);
+  const [r, { t: messages }] = await Promise.all([searchOrganizations(f), getI18n()]);
+  const t = messages.feed.discover;
+  const l = t.filters;
   return (
     <Layout
       results={r}
@@ -301,24 +316,24 @@ async function Organizations({ sp }: { sp: SP }) {
       base="/discover"
       filters={
         <FilterPanel action="/discover" hidden={{ type: "organizations", q: f.q }}>
-          <FilterGroup legend="Type">
+          <FilterGroup legend={l.type}>
             {enumKeys(orgTypeLabels).map((v) => (
               <FilterCheck key={v} name="orgType" value={v} label={orgTypeLabels[v]} checked={f.type.includes(v)} />
             ))}
           </FilterGroup>
-          <FilterGroup legend="Size">
+          <FilterGroup legend={l.size}>
             {enumKeys(orgSizeLabels).map((v) => (
               <FilterCheck key={v} name="size" value={v} label={orgSizeLabels[v]} checked={f.size.includes(v)} />
             ))}
           </FilterGroup>
-          <FilterText name="industry" label="Sector" defaultValue={f.industry} />
-          <FilterText name="tags" label="Specialization" defaultValue={f.tags.join(", ")} placeholder="fintech, design" />
-          <FilterText name="location" label="Location" defaultValue={f.location} />
+          <FilterText name="industry" label={l.sector} defaultValue={f.industry} />
+          <FilterText name="tags" label={l.specialization} defaultValue={f.tags.join(", ")} placeholder="fintech, design" />
+          <FilterText name="location" label={l.location} defaultValue={f.location} />
         </FilterPanel>
       }
     >
       {r.items.length === 0 ? (
-        <EmptyState title="No organizations match these filters" />
+        <EmptyState title={t.noOrganizations} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {r.items.map((o) => (
@@ -331,11 +346,12 @@ async function Organizations({ sp }: { sp: SP }) {
 }
 
 async function Posts({ viewer, sp }: { viewer: Viewer | null; sp: SP }) {
-  const r = await searchPosts(viewer, { q: str(sp, "q"), tag: str(sp, "tag"), cursor: cursor(sp) });
+  const [r, { t: messages, fmt }] = await Promise.all([searchPosts(viewer, { q: str(sp, "q"), tag: str(sp, "tag"), cursor: cursor(sp) }), getI18n()]);
+  const t = messages.feed.discover;
   return (
     <div className="mx-auto max-w-2xl">
-      <p className="mb-3 text-[13px] text-muted">{resultCountLabel(r, "post", "posts")}</p>
-      {r.items.length === 0 ? <EmptyState title="No posts found" /> : <PostList posts={r.items} signedIn={!!viewer} />}
+      <p className="mb-3 text-[13px] text-muted">{resultCountText(r, t.posts, fmt)}</p>
+      {r.items.length === 0 ? <EmptyState title={t.noPosts} /> : <PostList posts={r.items} signedIn={!!viewer} />}
       <Pagination page={r.page} hasMore={r.hasMore} nextCursor={r.nextCursor} baseHref="/discover" params={sp} />
     </div>
   );

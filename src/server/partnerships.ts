@@ -99,9 +99,7 @@ export async function requestPartnership(actor: Actor, from: EntityRef, to: Enti
       type: outcome.accepted ? "PARTNERSHIP_ACCEPTED" : "PARTNERSHIP_REQUEST",
       actorId: actor.id,
       href: toInfo.manageHref,
-      text: outcome.accepted
-        ? `${fromInfo.name} and ${toInfo.name} are now partners.`
-        : `${fromInfo.name} wants to partner with ${toInfo.name}.`,
+      text: { key: outcome.accepted ? "partnershipActive" : "partnershipRequest", values: { from: fromInfo.name, to: toInfo.name } },
     });
   }
   await audit({ actorId: actor.id, action: outcome.accepted ? "partnership.accepted" : "partnership.requested", entityType: "Partnership", entityId: outcome.id });
@@ -128,7 +126,7 @@ export async function respondToPartnership(actor: Actor, partnershipId: string, 
     for (const userId of await entityAdmins(a)) {
       await notify({
         userId, type: "PARTNERSHIP_ACCEPTED", actorId: actor.id, href: bInfo?.href ?? "/",
-        text: `${bInfo?.name ?? "A partner"} accepted the partnership with ${aInfo?.name ?? "your team"}.`,
+        text: { key: "partnershipAccepted", values: { partner: bInfo?.name, team: aInfo?.name } },
       });
     }
   }

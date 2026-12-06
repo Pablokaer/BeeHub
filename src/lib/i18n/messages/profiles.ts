@@ -399,15 +399,10 @@ export const profilesEn = {
       internal: "Something went wrong on our side. Please try again.",
     },
     /**
-     * Messages with values in them (src/lib/validation.ts, src/server/security/spam.ts). Matched
-     * whole; `{label}` is a field name from `labels`, the other placeholders are numbers.
+     * Messages with numbers in them (src/server/security/spam.ts), matched whole. The shared zod
+     * templates (`{label} is required`…) are translated by runAction (notices.serverText).
      */
     patterns: {
-      required: "{label} is required",
-      min: "{label} must be at least {min} characters",
-      max: "{label} must be at most {max} characters",
-      maxPlain: "Must be at most {max} characters",
-      chooseMax: "Choose at most {max}",
       limitedMessages: "New and unverified accounts can only send {n} messages a day for now. Please try again tomorrow.",
       limitedRequests: "New and unverified accounts can only send {n} connection requests a day for now. Please try again tomorrow.",
       limitedConversations: "New and unverified accounts can only start {n} conversations with members who aren't connections a day for now. Please try again tomorrow.",
@@ -416,8 +411,6 @@ export const profilesEn = {
       mentionsLimited: "New and unverified accounts can mention at most {n} members, organizations or projects per message.",
       mentions: "You can mention at most {n} members, organizations or projects per message.",
     },
-    /** Field names inside the patterns above, as the schemas spell them. */
-    labels: { Name: "Name", Title: "Title", Company: "Company", School: "School", Label: "Label", Message: "Message", "This field": "This field" },
   },
 };
 
@@ -806,11 +799,6 @@ export const profilesPtBR: ProfilesMessages = {
       internal: "Algo deu errado do nosso lado. Tente de novo.",
     },
     patterns: {
-      required: "Preencha o campo {label}",
-      min: "{label}: use pelo menos {min} caracteres",
-      max: "{label}: use no máximo {max} caracteres",
-      maxPlain: "Use no máximo {max} caracteres",
-      chooseMax: "Escolha no máximo {max}",
       limitedMessages: "Por enquanto, contas novas ou não verificadas só podem enviar {n} mensagens por dia. Tente de novo amanhã.",
       limitedRequests: "Por enquanto, contas novas ou não verificadas só podem enviar {n} pedidos de conexão por dia. Tente de novo amanhã.",
       limitedConversations: "Por enquanto, contas novas ou não verificadas só podem iniciar {n} conversas por dia com membros que não são conexões. Tente de novo amanhã.",
@@ -819,6 +807,5 @@ export const profilesPtBR: ProfilesMessages = {
       mentionsLimited: "Contas novas ou não verificadas podem mencionar no máximo {n} membros, organizações ou projetos por mensagem.",
       mentions: "Você pode mencionar no máximo {n} membros, organizações ou projetos por mensagem.",
     },
-    labels: { Name: "Nome", Title: "Cargo", Company: "Empresa", School: "Instituição", Label: "Nome do link", Message: "Mensagem", "This field": "Este campo" },
   },
 };

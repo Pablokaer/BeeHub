@@ -69,7 +69,7 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
       if (existing.requesterId === actor.id) throw new ConflictError(E.alreadyPending);
       // The other person already asked: treat a mirror request as acceptance.
       await tx.connection.update({ where: { userAId_userBId: key }, data: { status: "ACCEPTED", respondedAt: new Date() } });
-      await notify({ userId: targetUserId, type: "CONNECTION_ACCEPTED", actorId: actor.id, href: `/u/${actor.username}`, text: `${me} accepted your connection request.` }, tx);
+      await notify({ userId: targetUserId, type: "CONNECTION_ACCEPTED", actorId: actor.id, href: `/u/${actor.username}`, text: { key: "connectionAccepted", values: { name: me } } }, tx);
       return "accepted" as const;
     }
     if (existing?.status === "DECLINED") {
@@ -84,7 +84,7 @@ export async function sendConnectionRequest(actor: Actor, targetUserId: string, 
     } else {
       await tx.connection.create({ data: { ...key, requesterId: actor.id, message: message ?? null } });
     }
-    await notify({ userId: targetUserId, type: "CONNECTION_REQUEST", actorId: actor.id, href: "/network/requests", text: `${me} wants to connect with you.` }, tx);
+    await notify({ userId: targetUserId, type: "CONNECTION_REQUEST", actorId: actor.id, href: "/network/requests", text: { key: "connectionRequest", values: { name: me } } }, tx);
     return "requested" as const;
   }).catch((e) => {
     if (isUniqueViolation(e)) throw new ConflictError(E.alreadyPending);
@@ -104,7 +104,7 @@ export async function respondToConnectionRequest(actor: Actor, otherUserId: stri
     });
     if (accept) {
       const me = await displayNameOf(actor.id, tx);
-      await notify({ userId: otherUserId, type: "CONNECTION_ACCEPTED", actorId: actor.id, href: `/u/${actor.username}`, text: `${me} accepted your connection request.` }, tx);
+      await notify({ userId: otherUserId, type: "CONNECTION_ACCEPTED", actorId: actor.id, href: `/u/${actor.username}`, text: { key: "connectionAccepted", values: { name: me } } }, tx);
     }
   });
 }
@@ -341,7 +341,7 @@ export async function follow(actor: Actor, target: FollowTarget) {
       type: notifyUser.type,
       actorId: actor.id,
       href: notifyUser.type === "FOLLOW_REQUEST" ? "/network/requests" : `/u/${actor.username}`,
-      text: notifyUser.type === "FOLLOW_REQUEST" ? `${me} asked to follow you.` : `${me} started following you.`,
+      text: { key: notifyUser.type === "FOLLOW_REQUEST" ? "followRequest" : "newFollower", values: { name: me } },
     });
   }
   return status;

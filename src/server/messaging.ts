@@ -11,13 +11,17 @@ import { publishNewMessage } from "./realtime/message-hub";
 import type { MessageCursor } from "@/lib/message-cursor";
 import type { Actor } from "./auth/types";
 import type { UserStatus } from "@/generated/prisma/enums";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/locales";
+import { renderNotificationText } from "./notification-text";
 import { profilesEn } from "@/lib/i18n/messages/profiles";
 
 /** English; the actions translate it (src/server/profiles-i18n.ts). */
 const E = profilesEn.server.errors;
 
 /** The NEW_MESSAGE notification text: who wrote, never what (see sendMessage). */
-export const messageNotificationText = (senderName: string | null | undefined) => `${senderName ?? "Someone"} sent you a message`;
+/** The NEW_MESSAGE notification text, in English unless a locale is given (the notification itself is written in the recipient's). */
+export const messageNotificationText = (senderName: string | null | undefined, locale: Locale = DEFAULT_LOCALE) =>
+  renderNotificationText({ key: "message", values: { name: senderName } }, locale);
 
 export const conversationKey = (a: string, b: string) => [a, b].sort().join(":");
 
@@ -146,7 +150,7 @@ export async function sendMessage(actor: Actor, conversationId: string, body: st
   const pending = await db.notification.count({ where: { userId: other.userId, type: "NEW_MESSAGE", href, readAt: null } });
   if (pending === 0) {
     const me = await db.profile.findUnique({ where: { userId: actor.id }, select: { displayName: true } });
-    await notify({ userId: other.userId, type: "NEW_MESSAGE", actorId: actor.id, href, text: messageNotificationText(me?.displayName) });
+    await notify({ userId: other.userId, type: "NEW_MESSAGE", actorId: actor.id, href, text: { key: "message", values: { name: me?.displayName } } });
   }
   return msg;
 }
