@@ -1,4 +1,5 @@
 import { forms, type Messages } from "./en";
+import { noticesPtBR } from "./notices";
 import { errorMessages } from "./errors";
 import { projectsPtBR } from "./projects";
 import { feedPtBR } from "./feed";
@@ -225,6 +226,7 @@ export const ptBR: Messages = {
     },
   },
   errors: errorMessages["pt-BR"],
+  notices: noticesPtBR,
   projects: projectsPtBR,
   feed: feedPtBR,
   notFound: {

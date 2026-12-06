@@ -46,13 +46,3 @@ export type SupportCategoryKey = keyof typeof SUPPORT_CATEGORIES;
 
 /** Categories whose request must name the page or content concerned. */
 export const URL_REQUIRED_CATEGORIES: readonly SupportCategoryKey[] = ["TAKEDOWN"];
-
-/** What a content removal request has to contain for the team to act on it (shown on /contact). */
-export const TAKEDOWN_CHECKLIST = [
-  "The exact link (URL) of each post, comment, profile, project or message you want removed. Requests without a link that identifies the content can't be acted on.",
-  "Why it should be removed: which right it infringes (copyright, privacy, image, honour) or which rule of the Terms it breaks.",
-  "Your relationship to the content: the person shown or named, the rights holder, or someone acting for them (say on whose behalf).",
-  "For intimate images or videos shared without consent, say so: they are removed on notice from the person shown or their legal representative, without a court order (Marco Civil da Internet, art. 21).",
-  "Depending on the content, we may need a court order before removing it (Marco Civil da Internet, art. 19). If you have one, describe it and say how we can check it.",
-  "A statement that the information you give is accurate, and an email address where we can reach you.",
-] as const;

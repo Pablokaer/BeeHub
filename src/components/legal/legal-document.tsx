@@ -1,13 +1,31 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
+import { getI18n } from "@/server/i18n";
 import { formatLegalDate, isPlaceholder, legalStatusNotice, type LegalDocumentMeta } from "@/lib/legal";
 
 export type LegalSection = { id: string; title: string; body: ReactNode };
+
+/**
+ * The legal texts stay in English until counsel approves a translation (I18N-05): in another language
+ * a short note says the English text is the binding one. Empty in English, so nothing is shown.
+ */
+async function EnglishOnlyNotice() {
+  const { locale, t } = await getI18n();
+  if (!t.notices.legal.englishOnly) return null;
+  return (
+    <p role="note" lang={locale} className="mb-4 rounded border border-line bg-surface px-3 py-2 text-sm text-ink">
+      {t.notices.legal.englishOnly}
+    </p>
+  );
+}
 
 /** Long-form legal text: status line, version, table of contents and numbered sections. */
 export function LegalDocument({ meta, intro, sections }: { meta: LegalDocumentMeta; intro: ReactNode; sections: LegalSection[] }) {
   const notice = legalStatusNotice();
   return (
-    <article className="mx-auto max-w-2xl px-4 py-12 text-[15px] leading-relaxed text-ink-2">
+    <article lang="en" className="mx-auto max-w-2xl px-4 py-12 text-[15px] leading-relaxed text-ink-2">
+      <Suspense fallback={null}>
+        <EnglishOnlyNotice />
+      </Suspense>
       {notice && (
         <p role="note" className="mb-4 inline-block rounded border border-line bg-warn-soft px-2 py-0.5 text-xs text-warn">
           {notice}

@@ -8,6 +8,8 @@ import { sha256 } from "../security/crypto";
 import { rateLimit, resetRateLimit } from "../security/rate-limit";
 import { isEmailReserved, lockCredentials } from "./service";
 import { hasRecentTwoFactor, type Actor, type RequestContext } from "./types";
+import { noticesFor } from "@/lib/i18n/messages/notices";
+import { fill } from "@/lib/i18n/text";
 
 /**
  * Staff-assisted account recovery (LAUNCH-10), for a member who lost their email inbox, or their
@@ -81,7 +83,7 @@ export async function recoverAccount(actor: Actor, input: RecoveryInput, ctx: Re
       await lockCredentials(tx, input.userId);
       const user = await tx.user.findUnique({
         where: { id: input.userId },
-        select: { email: true, username: true, status: true, twoFactor: { select: { enabledAt: true } } },
+        select: { email: true, username: true, status: true, locale: true, twoFactor: { select: { enabledAt: true } } },
       });
       if (!user || user.status === "DELETED") throw new NotFoundError("That account doesn't exist.");
       if (input.confirmUsername !== undefined && input.confirmUsername.trim().replace(/^@/, "").toLowerCase() !== user.username.toLowerCase()) {
@@ -118,13 +120,16 @@ export async function recoverAccount(actor: Actor, input: RecoveryInput, ctx: Re
       await queueEmail(tx, { kind: "account-recovered", to: user.email, userId: input.userId });
       if (newEmail) await queueEmail(tx, { kind: "account-recovered", to: newEmail, userId: input.userId });
       // Mandatory in-app notice (no preference applies), read once the member is back in. Says what changed, not why.
-      const changed = [twoFactorReset && "turned off two-factor authentication", newEmail && "changed your account's email address"].filter(Boolean).join(" and ");
+      // In the member's saved language (I18N-05): the notice is a stored snapshot.
+      const n = noticesFor(user.locale).moderation;
+      const parts = [...(twoFactorReset ? [n.recoveredTwoFactor] : []), ...(newEmail ? [n.recoveredEmail] : [])];
+      const changes = parts.length === 2 ? fill(n.recoveredBoth, { first: parts[0] ?? "", second: parts[1] ?? "" }) : (parts[0] ?? n.recoveredDefault);
       await tx.notification.create({
         data: {
           userId: input.userId,
           type: "ACCOUNT_SECURITY",
           href: "/settings/security",
-          text: `An administrator recovered your account at your request: they ${changed || "reset your sign-in"}, signed out every session and cleared your password. If you didn't ask for this, contact support now.`,
+          text: fill(n.recovered, { changes }),
         },
       });
       return { twoFactorReset, emailReplaced: !!newEmail, sessionsRevoked, previousEmail: user.email, email };
