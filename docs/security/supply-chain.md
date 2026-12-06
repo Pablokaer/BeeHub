@@ -15,7 +15,7 @@ Third-party actions (gitleaks, Trivy, Syft, Docker's buildx and build-push) and 
 
 ## Dependency advisories: the allowlist
 
-A plain `npm audit --audit-level=high` would fail today: there are high and critical advisories in transitive dependencies with no safe fix yet. Instead, `scripts/security/audit-gate.mjs` reads the `npm audit --json` report and:
+A plain `npm audit --audit-level=high` fails on any high or critical advisory, even one that has been triaged and has no safe fix yet. Instead, `scripts/security/audit-gate.mjs` reads the `npm audit --json` report and:
 
 - fails on any **high or critical** advisory not listed in `.github/audit-allowlist.json`;
 - fails when an allowlist entry has **expired**, so an accepted risk is re-triaged at least every three months;
@@ -30,13 +30,18 @@ When the job fails:
 1. Upgrade the dependency (`npm update <pkg>`, a lockfile refresh, or an `overrides` entry for a transitive dependency).
 2. If no fix exists or the code path can't be reached, add an entry with the reason and an expiry date no more than three months away. Record who triaged it in the PR.
 
-Advisories accepted on 2026-12-04 (all in build tooling, none reachable from requests):
+The allowlist is empty: the advisories accepted on 2026-12-04 (`cross-spawn` GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f; `effect` GHSA-7589-6fvf-x4pw; `minimatch` GHSA-cf2h-pxjq-68xw) were fixed in #239.
 
-| Advisory | Package | Path | Fix |
-| --- | --- | --- | --- |
-| GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f | `cross-spawn` 7.0.6 | `prisma` → `@prisma/dev`, `eslint` | Patched 7.x exists: refresh the lockfile. Windows-only; production runs on Linux |
-| GHSA-7589-6fvf-x4pw | `effect` 3.20.0 | `prisma` → `@prisma/config` | Waiting for Prisma to ship a patched `effect` (npm suggests a downgrade to Prisma 6) |
-| GHSA-cf2h-pxjq-68xw | `minimatch` 11.0.1 | `typescript-eslint` (pinned by our `overrides`) | Raise the override to a patched 11.x |
+### Overrides
+
+`overrides` in `package.json` forces a transitive version only where a lockfile refresh can't reach the fix. Keep each one scoped to its parent, and remove it once the parent ships the fix itself.
+
+| Override | Why | Remove when |
+| --- | --- | --- |
+| `@prisma/config` → `effect` 3.22.1 | `@prisma/config` 7.10.1 (the latest Prisma 7) pins `effect` to exactly 3.20.0, which has a ReDoS (GHSA-7589-6fvf-x4pw). 3.22.1 is the lowest patched 3.x | A Prisma 7 release depends on a patched `effect` |
+| `@typescript-eslint/typescript-estree` → `minimatch` 11.0.10 | Added in the 2026-11-11 security review (see `docs/security/security-review-2026-11-11.md`): the `minimatch` 10.x that `typescript-estree` 8.72 asks for (`^10.2.2`) was hit by GHSA-g3hv-75wg-m249, fixed in 11.0.1. 11.0.1 is in turn hit by GHSA-cf2h-pxjq-68xw (high, fixed in 11.0.7) and GHSA-c859-jr93-m5j4 (medium, every version from 7.4.0 to 11.0.7, so no 10.x is safe); GHSA-3924-r96c-gp9w (low, 11.0.6 to 11.0.9) rules out 11.0.8 and 11.0.9, so 11.0.10 is the lowest version with no known advisory (and the same version the root `minimatch` resolves to). Newer `typescript-estree` releases (8.74+) depend on `minimatch` `^11.0.1` themselves | `typescript-eslint` is upgraded to a release that depends on `minimatch` 11 |
+
+`cross-spawn` needed no override: its dependents accept `^7.0.6`, so the lockfile refresh moved it to a patched 7.1.x.
 
 ## Secrets
 
@@ -81,7 +86,7 @@ The root package's own `postinstall` (`prisma generate`) is not a dependency scr
 
 These are settings, not files, so a workflow can't turn them on:
 
-- **Dependabot alerts** and **Dependabot security updates**: Settings → Advanced Security. Both are off today; security updates open fix PRs as soon as an advisory is published, outside the weekly schedule.
+- **Dependabot alerts** and **Dependabot security updates**: Settings → Advanced Security. The dependency graph and alerts are on (since 2026-12-06), which also lets the `dependency-review` job run. Security updates open fix PRs as soon as an advisory is published, outside the weekly schedule.
 - **Code scanning**: the workflow uploads CodeQL and Trivy results on its own (the repository is public, and default setup is not configured, so there is no conflict). To block merges on new alerts, add a code-scanning rule to the `main` branch ruleset.
 - **Required checks**: add `npm audit (high/critical gate)`, `Dependency review` and `Secret scan (gitleaks)` to the `main` ruleset so a red scan blocks the merge.
 - Secret scanning and push protection are already on. Validity checks and non-provider patterns are optional extras.
