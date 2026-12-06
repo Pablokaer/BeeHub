@@ -8,14 +8,31 @@ import { logoutAction } from "@/app/actions/auth";
 type Item = { href: string; label: string };
 
 /** Account menu: a keyboard-operable menu button (see useMenu); choosing an item returns focus to the trigger. */
-export function UserMenu({ name, username, avatarKey, avatarArt, items }: { name: string; username: string; avatarKey: string | null; avatarArt: string | null; items: Item[][] }) {
+export function UserMenu({
+  name,
+  username,
+  avatarKey,
+  avatarArt,
+  items,
+  menuLabel,
+  signOutLabel,
+}: {
+  name: string;
+  username: string;
+  avatarKey: string | null;
+  avatarArt: string | null;
+  items: Item[][];
+  /** Accessible name of the trigger ("Account menu for Ana"), translated by the caller. */
+  menuLabel: string;
+  signOutLabel: string;
+}) {
   const { open, close, triggerProps, menuProps } = useMenu();
 
   return (
     <div className="relative">
       <button {...triggerProps} type="button" className="cm-header-button px-1">
         <Avatar seed={username} imageKey={avatarKey} art={avatarArt} size="sm" />
-        <span className="sr-only">Account menu for {name}</span>
+        <span className="sr-only">{menuLabel}</span>
       </button>
       {open && (
         <div {...menuProps} className="absolute right-0 top-full z-40 mt-1.5 w-60 border-2 border-line-strong bg-surface py-1.5 text-ink shadow-[4px_4px_0_var(--c-header)]">
@@ -34,7 +51,7 @@ export function UserMenu({ name, username, avatarKey, avatarArt, items }: { name
           ))}
           <form role="none" action={logoutAction} className="pt-1">
             <button role="menuitem" tabIndex={-1} type="submit" className="block w-full px-3 py-1.5 text-left text-sm text-ink-2 hover:bg-sunken hover:text-ink">
-              Sign out
+              {signOutLabel}
             </button>
           </form>
         </div>

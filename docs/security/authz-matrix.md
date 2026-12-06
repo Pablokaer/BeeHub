@@ -88,6 +88,7 @@ Row IDs (`PRJ-07`, `POST-10`, …) are stable and are referenced by the test-cov
 | AUTH-20 | Edit own profile / privacy / experience / education | 401 | A | A | N (`updateMany`/`deleteMany` scoped to `userId`) | `settings.ts:18-67`; `src/server/profiles.ts:122,151,169,179,192,202` |
 | AUTH-21 | Notification preferences | 401 | A | A | — | `settings.ts:73`; `src/server/notifications.ts:81` |
 | AUTH-22 | Reuse a freed username (after deletion of its owner) | A* (at sign-up) | — | — | — | `service.ts:320` frees `Handle`; `src/server/handles.ts:7-14`; see F-12 |
+| AUTH-23 | Choose the interface language (I18N-01): the `locale` cookie for everyone; signed in, also saved to the member's own `User.locale` (rate-limited) | A (cookie only) | A | A | — (always `actor.id`) | `src/app/actions/locale.ts (setLocaleAction)`: `assertSameOrigin`, then `src/server/locale-preference.ts (saveLocalePreference)` |
 
 ---
 
@@ -751,6 +752,7 @@ Sources: `tests/integration/{auth,collaboration,networking,social}.test.ts`, `te
 | MSG-08, MSG-09, MSG-10 | `moderation.test.ts` (message reports); `networking.test.ts` (block from the thread); `tests/e2e/messages-safety.spec.ts` |
 | NTF-01, NTF-03 | `networking.test.ts:61,70` |
 | AUTH-05, AUTH-21 | `networking.test.ts:55-75` |
+| AUTH-23 | `tests/integration/locale.test.ts`; `tests/e2e/i18n.spec.ts` |
 | MOD-01, MOD-04 | `social.test.ts:143-153` |
 | MED-01 (CSRF) | `tests/e2e/security.spec.ts:41-44` |
 | Proxy redirect (401 cells of member pages) | `tests/e2e/security.spec.ts:5-10` |

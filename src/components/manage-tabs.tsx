@@ -5,10 +5,10 @@ import { usePathname } from "next/navigation";
 import { cn } from "./ui/cn";
 
 /** Sub-navigation for project/organization admin pages. */
-export function ManageTabs({ base, items }: { base: string; items: { href: string; label: string }[] }) {
+export function ManageTabs({ base, items, label = "Manage" }: { base: string; items: { href: string; label: string }[]; label?: string }) {
   const pathname = usePathname();
   return (
-    <nav aria-label="Manage" className="-mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-line px-1">
+    <nav aria-label={label} className="-mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-line px-1">
       {items.map((i) => {
         const href = `${base}${i.href}`;
         const active = i.href === "" ? pathname === base : pathname.startsWith(href);

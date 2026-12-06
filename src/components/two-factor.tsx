@@ -8,6 +8,29 @@ import { Button } from "./ui/button";
 
 type Action = (prev: ActionState, formData: FormData) => Promise<ActionState>;
 
+/** Copy for the recovery-codes panel, in the request's language (the page passes `t.auth.recoveryCodes`). */
+export type RecoveryCodesLabels = {
+  title: string;
+  body: string;
+  listLabel: string;
+  copy: string;
+  copied: string;
+  download: string;
+  done: string;
+  copiedAnnouncement: string;
+};
+
+const ENGLISH: RecoveryCodesLabels = {
+  title: "Save your recovery codes",
+  body: "Each code signs you in once if you lose your authenticator. Store them somewhere safe, like a password manager. They won't be shown again.",
+  listLabel: "Recovery codes",
+  copy: "Copy codes",
+  copied: "Copied",
+  download: "Download",
+  done: "I've saved them",
+  copiedAnnouncement: "Recovery codes copied to the clipboard.",
+};
+
 /** Code field for authenticator apps: numeric keypad and one-time-code autofill (SMS-style suggestions). */
 export function OneTimeCodeInput({ recovery = false, autoFocus = false }: { recovery?: boolean | undefined; autoFocus?: boolean | undefined }) {
   return recovery ? (
@@ -21,14 +44,24 @@ export function OneTimeCodeInput({ recovery = false, autoFocus = false }: { reco
  * A form whose action returns fresh recovery codes (enrolment, regeneration). The codes are shown once,
  * in place of the form, until the user confirms they saved them; only then does the page refresh.
  */
-export function RecoveryCodesForm({ action, children, className }: { action: Action; children: ReactNode; className?: string }) {
+export function RecoveryCodesForm({
+  action,
+  children,
+  className,
+  labels = ENGLISH,
+}: {
+  action: Action;
+  children: ReactNode;
+  className?: string;
+  labels?: RecoveryCodesLabels;
+}) {
   const router = useRouter();
   const [codes, setCodes] = useState<string[] | null>(null);
   const onSuccess = useCallback((state: ActionState) => {
     const data = state?.ok ? (state.data as { recoveryCodes?: string[] } | undefined) : undefined;
     if (data?.recoveryCodes) setCodes(data.recoveryCodes);
   }, []);
-  if (codes) return <RecoveryCodes codes={codes} onDone={() => router.refresh()} />;
+  if (codes) return <RecoveryCodes codes={codes} labels={labels} onDone={() => router.refresh()} />;
   return (
     <ActionForm action={action} onSuccess={onSuccess} className={className}>
       {children}
@@ -36,7 +69,7 @@ export function RecoveryCodesForm({ action, children, className }: { action: Act
   );
 }
 
-function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+function RecoveryCodes({ codes, labels, onDone }: { codes: string[]; labels: RecoveryCodesLabels; onDone: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [copied, setCopied] = useState(false);
   // Move focus to the codes so screen reader users hear that the form was replaced.
@@ -45,12 +78,12 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   return (
     <div className="rounded-md border border-line bg-sunken p-4" role="region" aria-labelledby="recovery-codes-title">
       <h3 id="recovery-codes-title" ref={heading} tabIndex={-1} className="text-sm font-semibold focus:outline-none">
-        Save your recovery codes
+        {labels.title}
       </h3>
       <p className="mt-1 text-[13px] text-ink-2">
-        Each code signs you in once if you lose your authenticator. Store them somewhere safe, like a password manager. They won&apos;t be shown again.
+        {labels.body}
       </p>
-      <ul className="mt-3 grid grid-cols-1 gap-1.5 font-mono text-sm sm:grid-cols-2" aria-label="Recovery codes">
+      <ul className="mt-3 grid grid-cols-1 gap-1.5 font-mono text-sm sm:grid-cols-2" aria-label={labels.listLabel}>
         {codes.map((c) => (
           <li key={c} className="rounded bg-surface px-2 py-1">
             {c}
@@ -65,21 +98,21 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
             void navigator.clipboard?.writeText(text).then(() => setCopied(true));
           }}
         >
-          {copied ? "Copied" : "Copy codes"}
+          {copied ? labels.copied : labels.copy}
         </Button>
         <a
           className="inline-flex h-9 items-center px-3 text-[13px] font-semibold text-ink-2 hover:text-ink"
           href={`data:text/plain;charset=utf-8,${encodeURIComponent(text + "\n")}`}
           download="beehub-recovery-codes.txt"
         >
-          Download
+          {labels.download}
         </a>
         <Button size="sm" onClick={onDone}>
-          I&apos;ve saved them
+          {labels.done}
         </Button>
       </div>
       <p className="sr-only" aria-live="polite">
-        {copied ? "Recovery codes copied to the clipboard." : ""}
+        {copied ? labels.copiedAnnouncement : ""}
       </p>
     </div>
   );

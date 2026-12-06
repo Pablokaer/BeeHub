@@ -43,12 +43,13 @@ export function trustedOrigins(config: Pick<Env, "APP_URL" | "ALLOWED_ORIGINS"> 
 
 /**
  * CSRF defence for cookie-authenticated mutations in route handlers (server actions
- * get the same check from Next.js): the Origin must be the configured site origin
- * (APP_URL, or one of ALLOWED_ORIGINS). Host and X-Forwarded-Host are not consulted,
- * since a client or a misconfigured proxy can set them.
+ * get a Host-based check from Next.js, and can pass `await headers()` here for this stricter one):
+ * the Origin must be the configured site origin (APP_URL, or one of ALLOWED_ORIGINS). Host and
+ * X-Forwarded-Host are not consulted, since a client or a misconfigured proxy can set them.
  */
-export function assertSameOrigin(req: Request) {
-  const origin = req.headers.get("origin");
+export function assertSameOrigin(source: Request | Pick<Headers, "get">) {
+  // `instanceof`, not `"headers" in`: the ReadonlyHeaders from next/headers answers `in` checks.
+  const origin = (source instanceof Request ? source.headers : source).get("origin");
   const normalized = origin ? originOf(origin) : null;
   if (!normalized || !trustedOrigins().has(normalized)) throw new ForbiddenError("Cross-site request blocked.");
 }

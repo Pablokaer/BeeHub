@@ -18,6 +18,8 @@ import { getPost } from "@/server/posts";
 import { getProjectPage } from "@/server/projects";
 import { setOpportunityTags, setUserTags, TagUsageChanges } from "@/server/tags";
 import { resendVerificationAction, verifyEmailAction } from "@/app/actions/auth";
+import { setLocaleAction } from "@/app/actions/locale";
+import { LOCALE_COOKIE } from "@/lib/i18n/locales";
 import {
   changeEmailAction, changePasswordAction, deactivateAccountAction, deleteAccountAction, revokeOtherSessionsAction, revokeSessionAction,
   updateNotificationPrefsAction, updateProfileAction,
@@ -27,6 +29,7 @@ import ProfileConnectionsPage from "@/app/(app)/u/[username]/connections/page";
 import { GET as exportRoute } from "@/app/api/me/export/route";
 import { GET as mentionsRoute } from "@/app/api/mentions/route";
 import { act, pageOutcome, pageProps, signIn, view, type Outcome } from "../harness";
+import { jar } from "../session-jar";
 import { block, connect, mkOpportunity, mkPost, mkUser, uniq, who, type U } from "../world";
 import { createUser, deleteAccountNow, drainJobs } from "../../helpers";
 import { same, type ProbeTable } from "./types";
@@ -190,6 +193,23 @@ const auth: ProbeTable = {
   "AUTH-21": {
     gate: { action: updateNotificationPrefsAction },
     run: async () => { const u = await mkUser(); return act(() => updateNotificationPreferences(u, [{ type: "POST_LIKE", inApp: false, email: false }])); },
+  },
+  "AUTH-23": {
+    gate: { action: setLocaleAction, fields: { locale: "pt-BR" } },
+    // Signed out, the choice lands in the cookie only; signed in, also on the member's own row.
+    run: async (key) => {
+      const me = key === "ANON" ? null : await mkUser();
+      await signIn(me);
+      const fd = new FormData();
+      fd.set("locale", "pt-BR");
+      const r = await setLocaleAction(null, fd);
+      const cookie = jar.get(LOCALE_COOKIE);
+      jar.clear();
+      if (!r?.ok) return "D";
+      const saved = me ? (await db.user.findUnique({ where: { id: me.id }, select: { locale: true } }))?.locale : "pt-BR";
+      return cookie === "pt-BR" && saved === "pt-BR" ? "A" : `unexpected(cookie=${cookie}, saved=${saved})`;
+    },
+    subjects: { [SELF]: ["SELF"] },
   },
   "AUTH-22": {
     run: async () => {

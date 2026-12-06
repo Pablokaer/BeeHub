@@ -3,7 +3,9 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
+import { isLocale } from "@/lib/i18n/locales";
 import { env } from "../env";
+import { setLocaleCookie } from "../locale-cookie";
 import { clientIpFrom } from "../security/client-ip";
 import { UnauthenticatedError } from "../errors";
 import { assertVerified } from "./verified";
@@ -87,7 +89,7 @@ export async function getSessionToken() {
 export async function startSession(userId: string, opts: { twoFactorVerified?: boolean | undefined } = {}) {
   const ctx = await getRequestContext();
   const jar = await cookies();
-  const { token, cookieExpiresAt } = await createSession(userId, ctx, { ...opts, previousToken: jar.get(SESSION_COOKIE)?.value });
+  const { token, cookieExpiresAt, locale } = await createSession(userId, ctx, { ...opts, previousToken: jar.get(SESSION_COOKIE)?.value });
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -95,6 +97,8 @@ export async function startSession(userId: string, opts: { twoFactorVerified?: b
     path: "/",
     expires: cookieExpiresAt,
   });
+  // A language saved on another device follows the member here (and stays after signing out).
+  if (isLocale(locale)) await setLocaleCookie(locale);
 }
 
 export async function endSession() {

@@ -293,11 +293,12 @@ export async function createSession(
         userAgent: ctx.userAgent?.slice(0, 300) ?? null,
         twoFactorVerifiedAt: opts.twoFactorVerified ? now : null,
       },
-      select: { id: true },
+      // The saved interface language, so signing in can restore it in this browser (startSession).
+      select: { id: true, user: { select: { locale: true } } },
     });
   });
   // The cookie may live until the absolute cap; the server enforces the idle timeout.
-  return { id: session.id, token, expiresAt, cookieExpiresAt: absoluteExpiresAt };
+  return { id: session.id, token, expiresAt, cookieExpiresAt: absoluteExpiresAt, locale: session.user.locale };
 }
 
 /** The session behind a cookie, by id (never the token). */
@@ -315,7 +316,7 @@ export async function resolveSession(token: string): Promise<{ session: SessionI
       twoFactorVerifiedAt: true,
       user: {
         select: {
-          id: true, email: true, username: true, role: true, status: true, emailVerifiedAt: true,
+          id: true, email: true, username: true, role: true, status: true, emailVerifiedAt: true, locale: true,
           profile: { select: { displayName: true, avatarKey: true, avatarArt: true, headline: true } },
           twoFactor: { select: { enabledAt: true } },
         },
@@ -347,6 +348,7 @@ export async function resolveSession(token: string): Promise<{ session: SessionI
       headline: u.profile?.headline ?? null,
       twoFactorEnabled,
       twoFactorVerifiedAt: twoFactorEnabled ? session.twoFactorVerifiedAt : null,
+      locale: u.locale,
     },
   };
 }
