@@ -6,7 +6,7 @@ import { applicationStatusLabels } from "@/lib/constants";
 import { db } from "./db";
 import { audit } from "./audit";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUniqueViolation } from "./errors";
-import { assertActiveOrgPermission, blockedUserIds, isBlockedWithAny } from "./authz";
+import { assertActiveOrgPermission, blockedUserIds, isBlockedEitherWay, isBlockedWithAny } from "./authz";
 import { notify } from "./notifications";
 import { recordFunnelEvent } from "./funnel";
 import { rateLimit } from "./security/rate-limit";
@@ -56,9 +56,15 @@ export async function applyToOpportunity(actor: Actor, input: z.infer<typeof app
   try {
     applicationId = await db.$transaction(async (tx) => {
       const data = { message: input.message, portfolioUrl: input.portfolioUrl ?? null, organizationId: input.organizationId ?? null, status: "RECEIVED" as const };
-      const app = existing
-        ? await tx.application.update({ where: { id: existing.id }, data })
-        : await tx.application.create({ data: { ...data, opportunityId: o.id, applicantId: actor.id } });
+      let app: { id: string };
+      if (existing) {
+        // Only from WITHDRAWN: a concurrent re-application already moved it on.
+        const { count } = await tx.application.updateMany({ where: { id: existing.id, status: "WITHDRAWN" }, data });
+        if (count !== 1) throw new ConflictError("You've already applied to this opportunity.");
+        app = existing;
+      } else {
+        app = await tx.application.create({ data: { ...data, opportunityId: o.id, applicantId: actor.id } });
+      }
       await tx.applicationEvent.create({ data: { applicationId: app.id, actorId: actor.id, fromStatus: existing?.status ?? null, toStatus: "RECEIVED" } });
       return app.id;
     });
@@ -85,10 +91,12 @@ export async function withdrawApplication(actor: Actor, applicationId: string) {
   if (!app || app.applicantId !== actor.id) throw new NotFoundError("Application not found.");
   if (app.status === "WITHDRAWN") return;
   if (app.status === "ACCEPTED" || app.status === "REJECTED") throw new ValidationError("This application has already been decided.");
-  await db.$transaction([
-    db.application.update({ where: { id: app.id }, data: { status: "WITHDRAWN" } }),
-    db.applicationEvent.create({ data: { applicationId: app.id, actorId: actor.id, fromStatus: app.status, toStatus: "WITHDRAWN" } }),
-  ]);
+  // Withdrawing is always the applicant's right, blocks or not; only a decision made meanwhile stops it.
+  await db.$transaction(async (tx) => {
+    const { count } = await tx.application.updateMany({ where: { id: app.id, status: app.status }, data: { status: "WITHDRAWN" } });
+    if (count !== 1) throw new ConflictError("This application changed meanwhile. Reload and try again.");
+    await tx.applicationEvent.create({ data: { applicationId: app.id, actorId: actor.id, fromStatus: app.status, toStatus: "WITHDRAWN" } });
+  });
 }
 
 export async function updateApplicationStatus(
@@ -111,6 +119,8 @@ export async function updateApplicationStatus(
   });
   if (!app) throw new NotFoundError("Application not found.");
   if (!(await canManageOpportunity(actor, app.opportunity))) throw new ForbiddenError();
+  // Blocked either way: the received list hides the application, so it can't be decided by id either (F-22).
+  if (await isBlockedEitherWay(actor.id, app.applicantId)) throw new NotFoundError("Application not found.");
   if (app.opportunity.status === "REMOVED") throw new ValidationError("This opportunity was removed, so its applications can't be updated.");
   // Decisions belong to live owners: an archived or removed project/organization can't accept or reject anyone.
   const owner = app.opportunity.project ?? app.opportunity.organization;
@@ -120,9 +130,19 @@ export async function updateApplicationStatus(
   if (!STATUS_FLOW[app.status].includes(status)) {
     throw new ValidationError(`An application that is “${applicationStatusLabels[app.status]}” can't be changed to “${applicationStatusLabels[status]}”.`);
   }
+  if (status === "ACCEPTED") {
+    const applicant = await db.user.findUnique({ where: { id: app.applicantId }, select: { status: true } });
+    if (applicant?.status !== "ACTIVE") throw new ValidationError("This applicant's account is no longer active, so the application can't be accepted.");
+  }
+  // Marking filled follows the opportunity's own status rules: an archived one is reopened as closed first.
+  if (status === "ACCEPTED" && opts.markFilled && !["OPEN", "CLOSED", "FILLED"].includes(app.opportunity.status)) {
+    throw new ValidationError("Only an open or closed opportunity can be marked as filled.");
+  }
   const o = app.opportunity;
   await db.$transaction(async (tx) => {
-    await tx.application.update({ where: { id: app.id }, data: { status } });
+    // From the status that was checked only: a concurrent decision or withdrawal wins (F-22).
+    const { count } = await tx.application.updateMany({ where: { id: app.id, status: app.status }, data: { status } });
+    if (count !== 1) throw new ConflictError("This application changed meanwhile. Reload and try again.");
     await tx.applicationEvent.create({ data: { applicationId: app.id, actorId: actor.id, fromStatus: app.status, toStatus: status, note: opts.note ?? null } });
     if (status === "ACCEPTED" && o.projectId && opts.addToTeam !== false) {
       // Associate the new collaborator with the opportunity they filled.
