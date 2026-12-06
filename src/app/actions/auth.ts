@@ -81,11 +81,11 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
     if (user.twoFactor?.enabledAt) {
       const challenge = await issueLoginChallenge(user.id);
       await setLoginChallengeCookie(challenge.token, challenge.expiresAt);
-      await setFlash("Your password was updated. Enter your authentication code to finish signing in.");
+      await setFlash((await getI18n()).t.notices.flash.passwordUpdatedCode);
       redirect("/login/two-factor");
     }
     await startSession(user.id);
-    await setFlash("Your password was updated. You're signed in.");
+    await setFlash((await getI18n()).t.notices.flash.passwordUpdated);
     redirect("/feed");
   });
 }
@@ -96,10 +96,10 @@ export async function verifyEmailAction(_prev: ActionState, formData: FormData):
     const userId = await verifyEmail(token);
     if (!(await getViewer()) && (await isNewAccount(userId))) {
       // Just signed up (signup starts no session): sign in, then set up the profile.
-      await setFlash("Email confirmed. Sign in to set up your profile.");
+      await setFlash((await getI18n()).t.notices.flash.emailConfirmedNew);
       redirect(`/login?next=${encodeURIComponent("/profile/edit?welcome=1")}`);
     }
-    await setFlash("Email confirmed. You can now publish, apply and message.");
+    await setFlash((await getI18n()).t.notices.flash.emailConfirmed);
     redirect((await getViewer()) ? "/feed" : "/login");
   });
 }
@@ -108,7 +108,7 @@ export async function restoreAccountAction(_prev: ActionState, formData: FormDat
   return runAction(async () => {
     const token = String(formData.get("token") ?? "");
     await cancelAccountDeletion(token, await getRequestContext());
-    await setFlash("Your account is restored and won't be deleted. Sign in to carry on.");
+    await setFlash((await getI18n()).t.notices.flash.restored);
     redirect("/login");
   });
 }
@@ -116,10 +116,11 @@ export async function restoreAccountAction(_prev: ActionState, formData: FormDat
 export async function resendVerificationAction(_prev: ActionState): Promise<ActionState> {
   return runAction(async () => {
     const viewer = await requireViewer();
-    if (viewer.emailVerified) return { ok: true, message: "Your email is already verified." };
+    const { t } = await getI18n();
+    if (viewer.emailVerified) return { ok: true, message: t.notices.flash.alreadyVerified };
     await resendVerification(viewer);
     refresh();
-    return { ok: true, message: `We sent a new confirmation link to ${viewer.email}.` };
+    return { ok: true, message: fill(t.notices.flash.resent, { email: viewer.email }) };
   });
 }
 
@@ -127,7 +128,7 @@ export async function confirmEmailChangeAction(_prev: ActionState, formData: For
   return runAction(async () => {
     const token = String(formData.get("token") ?? "");
     await confirmEmailChange(token, await getSessionToken(), await getRequestContext());
-    await setFlash("Email changed. Other sessions were signed out.");
+    await setFlash((await getI18n()).t.notices.flash.emailChanged);
     redirect((await getViewer()) ? "/settings" : "/login");
   });
 }
@@ -138,7 +139,7 @@ export async function revertEmailChangeAction(_prev: ActionState, formData: Form
     const email = await revertEmailChange(token, await getRequestContext());
     // Every session was revoked: drop this browser's stale cookie too.
     await endSession();
-    await setFlash(`Your account is secured. We sent a link to ${email} to set a new password.`);
+    await setFlash(fill((await getI18n()).t.notices.flash.secured, { email }));
     redirect("/login");
   });
 }

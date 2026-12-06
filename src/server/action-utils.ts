@@ -4,7 +4,10 @@ import { unstable_rethrow } from "next/navigation";
 import type { z } from "zod";
 import type { ActionState } from "@/lib/action-state";
 import { fieldErrorsFrom, formToObject } from "@/lib/validation";
+import { localizeFieldErrors, localizeServerText } from "@/lib/i18n/server-text";
+import type { Locale } from "@/lib/i18n/locales";
 import { isAppError, ValidationError } from "./errors";
+import { getLocale } from "./i18n";
 import { logger } from "./logger";
 import { runWithContext } from "./observability/context";
 import { reportError } from "./observability/reporter";
@@ -45,21 +48,37 @@ export async function runAction<T>(fn: () => Promise<ActionState<T> | void>): Pr
       }
       if (isAppError(e)) {
         recordRequest("action", "client_error", startedAt);
-        return { ok: false, message: e.message, ...(e.fieldErrors && { fieldErrors: e.fieldErrors }), at: Date.now() };
+        const locale = await requestLocale();
+        return {
+          ok: false,
+          message: localizeServerText(locale, e.message),
+          ...(e.fieldErrors && { fieldErrors: localizeFieldErrors(locale, e.fieldErrors) }),
+          at: Date.now(),
+        };
       }
       logger.error("action.unhandled", { err: e });
       await reportError(e, { source: "action", event: "action.unhandled" });
       recordRequest("action", "server_error", startedAt);
-      return { ok: false, message: "Something went wrong on our side. Please try again.", at: Date.now() };
+      return { ok: false, message: localizeServerText(await requestLocale(), "Something went wrong on our side. Please try again."), at: Date.now() };
     }
   });
+}
+
+/** The request's language for server text (I18N-05), or English outside a request (scripts, tests). */
+async function requestLocale(): Promise<Locale> {
+  try {
+    return await getLocale();
+  } catch (e) {
+    unstable_rethrow(e);
+    return "en";
+  }
 }
 
 export const FLASH_COOKIE = "ch_flash";
 
 /** Short-lived message shown after a redirect (read and cleared by the client). */
 export async function setFlash(message: string, kind: "success" | "error" | "info" = "success") {
-  (await cookies()).set(FLASH_COOKIE, JSON.stringify({ message, kind }), {
+  (await cookies()).set(FLASH_COOKIE, JSON.stringify({ message: localizeServerText(await requestLocale(), message), kind }), {
     path: "/",
     maxAge: 30,
     sameSite: "lax",

@@ -16,13 +16,22 @@ const plexMono = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "500"], var
 // Pixel display face for short Colmeia headings; self-hosted by next/font, so the CSP stays font-src 'self'.
 const pixelify = Pixelify_Sans({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-pixelify", display: "swap" });
 
-export const metadata: Metadata = {
-  metadataBase: new URL(process.env.APP_URL || "http://localhost:3000"),
-  openGraph: { type: "website", siteName: siteConfig.name, title: siteConfig.name, description: siteConfig.description },
-  twitter: { card: "summary_large_image", title: siteConfig.name, description: siteConfig.description },
-  title: { default: siteConfig.name, template: `%s · ${siteConfig.name}` },
-  description: siteConfig.description,
-};
+/**
+ * Site-wide metadata in the request's language (I18N-05): description, OG description and `og:locale`.
+ * Reading the locale defers the metadata to request time, which every page already is (RequestHole).
+ * No hreflang: URLs carry no locale prefix, so each page has one address for both languages.
+ */
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getI18n();
+  const description = t.notices.meta.description;
+  return {
+    metadataBase: new URL(process.env.APP_URL || "http://localhost:3000"),
+    openGraph: { type: "website", siteName: siteConfig.name, title: siteConfig.name, description, locale: t.notices.meta.ogLocale },
+    twitter: { card: "summary_large_image", title: siteConfig.name, description },
+    title: { default: siteConfig.name, template: `%s · ${siteConfig.name}` },
+    description,
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: "#352217",
